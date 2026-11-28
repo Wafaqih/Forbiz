@@ -1,0 +1,480 @@
+import { relations } from 'drizzle-orm';
+import {
+  boolean,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+} from 'drizzle-orm/pg-core';
+
+// ============================================================================
+// Billing & Subscriptions (Existing - Preserved Verbatim)
+// ============================================================================
+
+export const userSubscriptions = pgTable('user_subscriptions', {
+  uid: text('uid').primaryKey(),
+  email: text('email').notNull(),
+  planTier: text('plan_tier').notNull().default('starter'),
+  isPermanentAgency: boolean('is_permanent_agency').notNull().default(false),
+  planExpiresAt: timestamp('plan_expires_at', { withTimezone: true }),
+  formsCreatedTotal: integer('forms_created_total').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const billingTransactions = pgTable('billing_transactions', {
+  id: serial('id').primaryKey(),
+  referenceId: text('reference_id').notNull().unique(),
+  uid: text('uid')
+    .notNull()
+    .references(() => userSubscriptions.uid),
+  planTier: text('plan_tier').notNull(),
+  durationDays: integer('duration_days').notNull().default(30),
+  amount: integer('amount').notNull(),
+  channelCode: text('channel_code').notNull().default('qris'),
+  trxId: text('trx_id'),
+  status: text('status').notNull().default('pending'),
+  qrString: text('qr_string'),
+  payUrl: text('pay_url'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  paidAt: timestamp('paid_at', { withTimezone: true }),
+  appliedAt: timestamp('applied_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const userSubscriptionsRelations = relations(
+  userSubscriptions,
+  ({ many }) => ({
+    transactions: many(billingTransactions),
+  }),
+);
+
+export const billingTransactionsRelations = relations(
+  billingTransactions,
+  ({ one }) => ({
+    subscription: one(userSubscriptions, {
+      fields: [billingTransactions.uid],
+      references: [userSubscriptions.uid],
+    }),
+  }),
+);
+
+// ============================================================================
+// Core App Entities (Migrated from Firestore to Cloud SQL PostgreSQL)
+// ============================================================================
+
+export const users = pgTable('users', {
+  uid: text('uid').primaryKey(),
+  name: text('name').notNull(),
+  email: text('email').notNull(),
+  photoUrl: text('photo_url').notNull().default(''),
+  accountType: text('account_type').notNull().default('standard'),
+  upgradedAt: timestamp('upgraded_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const paymentMethods = pgTable(
+  'payment_methods',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid')
+      .notNull()
+      .references(() => users.uid, { onDelete: 'cascade' }),
+    providerName: text('provider_name').notNull(),
+    accountNumber: text('account_number').notNull(),
+    accountHolder: text('account_holder').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('payment_methods_uid_idx').on(table.uid)],
+);
+
+export const paymentInfos = pgTable('payment_infos', {
+  uid: text('uid')
+    .primaryKey()
+    .references(() => users.uid, { onDelete: 'cascade' }),
+  providerName: text('provider_name').notNull(),
+  accountNumber: text('account_number').notNull(),
+  accountHolder: text('account_holder').notNull(),
+  activeMethodId: text('active_method_id'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const socialAccounts = pgTable(
+  'social_accounts',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid')
+      .notNull()
+      .references(() => users.uid, { onDelete: 'cascade' }),
+    platform: text('platform').notNull(),
+    username: text('username').notNull(),
+    accountUrl: text('account_url').notNull().default(''),
+    followersCount: integer('followers_count'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('social_accounts_uid_idx').on(table.uid)],
+);
+
+export const teamInvites = pgTable(
+  'team_invites',
+  {
+    id: text('id').primaryKey(),
+    inviteToken: text('invite_token').notNull().unique(),
+    inviterId: text('inviter_id').notNull(),
+    inviterName: text('inviter_name').notNull(),
+    relationType: text('relation_type').notNull(),
+    teamLabel: text('team_label').notNull().default(''),
+    inviteMode: text('invite_mode').notNull(),
+    targetEmail: text('target_email').notNull().default(''),
+    status: text('status').notNull().default('pending'),
+    acceptedByUid: text('accepted_by_uid'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('team_invites_inviter_idx').on(table.inviterId),
+    index('team_invites_target_email_idx').on(table.targetEmail),
+  ],
+);
+
+export const teamConnections = pgTable(
+  'team_connections',
+  {
+    connectionId: text('connection_id').primaryKey(),
+    inviterId: text('inviter_id').notNull(),
+    inviterName: text('inviter_name').notNull(),
+    memberId: text('member_id').notNull(),
+    memberName: text('member_name').notNull(),
+    memberEmail: text('member_email').notNull(),
+    memberAccountType: text('member_account_type').notNull().default('standard'),
+    relationType: text('relation_type').notNull(),
+    teamName: text('team_name').notNull(),
+    inviteId: text('invite_id').notNull(),
+    status: text('status').notNull().default('active'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('team_connections_inviter_idx').on(table.inviterId),
+    index('team_connections_member_idx').on(table.memberId),
+  ],
+);
+
+export const takeItemLists = pgTable(
+  'take_item_lists',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    ownerId: text('owner_id').notNull(),
+    ownerName: text('owner_name').notNull(),
+    reservationDurationMinutes: integer('reservation_duration_minutes')
+      .notNull()
+      .default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('take_item_lists_owner_idx').on(table.ownerId)],
+);
+
+export const takeItems = pgTable(
+  'take_items',
+  {
+    id: text('id').primaryKey(),
+    listId: text('list_id')
+      .notNull()
+      .references(() => takeItemLists.id, { onDelete: 'cascade' }),
+    label: text('label').notNull(),
+    status: text('status').notNull().default('available'),
+    takenBy: text('taken_by'),
+    takenByName: text('taken_by_name'),
+    takenUntil: timestamp('taken_until', { withTimezone: true }),
+    submissionId: text('submission_id'),
+    claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    order: integer('order').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('take_items_list_idx').on(table.listId)],
+);
+
+export const batchGroups = pgTable(
+  'batch_groups',
+  {
+    groupId: text('group_id').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    title: text('title').notNull().default('Grup Batch'),
+    items: jsonb('items')
+      .$type<Array<{ formId: string; batchNumber: number }>>()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('batch_groups_owner_idx').on(table.ownerId)],
+);
+
+export const forms = pgTable(
+  'forms',
+  {
+    id: text('id').primaryKey(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    ownerId: text('owner_id').notNull(),
+    ownerName: text('owner_name').notNull(),
+    status: text('status').notNull().default('Draft'),
+    isArchived: boolean('is_archived').notNull().default(false),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    currentVersion: integer('current_version').notNull().default(1),
+    responseCount: integer('response_count').notNull().default(0),
+    responseLimit: integer('response_limit'),
+    takeItemListId: text('take_item_list_id'),
+    takeItemListTitle: text('take_item_list_title'),
+    batchGroupId: text('batch_group_id'),
+    batchNumber: integer('batch_number'),
+    fee: integer('fee').notNull().default(0),
+    publishedAt: timestamp('published_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('forms_owner_idx').on(table.ownerId),
+    index('forms_owner_archived_idx').on(table.ownerId, table.isArchived),
+    index('forms_batch_group_idx').on(table.batchGroupId),
+  ],
+);
+
+export const formQuestions = pgTable(
+  'form_questions',
+  {
+    id: text('id').primaryKey(),
+    formId: text('form_id')
+      .notNull()
+      .references(() => forms.id, { onDelete: 'cascade' }),
+    type: text('type').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    required: boolean('required').notNull().default(false),
+    order: integer('order').notNull().default(0),
+    choiceSettings: jsonb('choice_settings'),
+    uploadSettings: jsonb('upload_settings'),
+    teamChoiceSettings: jsonb('team_choice_settings'),
+    socialMediaSettings: jsonb('social_media_settings'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('form_questions_form_idx').on(table.formId)],
+);
+
+export const submissions = pgTable(
+  'submissions',
+  {
+    id: text('id').primaryKey(),
+    formId: text('form_id').notNull(),
+    formTitle: text('form_title').notNull(),
+    formOwnerId: text('form_owner_id').notNull(),
+    formOwnerName: text('form_owner_name').notNull(),
+    formVersion: integer('form_version').notNull().default(1),
+    userId: text('user_id').notNull(),
+    userName: text('user_name').notNull(),
+    answers: jsonb('answers').notNull(),
+    questionSnapshots: jsonb('question_snapshots').notNull(),
+    takeItemListId: text('take_item_list_id'),
+    takeItems: jsonb('take_items').notNull(),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('submissions_form_idx').on(table.formId),
+    index('submissions_owner_idx').on(table.formOwnerId),
+    index('submissions_user_idx').on(table.userId),
+  ],
+);
+
+export const liveSheetShares = pgTable(
+  'live_sheet_shares',
+  {
+    formId: text('form_id').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    activeShareToken: text('active_share_token').notNull().unique(),
+    clientShareToken: text('client_share_token'),
+    formTitle: text('form_title').notNull(),
+    active: boolean('active').notNull().default(true),
+    clientActive: boolean('client_active').notNull().default(false),
+    accessMode: text('access_mode').notNull().default('public'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('live_sheet_shares_owner_idx').on(table.ownerId),
+    index('live_sheet_shares_client_token_idx').on(table.clientShareToken),
+  ],
+);
+
+export const liveSheetViewers = pgTable(
+  'live_sheet_viewers',
+  {
+    viewerId: text('viewer_id').primaryKey(),
+    formId: text('form_id').notNull(),
+    uid: text('uid').notNull(),
+    shareToken: text('share_token').notNull(),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('live_sheet_viewers_form_idx').on(table.formId),
+    index('live_sheet_viewers_uid_idx').on(table.uid),
+  ],
+);
+
+export const recaps = pgTable(
+  'recaps',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    ownerName: text('owner_name').notNull().default(''),
+    title: text('title').notNull(),
+    selectedFormIds: jsonb('selected_form_ids').$type<string[]>().notNull(),
+    summaryData: jsonb('summary_data').notNull(),
+    feeConfig: jsonb('fee_config'),
+    paymentStatuses: jsonb('payment_statuses'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('recaps_owner_idx').on(table.ownerId)],
+);
+
+export const recapShares = pgTable(
+  'recap_shares',
+  {
+    shareId: text('share_id').primaryKey(),
+    recapId: text('recap_id')
+      .notNull()
+      .references(() => recaps.id, { onDelete: 'cascade' }),
+    recapTitle: text('recap_title').notNull(),
+    ownerId: text('owner_id').notNull(),
+    ownerName: text('owner_name').notNull(),
+    partnerId: text('partner_id').notNull(),
+    partnerName: text('partner_name').notNull(),
+    connectionId: text('connection_id').notNull(),
+    totalForms: integer('total_forms').notNull().default(0),
+    totalSubmissions: integer('total_submissions').notNull().default(0),
+    recapCreatedAt: timestamp('recap_created_at', { withTimezone: true }),
+    status: text('status').notNull().default('pending'),
+    feeConfig: jsonb('fee_config'),
+    paymentStatuses: jsonb('payment_statuses'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('recap_shares_recap_idx').on(table.recapId),
+    index('recap_shares_owner_idx').on(table.ownerId),
+    index('recap_shares_partner_idx').on(table.partnerId),
+  ],
+);
+
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    category: text('category').notNull(),
+    eventKey: text('event_key'),
+    title: text('title').notNull(),
+    message: text('message').notNull(),
+    link: text('link').notNull().default('/'),
+    isRead: boolean('is_read').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('notifications_user_idx').on(table.userId),
+    index('notifications_user_read_idx').on(table.userId, table.isRead),
+    index('notifications_event_key_idx').on(table.userId, table.eventKey),
+  ],
+);
+
+export const earningsLedger = pgTable(
+  'earnings_ledger',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id').notNull(),
+    role: text('role').notNull(),
+    sourceId: text('source_id').notNull(),
+    sourceTitle: text('source_title').notNull().default(''),
+    amount: integer('amount').notNull().default(0),
+    isRecapDeleted: boolean('is_recap_deleted').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('earnings_ledger_user_idx').on(table.userId),
+    index('earnings_ledger_source_idx').on(table.sourceId),
+  ],
+);
+
+// Relations
+export const usersRelations = relations(users, ({ one, many }) => ({
+  paymentInfo: one(paymentInfos, {
+    fields: [users.uid],
+    references: [paymentInfos.uid],
+  }),
+  paymentMethods: many(paymentMethods),
+  socialAccounts: many(socialAccounts),
+}));
+
+export const paymentMethodsRelations = relations(paymentMethods, ({ one }) => ({
+  user: one(users, {
+    fields: [paymentMethods.uid],
+    references: [users.uid],
+  }),
+}));
+
+export const paymentInfosRelations = relations(paymentInfos, ({ one }) => ({
+  user: one(users, {
+    fields: [paymentInfos.uid],
+    references: [users.uid],
+  }),
+}));
+
+export const socialAccountsRelations = relations(socialAccounts, ({ one }) => ({
+  user: one(users, {
+    fields: [socialAccounts.uid],
+    references: [users.uid],
+  }),
+}));
+
+export const takeItemListsRelations = relations(takeItemLists, ({ many }) => ({
+  items: many(takeItems),
+}));
+
+export const takeItemsRelations = relations(takeItems, ({ one }) => ({
+  list: one(takeItemLists, {
+    fields: [takeItems.listId],
+    references: [takeItemLists.id],
+  }),
+}));
+
+export const formsRelations = relations(forms, ({ many }) => ({
+  questions: many(formQuestions),
+}));
+
+export const formQuestionsRelations = relations(formQuestions, ({ one }) => ({
+  form: one(forms, {
+    fields: [formQuestions.formId],
+    references: [forms.id],
+  }),
+}));
+
+export const recapsRelations = relations(recaps, ({ many }) => ({
+  shares: many(recapShares),
+}));
+
+export const recapSharesRelations = relations(recapShares, ({ one }) => ({
+  recap: one(recaps, {
+    fields: [recapShares.recapId],
+    references: [recaps.id],
+  }),
+}));

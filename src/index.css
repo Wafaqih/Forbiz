@@ -1,0 +1,219 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Forbiz Brand Palette (derived from logo: #019ffd, #0063ff, #002867) */
+  --color-brand-50: #eff6ff;
+  --color-brand-100: #dbeafe;
+  --color-brand-200: #b8d7ff;
+  --color-brand-300: #85bcff;
+  --color-brand-400: #3b9eff;
+  --color-brand-500: #019ffd;
+  --color-brand-600: #0063ff;
+  --color-brand-700: #0052d6;
+  --color-brand-800: #003ea3;
+  --color-brand-900: #002867;
+  --color-brand-950: #001a45;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--color-brand-600);
+  }
+}
+
+/* =================================
+   FORBIZ - REVENUE SUMMARY BANNER
+================================= */
+
+.revenue-banner {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+
+  width: 100%;
+  min-height: 122px;
+  padding: 22px 24px;
+
+  overflow: hidden;
+  border: 1px solid #dce8ff;
+  border-radius: 16px;
+
+  /* Soft white-blue background */
+  background:
+    radial-gradient(
+      ellipse 42% 125% at 100% 100%,
+      rgba(96, 165, 250, 0.13) 0%,
+      rgba(147, 197, 253, 0.07) 48%,
+      transparent 100%
+    ),
+    linear-gradient(
+      110deg,
+      #ffffff 0%,
+      #fbfdff 48%,
+      #f1f6ff 100%
+    );
+
+  box-shadow:
+    0 3px 12px rgba(37, 99, 235, 0.045),
+    0 1px 3px rgba(37, 99, 235, 0.035);
+
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+/* Decorative curved shapes */
+.revenue-banner::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+
+  width: 330px;
+  height: 330px;
+
+  right: -105px;
+  top: -205px;
+
+  border-radius: 50%;
+
+  background: rgba(219, 234, 254, 0.38);
+
+  pointer-events: none;
+}
+
+.revenue-banner::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+
+  width: 300px;
+  height: 300px;
+
+  right: -135px;
+  bottom: -225px;
+
+  border-radius: 50%;
+
+  background: rgba(191, 219, 254, 0.22);
+
+  pointer-events: none;
+}
+
+/* Content */
+.revenue-banner-content {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
+}
+
+/* Label */
+.revenue-banner-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  margin-bottom: 7px;
+
+  color: #58739e;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+/* Amount */
+.revenue-banner-amount {
+  color: #102b59;
+
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.8px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Description */
+.revenue-banner-description {
+  margin-top: 5px;
+
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+/* Action button */
+.revenue-banner-action {
+  position: relative;
+  z-index: 1;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+
+  flex-shrink: 0;
+
+  min-height: 42px;
+  padding: 0 17px;
+
+  color: #1556c9;
+  background: rgba(219, 234, 254, 0.45);
+
+  border: 1px solid #c9dcff;
+  border-radius: 12px;
+
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+
+  text-decoration: none;
+  cursor: pointer;
+
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.2s ease;
+}
+
+.revenue-banner-action:hover {
+  background: #e5efff;
+  border-color: #a9c8ff;
+  transform: translateY(-1px);
+}
+
+.revenue-banner-action:focus-visible {
+  outline: 3px solid rgba(37, 99, 235, 0.25);
+  outline-offset: 3px;
+}
+
+/* Responsive */
+@media (max-width: 640px) {
+  .revenue-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 20px;
+  }
+
+  .revenue-banner-amount {
+    font-size: 26px;
+  }
+
+  .revenue-banner-action {
+    width: 100%;
+  }
+}

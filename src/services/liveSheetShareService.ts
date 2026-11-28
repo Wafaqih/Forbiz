@@ -1,0 +1,282 @@
+import type { SubmissionRecord } from '@/src/types/form';
+import {
+  hydrateTimestamps,
+  type CompatTimestamp as Timestamp,
+  type Unsubscribe,
+} from '@/src/types/timestamp';
+import {
+  ApiError,
+  apiFetch,
+  createRealtimeSubscription,
+  isPermissionDeniedError,
+  notifyTopic,
+} from '@/src/utils/apiClient';
+
+export type LiveSheetAccessMode = 'public' | 'client';
+
+export interface LiveSheetSecret {
+  formId: string;
+  ownerId: string;
+  activeShareToken: string;
+  active: boolean;
+  clientShareToken?: string | null;
+  clientActive?: boolean;
+  accessMode?: LiveSheetAccessMode;
+  updatedAt: Timestamp;
+}
+
+export interface LiveSheetShare {
+  shareToken: string;
+  formId: string;
+  ownerId: string;
+  formTitle: string;
+  active: boolean;
+  accessMode?: LiveSheetAccessMode;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export function resolveShareAccessMode(mode?: string): LiveSheetAccessMode {
+  return mode === 'client' ? 'client' : 'public';
+}
+
+export function subscribeLiveSheetSecret(
+  formId: string,
+  onData: (secret: LiveSheetSecret | null) => void,
+): Unsubscribe {
+  return createRealtimeSubscription(
+    `live-sheet-secret:${formId}`,
+    async () => {
+      const res = await apiFetch<{ secret: LiveSheetSecret | null }>(
+        `/api/live-sheets/${encodeURIComponent(formId)}/secret`,
+      );
+      return res.secret ? hydrateTimestamps(res.secret) : null;
+    },
+    onData,
+  );
+}
+
+export async function enableLiveSheetShare(input: {
+  formId: string;
+  ownerId: string;
+  formTitle: string;
+  existingSecret: LiveSheetSecret | null;
+  target?: LiveSheetAccessMode;
+  accessMode?: LiveSheetAccessMode;
+  takeItemListId?: string | null;
+  takeItemFormId?: string;
+}): Promise<string> {
+  const cleanTitle = (input.formTitle.trim() || 'Formulir Tanpa Judul').slice(
+    0,
+    150,
+  );
+  const target = resolveShareAccessMode(input.target ?? input.accessMode);
+
+  const res = await apiFetch<{ shareToken: string }>(
+    `/api/live-sheets/${encodeURIComponent(input.formId)}/enable`,
+    {
+      method: 'POST',
+      body: {
+        formTitle: cleanTitle,
+        target,
+      },
+    },
+  );
+
+  notifyTopic(`live-sheet-secret:${input.formId}`);
+  return res.shareToken;
+}
+
+export async function updateLiveSheetShareAccessMode(input: {
+  formId: string;
+  ownerId: string;
+  formTitle: string;
+  existingSecret: LiveSheetSecret;
+  accessMode: LiveSheetAccessMode;
+  takeItemListId?: string | null;
+  takeItemFormId?: string;
+}): Promise<void> {
+  const cleanTitle = (input.formTitle.trim() || 'Formulir Tanpa Judul').slice(
+    0,
+    150,
+  );
+
+  await apiFetch<{ ok: true }>(
+    `/api/live-sheets/${encodeURIComponent(input.formId)}/access-mode`,
+    {
+      method: 'PUT',
+      body: {
+        formTitle: cleanTitle,
+        accessMode: input.accessMode,
+      },
+    },
+  );
+
+  notifyTopic(`live-sheet-secret:${input.formId}`);
+}
+
+export async function disableLiveSheetShare(input: {
+  formId: string;
+  existingSecret: LiveSheetSecret;
+  target?: LiveSheetAccessMode;
+}): Promise<void> {
+  const target = resolveShareAccessMode(input.target);
+  await apiFetch<{ ok: true }>(
+    `/api/live-sheets/${encodeURIComponent(input.formId)}/disable`,
+    {
+      method: 'POST',
+      body: { target },
+    },
+  );
+
+  notifyTopic(`live-sheet-secret:${input.formId}`);
+}
+
+export async function regenerateLiveSheetShare(input: {
+  formId: string;
+  ownerId: string;
+  formTitle: string;
+  oldToken?: string;
+  target?: LiveSheetAccessMode;
+  accessMode?: LiveSheetAccessMode;
+  takeItemListId?: string | null;
+  takeItemFormId?: string;
+}): Promise<string> {
+  const cleanTitle = (input.formTitle.trim() || 'Formulir Tanpa Judul').slice(
+    0,
+    150,
+  );
+  const target = resolveShareAccessMode(input.target ?? input.accessMode);
+
+  const res = await apiFetch<{ shareToken: string }>(
+    `/api/live-sheets/${encodeURIComponent(input.formId)}/regenerate`,
+    {
+      method: 'POST',
+      body: {
+        formTitle: cleanTitle,
+        target,
+      },
+    },
+  );
+
+  notifyTopic(`live-sheet-secret:${input.formId}`);
+  return res.shareToken;
+}
+
+export async function getSharedLiveSheetInfo(
+  shareToken: string,
+): Promise<{ state: 'ok'; share: LiveSheetShare } | { state: 'invalid' }> {
+  try {
+    const res = await apiFetch<
+      { state: 'ok'; share: LiveSheetShare } | { state: 'invalid' }
+    >(`/api/shared-sheets/${encodeURIComponent(shareToken)}`, {
+      authMode: 'none',
+    });
+    if (res.state !== 'ok') {
+      return { state: 'invalid' };
+    }
+    return {
+      state: 'ok',
+      share: hydrateTimestamps(res.share),
+    };
+  } catch (error) {
+    if (
+      isPermissionDeniedError(error) ||
+      (error instanceof ApiError && error.status === 404)
+    ) {
+      return { state: 'invalid' };
+    }
+    throw error;
+  }
+}
+
+export async function registerSharedLiveSheetViewer(
+  share: LiveSheetShare,
+  _uid: string,
+): Promise<boolean> {
+  try {
+    const res = await apiFetch<{ ok: boolean }>(
+      `/api/shared-sheets/${encodeURIComponent(share.shareToken)}/join`,
+      { method: 'POST' },
+    );
+    return Boolean(res.ok);
+  } catch (error) {
+    if (
+      isPermissionDeniedError(error) ||
+      (error instanceof ApiError && (error.status === 404 || error.status === 401))
+    ) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+export async function joinSharedLiveSheet(
+  shareToken: string,
+  uid: string,
+): Promise<{ state: 'ok'; share: LiveSheetShare } | { state: 'invalid' }> {
+  const info = await getSharedLiveSheetInfo(shareToken);
+  if (info.state !== 'ok') {
+    return { state: 'invalid' };
+  }
+  const ok = await registerSharedLiveSheetViewer(info.share, uid);
+  return ok ? info : { state: 'invalid' };
+}
+
+export function subscribeSharedLiveSheetStatus(
+  shareToken: string,
+  onRevoked: () => void,
+  onUpdate?: (share: LiveSheetShare) => void,
+): Unsubscribe {
+  return createRealtimeSubscription(
+    `shared-sheet-status:${shareToken}`,
+    () => getSharedLiveSheetInfo(shareToken),
+    (res) => {
+      if (res.state !== 'ok' || !res.share.active) {
+        onRevoked();
+        return;
+      }
+      onUpdate?.(res.share);
+    },
+    () => {
+      onRevoked();
+    },
+    { shareToken },
+  );
+}
+
+export function subscribeSharedFormSubmissions(
+  shareToken: string,
+  formId: string,
+  onData: (submissions: SubmissionRecord[]) => void,
+  onRevoked: () => void,
+): Unsubscribe {
+  return createRealtimeSubscription(
+    `shared-submissions:${shareToken}:${formId}`,
+    async () => {
+      const res = await apiFetch<{ submissions: SubmissionRecord[] }>(
+        `/api/shared-sheets/${encodeURIComponent(shareToken)}/forms/${encodeURIComponent(formId)}/submissions`,
+        { authMode: 'optional' },
+      );
+      const items = hydrateTimestamps(res.submissions ?? []);
+      items.sort((a, b) => {
+        const aTime = a.submittedAt?.toMillis?.() ?? 0;
+        const bTime = b.submittedAt?.toMillis?.() ?? 0;
+        return bTime - aTime;
+      });
+      return items;
+    },
+    onData,
+    (error) => {
+      if (
+        isPermissionDeniedError(error) ||
+        (error instanceof ApiError && (error.status === 401 || error.status === 404))
+      ) {
+        onRevoked();
+        return;
+      }
+      console.error('Failed loading shared live sheet submissions:', error);
+    },
+    { shareToken },
+  );
+}

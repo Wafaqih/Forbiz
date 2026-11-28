@@ -1,0 +1,1553 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidConnectionId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidToken(token) {
+      return token is string && token.size() >= 16 && token.size() <= 128 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function getForm(formId) {
+      return get(/databases/$(database)/documents/forms/$(formId));
+    }
+
+    function getFormAfter(formId) {
+      return getAfter(/databases/$(database)/documents/forms/$(formId));
+    }
+
+    function formExists(formId) {
+      return exists(/databases/$(database)/documents/forms/$(formId));
+    }
+
+    function batchGroupExists(groupId) {
+      return exists(/databases/$(database)/documents/batchGroups/$(groupId));
+    }
+
+    function getBatchGroup(groupId) {
+      return get(/databases/$(database)/documents/batchGroups/$(groupId));
+    }
+
+    function getTakeList(listId) {
+      return get(/databases/$(database)/documents/takeItemLists/$(listId));
+    }
+
+    function takeListExists(listId) {
+      return exists(/databases/$(database)/documents/takeItemLists/$(listId));
+    }
+
+    function isSharedSheetViewer(formId) {
+      return isValidId(formId)
+        && exists(/databases/$(database)/documents/liveSheetSecrets/$(formId))
+        && get(/databases/$(database)/documents/liveSheetSecrets/$(formId)).data.active == true
+        && exists(/databases/$(database)/documents/liveSheetViewers/$(formId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/liveSheetViewers/$(formId + '_' + request.auth.uid)).data.shareToken
+           == get(/databases/$(database)/documents/liveSheetSecrets/$(formId)).data.activeShareToken;
+    }
+
+    function isPublicSharedSheet(formId) {
+      return isValidId(formId)
+        && exists(/databases/$(database)/documents/liveSheetSecrets/$(formId))
+        && get(/databases/$(database)/documents/liveSheetSecrets/$(formId)).data.active == true
+        && 'accessMode' in get(/databases/$(database)/documents/liveSheetSecrets/$(formId)).data
+        && get(/databases/$(database)/documents/liveSheetSecrets/$(formId)).data.accessMode == 'public';
+    }
+
+    function isFormSharedViewer(formId) {
+      return isSharedSheetViewer(formId)
+        || (
+          formExists(formId)
+          && 'batchGroupId' in getForm(formId).data
+          && getForm(formId).data.batchGroupId is string
+          && isSharedSheetViewer(getForm(formId).data.batchGroupId)
+        );
+    }
+
+    function isFormPublicShared(formId) {
+      return isPublicSharedSheet(formId)
+        || (
+          formExists(formId)
+          && 'batchGroupId' in getForm(formId).data
+          && getForm(formId).data.batchGroupId is string
+          && isPublicSharedSheet(getForm(formId).data.batchGroupId)
+        );
+    }
+
+    function isPublicSharedTakeList(listId) {
+      return isValidId(listId)
+        && exists(/databases/$(database)/documents/publicTakeItemLinks/$(listId))
+        && get(/databases/$(database)/documents/publicTakeItemLinks/$(listId)).data.formId is string
+        && isFormPublicShared(get(/databases/$(database)/documents/publicTakeItemLinks/$(listId)).data.formId)
+        && formExists(get(/databases/$(database)/documents/publicTakeItemLinks/$(listId)).data.formId)
+        && getForm(get(/databases/$(database)/documents/publicTakeItemLinks/$(listId)).data.formId).data.takeItemListId == listId;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'photoURL', 'createdAt', 'updatedAt', 'accountType', 'upgradedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.email == request.auth.token.email
+        && data.photoURL is string
+        && data.photoURL.size() <= 1000
+        && (!('accountType' in data) || data.accountType in ['standard', 'creator', 'team'])
+        && (!('upgradedAt' in data) || data.upgradedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentInfo(data, uid) {
+      return data.keys().hasAll(['uid', 'providerName', 'accountNumber', 'accountHolder', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'providerName', 'accountNumber', 'accountHolder', 'activeMethodId', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.providerName is string
+        && data.providerName.size() >= 1
+        && data.providerName.size() <= 60
+        && data.accountNumber is string
+        && data.accountNumber.size() >= 1
+        && data.accountNumber.size() <= 60
+        && data.accountHolder is string
+        && data.accountHolder.size() >= 1
+        && data.accountHolder.size() <= 80
+        && (!('activeMethodId' in data) || isValidId(data.activeMethodId))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentMethod(data, uid, methodId) {
+      return data.keys().hasAll(['id', 'uid', 'providerName', 'accountNumber', 'accountHolder', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'providerName', 'accountNumber', 'accountHolder', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == methodId
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.providerName is string
+        && data.providerName.size() >= 1
+        && data.providerName.size() <= 60
+        && data.accountNumber is string
+        && data.accountNumber.size() >= 1
+        && data.accountNumber.size() <= 60
+        && data.accountHolder is string
+        && data.accountHolder.size() >= 1
+        && data.accountHolder.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSocialAccount(data, uid, accountId) {
+      return data.keys().hasAll(['id', 'uid', 'platform', 'username', 'accountUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'uid', 'platform', 'username', 'accountUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == accountId
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.platform in ['Instagram', 'Tiktok', 'Youtube', 'X', 'Threads', 'Facebook']
+        && data.username is string
+        && data.username.size() >= 1
+        && data.username.size() <= 100
+        && data.accountUrl is string
+        && data.accountUrl.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamInvite(data, inviteId) {
+      return data.keys().hasAll(['inviteToken', 'inviterId', 'inviterName', 'relationType', 'teamLabel', 'inviteMode', 'targetEmail', 'status', 'acceptedByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['inviteToken', 'inviterId', 'inviterName', 'relationType', 'teamLabel', 'inviteMode', 'targetEmail', 'status', 'acceptedByUid', 'createdAt', 'updatedAt'])
+        && isValidToken(data.inviteToken)
+        && data.inviteToken == inviteId
+        && isValidId(data.inviterId)
+        && data.inviterName is string
+        && data.inviterName.size() >= 1
+        && data.inviterName.size() <= 80
+        && data.relationType in ['member', 'partner']
+        && data.teamLabel is string
+        && data.teamLabel.size() <= 100
+        && data.inviteMode in ['email', 'link']
+        && data.targetEmail is string
+        && data.targetEmail.size() <= 254
+        && (
+          (data.inviteMode == 'link' && data.targetEmail == '')
+          || (data.inviteMode == 'email' && data.targetEmail.size() >= 3)
+        )
+        && data.status in ['pending', 'accepted', 'declined', 'revoked']
+        && (data.acceptedByUid == null || isValidId(data.acceptedByUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTeamConnection(data, connId) {
+      return data.keys().hasAll(['connectionId', 'inviterId', 'inviterName', 'memberId', 'memberName', 'memberEmail', 'memberAccountType', 'relationType', 'teamName', 'inviteId', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['connectionId', 'inviterId', 'inviterName', 'memberId', 'memberName', 'memberEmail', 'memberAccountType', 'relationType', 'teamName', 'inviteId', 'status', 'createdAt', 'updatedAt'])
+        && isValidConnectionId(data.connectionId)
+        && data.connectionId == connId
+        && connId == (data.inviterId + '_' + data.memberId)
+        && isValidId(data.inviterId)
+        && isValidId(data.memberId)
+        && data.inviterId != data.memberId
+        && data.inviterName is string
+        && data.inviterName.size() >= 1
+        && data.inviterName.size() <= 80
+        && data.memberName is string
+        && data.memberName.size() >= 1
+        && data.memberName.size() <= 80
+        && data.memberEmail is string
+        && data.memberEmail.size() >= 3
+        && data.memberEmail.size() <= 254
+        && data.memberAccountType in ['standard', 'creator', 'team']
+        && data.relationType in ['member', 'partner']
+        && data.teamName is string
+        && data.teamName.size() >= 1
+        && data.teamName.size() <= 100
+        && isValidToken(data.inviteId)
+        && data.status in ['active', 'removed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidForm(data) {
+      return data.keys().hasAll(['title', 'description', 'ownerId', 'ownerName', 'status', 'currentVersion', 'responseCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'title', 'description', 'ownerId', 'ownerName', 'status',
+          'currentVersion', 'responseCount', 'responseLimit', 'createdAt', 'updatedAt', 'publishedAt',
+          'takeItemListId', 'takeItemListTitle', 'takeItemRequired', 'takeItemSelectionMode', 'takeItemMaxCount',
+          'batchGroupId', 'batchNumber'
+        ])
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 150
+        && data.description is string
+        && data.description.size() <= 2000
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerName is string
+        && data.ownerName.size() >= 1
+        && data.ownerName.size() <= 80
+        && data.status in ['Draft', 'Published', 'Closed']
+        && data.currentVersion is int
+        && data.currentVersion >= 1
+        && data.responseCount is int
+        && data.responseCount >= 0
+        && (!('responseLimit' in data) || data.responseLimit == null || (data.responseLimit is int && data.responseLimit >= 1 && data.responseLimit <= 100000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('publishedAt' in data) || data.publishedAt is timestamp)
+        && (!('takeItemListId' in data) || data.takeItemListId == null || isValidId(data.takeItemListId))
+        && (!('takeItemListTitle' in data) || data.takeItemListTitle == null || (data.takeItemListTitle is string && data.takeItemListTitle.size() <= 200))
+        && (!('takeItemRequired' in data) || data.takeItemRequired is bool)
+        && (!('takeItemSelectionMode' in data) || data.takeItemSelectionMode in ['single', 'custom', 'unlimited'])
+        && (!('takeItemMaxCount' in data) || (data.takeItemMaxCount is int && data.takeItemMaxCount >= 1 && data.takeItemMaxCount <= 15))
+        && (!('batchGroupId' in data) || data.batchGroupId == null || isValidId(data.batchGroupId))
+        && (!('batchNumber' in data) || data.batchNumber == null || (data.batchNumber is int && data.batchNumber >= 1 && data.batchNumber <= 500));
+    }
+
+    function isValidBatchGroupItem(item) {
+      return item is map
+        && item.keys().hasAll(['formId', 'batchNumber'])
+        && item.keys().hasOnly(['formId', 'batchNumber'])
+        && isValidId(item.formId)
+        && item.batchNumber is int
+        && item.batchNumber >= 1
+        && item.batchNumber <= 500;
+    }
+
+    function isValidBatchGroup(data, groupId) {
+      return data.keys().hasAll(['groupId', 'ownerId', 'items', 'updatedAt'])
+        && data.keys().hasOnly(['groupId', 'ownerId', 'items', 'updatedAt'])
+        && isValidId(data.groupId)
+        && data.groupId == groupId
+        && isValidId(data.ownerId)
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 50
+        && isValidBatchGroupItem(data.items[0])
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChoiceSettings(cs) {
+      return cs is map
+        && cs.keys().hasAll(['allowMultiple', 'options'])
+        && cs.keys().hasOnly(['allowMultiple', 'options'])
+        && cs.allowMultiple is bool
+        && cs.options is list
+        && cs.options.size() >= 1
+        && cs.options.size() <= 30
+        && cs.options[0] is string
+        && cs.options[0].size() >= 1
+        && cs.options[0].size() <= 150;
+    }
+
+    function isValidUploadSettings(us) {
+      return us is map
+        && us.keys().hasAll(['acceptedTypes', 'maxSizeMB'])
+        && us.keys().hasOnly(['acceptedTypes', 'maxSizeMB'])
+        && us.acceptedTypes is list
+        && us.acceptedTypes.size() >= 1
+        && us.acceptedTypes.size() <= 5
+        && us.acceptedTypes.hasOnly(['any', 'image', 'pdf', 'document', 'spreadsheet'])
+        && us.maxSizeMB is int
+        && us.maxSizeMB >= 1
+        && us.maxSizeMB <= 25;
+    }
+
+    function isValidTeamChoiceOption(opt) {
+      return opt is map
+        && opt.keys().hasAll(['connectionId', 'memberId', 'teamName'])
+        && opt.keys().hasOnly(['connectionId', 'memberId', 'teamName'])
+        && isValidConnectionId(opt.connectionId)
+        && isValidId(opt.memberId)
+        && opt.teamName is string
+        && opt.teamName.size() >= 1
+        && opt.teamName.size() <= 100;
+    }
+
+    function isValidTeamChoiceSettings(tcs) {
+      return tcs is map
+        && tcs.keys().hasAll(['teams'])
+        && tcs.keys().hasOnly(['teams'])
+        && tcs.teams is list
+        && tcs.teams.size() <= 30
+        && (tcs.teams.size() == 0 || isValidTeamChoiceOption(tcs.teams[0]));
+    }
+
+    function isValidSocialMediaSettings(sms) {
+      return sms is map
+        && sms.keys().hasAll(['platforms'])
+        && sms.keys().hasOnly(['platforms'])
+        && sms.platforms is list
+        && sms.platforms.size() <= 6
+        && (sms.platforms.size() == 0 || sms.platforms[0] in ['Instagram', 'Tiktok', 'Youtube', 'X', 'Threads', 'Facebook']);
+    }
+
+    function isValidFormQuestion(data) {
+      return data.keys().hasAll(['type', 'title', 'description', 'required', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['type', 'title', 'description', 'required', 'order', 'choiceSettings', 'uploadSettings', 'teamChoiceSettings', 'socialMediaSettings', 'createdAt', 'updatedAt'])
+        && data.type in ['short_text', 'long_text', 'choice', 'upload_file', 'choice_team', 'social_media']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.description is string
+        && data.description.size() <= 500
+        && data.required is bool
+        && data.order is int
+        && data.order >= 0
+        && data.order <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (
+          (data.type in ['short_text', 'long_text'] && !('choiceSettings' in data) && !('uploadSettings' in data) && !('teamChoiceSettings' in data) && !('socialMediaSettings' in data))
+          || (data.type == 'choice' && 'choiceSettings' in data && !('uploadSettings' in data) && !('teamChoiceSettings' in data) && !('socialMediaSettings' in data) && isValidChoiceSettings(data.choiceSettings))
+          || (data.type == 'upload_file' && 'uploadSettings' in data && !('choiceSettings' in data) && !('teamChoiceSettings' in data) && !('socialMediaSettings' in data) && isValidUploadSettings(data.uploadSettings))
+          || (data.type == 'choice_team' && 'teamChoiceSettings' in data && !('choiceSettings' in data) && !('uploadSettings' in data) && !('socialMediaSettings' in data) && isValidTeamChoiceSettings(data.teamChoiceSettings))
+          || (data.type == 'social_media' && 'socialMediaSettings' in data && !('choiceSettings' in data) && !('uploadSettings' in data) && !('teamChoiceSettings' in data) && isValidSocialMediaSettings(data.socialMediaSettings))
+        );
+    }
+
+    function isValidQuestionSnapshot(item) {
+      return item is map
+        && item.keys().hasAll(['id', 'title', 'type', 'order'])
+        && item.keys().hasOnly(['id', 'title', 'type', 'order'])
+        && item.id is string
+        && isValidId(item.id)
+        && item.title is string
+        && item.title.size() >= 1
+        && item.title.size() <= 200
+        && item.type in ['short_text', 'long_text', 'choice', 'upload_file', 'choice_team', 'social_media']
+        && item.order is int
+        && item.order >= 0
+        && item.order <= 500;
+    }
+
+    function isValidClaimedTakeItem(item) {
+      return item is map
+        && item.keys().hasAll(['listId', 'listTitle', 'itemId', 'label'])
+        && item.keys().hasOnly(['listId', 'listTitle', 'itemId', 'label'])
+        && isValidId(item.listId)
+        && item.listTitle is string
+        && item.listTitle.size() >= 1
+        && item.listTitle.size() <= 200
+        && isValidId(item.itemId)
+        && item.label is string
+        && item.label.size() >= 1
+        && item.label.size() <= 200;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll(['formId', 'formTitle', 'formOwnerId', 'formOwnerName', 'formVersion', 'userId', 'userName', 'answers', 'questionSnapshots', 'takeItemListId', 'takeItems', 'submittedAt'])
+        && data.keys().hasOnly(['formId', 'formTitle', 'formOwnerId', 'formOwnerName', 'formVersion', 'userId', 'userName', 'answers', 'questionSnapshots', 'takeItemListId', 'takeItems', 'submittedAt'])
+        && data.formId is string
+        && isValidId(data.formId)
+        && data.formTitle is string
+        && data.formTitle.size() >= 1
+        && data.formTitle.size() <= 150
+        && data.formOwnerId is string
+        && isValidId(data.formOwnerId)
+        && data.formOwnerName is string
+        && data.formOwnerName.size() >= 1
+        && data.formOwnerName.size() <= 80
+        && data.formVersion is int
+        && data.formVersion >= 1
+        && data.userId is string
+        && isValidId(data.userId)
+        && data.userName is string
+        && data.userName.size() >= 1
+        && data.userName.size() <= 80
+        && data.answers is map
+        && data.answers.size() <= 100
+        && data.questionSnapshots is list
+        && data.questionSnapshots.size() <= 100
+        && (data.questionSnapshots.size() == 0 || isValidQuestionSnapshot(data.questionSnapshots[0]))
+        && (data.takeItemListId == null || isValidId(data.takeItemListId))
+        && data.takeItems is list
+        && data.takeItems.size() <= 15
+        && (data.takeItems.size() == 0 || isValidClaimedTakeItem(data.takeItems[0]))
+        && data.submittedAt is timestamp;
+    }
+
+    function isValidTakeItemList(data) {
+      return data.keys().hasAll(['title', 'description', 'ownerId', 'ownerName', 'reservationDurationMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['title', 'description', 'ownerId', 'ownerName', 'reservationDurationMinutes', 'createdAt', 'updatedAt'])
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 200
+        && data.description is string
+        && data.description.size() <= 500
+        && isValidId(data.ownerId)
+        && data.ownerName is string
+        && data.ownerName.size() >= 1
+        && data.ownerName.size() <= 80
+        && data.reservationDurationMinutes is int
+        && data.reservationDurationMinutes >= 0
+        && data.reservationDurationMinutes <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTakeItem(data, listId) {
+      return data.keys().hasAll(['listId', 'label', 'status', 'takenBy', 'takenByName', 'takenUntil', 'submissionId', 'claimedAt', 'order', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['listId', 'label', 'status', 'takenBy', 'takenByName', 'takenUntil', 'submissionId', 'claimedAt', 'order', 'createdAt', 'updatedAt'])
+        && isValidId(data.listId)
+        && data.listId == listId
+        && data.label is string
+        && data.label.size() >= 1
+        && data.label.size() <= 200
+        && data.status in ['available', 'reserved', 'claimed']
+        && data.order is int
+        && data.order >= 0
+        && data.order <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (
+          (
+            data.status == 'available'
+            && data.takenBy == null
+            && data.takenByName == null
+            && data.takenUntil == null
+            && data.submissionId == null
+            && data.claimedAt == null
+          )
+          || (
+            data.status == 'reserved'
+            && isValidId(data.takenBy)
+            && data.takenByName is string
+            && data.takenByName.size() >= 1
+            && data.takenByName.size() <= 80
+            && (data.takenUntil == null || data.takenUntil is timestamp)
+            && data.submissionId == null
+            && data.claimedAt == null
+          )
+          || (
+            data.status == 'claimed'
+            && isValidId(data.takenBy)
+            && data.takenByName is string
+            && data.takenByName.size() >= 1
+            && data.takenByName.size() <= 80
+            && data.takenUntil == null
+            && isValidId(data.submissionId)
+            && data.claimedAt is timestamp
+          )
+        );
+    }
+
+    function isValidLiveSheetSecret(data, formId) {
+      return data.keys().hasAll(['formId', 'ownerId', 'activeShareToken', 'active', 'updatedAt'])
+        && data.keys().hasOnly(['formId', 'ownerId', 'activeShareToken', 'active', 'accessMode', 'updatedAt'])
+        && data.formId is string
+        && isValidId(data.formId)
+        && data.formId == formId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidToken(data.activeShareToken)
+        && data.active is bool
+        && (!('accessMode' in data) || data.accessMode in ['authenticated', 'public'])
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveSheetShare(data, shareToken) {
+      return data.keys().hasAll(['shareToken', 'formId', 'ownerId', 'formTitle', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['shareToken', 'formId', 'ownerId', 'formTitle', 'active', 'accessMode', 'createdAt', 'updatedAt'])
+        && isValidToken(data.shareToken)
+        && data.shareToken == shareToken
+        && data.formId is string
+        && isValidId(data.formId)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.formTitle is string
+        && data.formTitle.size() >= 1
+        && data.formTitle.size() <= 150
+        && data.active is bool
+        && (!('accessMode' in data) || data.accessMode in ['authenticated', 'public'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveSheetViewer(data, viewerId) {
+      return data.keys().hasAll(['formId', 'uid', 'shareToken', 'joinedAt'])
+        && data.keys().hasOnly(['formId', 'uid', 'shareToken', 'joinedAt'])
+        && data.formId is string
+        && isValidId(data.formId)
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && viewerId == (data.formId + '_' + request.auth.uid)
+        && isValidToken(data.shareToken)
+        && data.joinedAt is timestamp;
+    }
+
+    function isValidPublicTakeItemLink(data, listId) {
+      return data.keys().hasAll(['listId', 'formId', 'ownerId'])
+        && data.keys().hasOnly(['listId', 'formId', 'ownerId'])
+        && data.listId is string
+        && isValidId(data.listId)
+        && data.listId == listId
+        && data.formId is string
+        && isValidId(data.formId)
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid;
+    }
+
+    function isValidFormPrivateConfig(data, formId) {
+      return data.keys().hasAll(['formId', 'ownerId', 'fee', 'updatedAt'])
+        && data.keys().hasOnly(['formId', 'ownerId', 'fee', 'updatedAt'])
+        && data.formId is string
+        && isValidId(data.formId)
+        && data.formId == formId
+        && data.ownerId is string
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.fee is int
+        && data.fee >= 0
+        && data.fee <= 1000000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecapFeeConfig(fc) {
+      return fc is map
+        && fc.keys().hasAll(['defaultFee', 'rowFees'])
+        && fc.keys().hasOnly(['defaultFee', 'rowFees'])
+        && (fc.defaultFee is int || fc.defaultFee is float)
+        && fc.defaultFee >= 0
+        && fc.defaultFee <= 1000000000
+        && fc.rowFees is map
+        && fc.rowFees.size() <= 500;
+    }
+
+    function isValidRecapPaymentStatuses(ps) {
+      return ps is map
+        && ps.size() <= 500;
+    }
+
+    function isValidRecap(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'selectedFormIds', 'summaryData', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'ownerName', 'title', 'selectedFormIds', 'summaryData', 'feeConfig', 'paymentStatuses', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80))
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 150
+        && data.selectedFormIds is list
+        && data.selectedFormIds.size() >= 1
+        && data.selectedFormIds.size() <= 50
+        && isValidId(data.selectedFormIds[0])
+        && data.summaryData is map
+        && data.summaryData.keys().hasAll(['totalForms', 'totalSubmissions', 'submissionsByForm', 'submissions'])
+        && data.summaryData.keys().hasOnly(['totalForms', 'totalSubmissions', 'submissionsByForm', 'submissions'])
+        && data.summaryData.totalForms is int
+        && data.summaryData.totalForms >= 1
+        && data.summaryData.totalForms <= 50
+        && data.summaryData.totalSubmissions is int
+        && data.summaryData.totalSubmissions >= 0
+        && data.summaryData.totalSubmissions <= 100000
+        && data.summaryData.submissionsByForm is map
+        && data.summaryData.submissions is list
+        && (!('feeConfig' in data) || isValidRecapFeeConfig(data.feeConfig))
+        && (!('paymentStatuses' in data) || isValidRecapPaymentStatuses(data.paymentStatuses))
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidRecapShare(data, shareId) {
+      return data.keys().hasAll(['shareId', 'recapId', 'recapTitle', 'ownerId', 'ownerName', 'partnerId', 'partnerName', 'connectionId', 'totalForms', 'totalSubmissions', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['shareId', 'recapId', 'recapTitle', 'ownerId', 'ownerName', 'partnerId', 'partnerName', 'connectionId', 'totalForms', 'totalSubmissions', 'recapCreatedAt', 'status', 'feeConfig', 'paymentStatuses', 'createdAt', 'updatedAt'])
+        && isValidConnectionId(data.shareId)
+        && data.shareId == shareId
+        && shareId == (data.recapId + '_' + data.partnerId)
+        && isValidId(data.recapId)
+        && data.recapTitle is string
+        && data.recapTitle.size() >= 1
+        && data.recapTitle.size() <= 150
+        && isValidId(data.ownerId)
+        && data.ownerName is string
+        && data.ownerName.size() >= 1
+        && data.ownerName.size() <= 80
+        && isValidId(data.partnerId)
+        && data.partnerId != data.ownerId
+        && data.partnerName is string
+        && data.partnerName.size() >= 1
+        && data.partnerName.size() <= 80
+        && isValidConnectionId(data.connectionId)
+        && data.totalForms is int
+        && data.totalForms >= 1
+        && data.totalForms <= 50
+        && data.totalSubmissions is int
+        && data.totalSubmissions >= 0
+        && data.totalSubmissions <= 100000
+        && (!('recapCreatedAt' in data) || data.recapCreatedAt == null || data.recapCreatedAt is timestamp)
+        && data.status in ['pending', 'accepted', 'declined']
+        && (!('feeConfig' in data) || isValidRecapFeeConfig(data.feeConfig))
+        && (!('paymentStatuses' in data) || isValidRecapPaymentStatuses(data.paymentStatuses))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerConnectionForShare(connId, ownerId, partnerId) {
+      return isValidConnectionId(connId)
+        && exists(/databases/$(database)/documents/teamConnections/$(connId))
+        && get(/databases/$(database)/documents/teamConnections/$(connId)).data.status == 'active'
+        && get(/databases/$(database)/documents/teamConnections/$(connId)).data.relationType == 'partner'
+        && (
+          (
+            get(/databases/$(database)/documents/teamConnections/$(connId)).data.inviterId == ownerId
+            && get(/databases/$(database)/documents/teamConnections/$(connId)).data.memberId == partnerId
+          )
+          || (
+            get(/databases/$(database)/documents/teamConnections/$(connId)).data.memberId == ownerId
+            && get(/databases/$(database)/documents/teamConnections/$(connId)).data.inviterId == partnerId
+          )
+        );
+    }
+
+    // --- Collection Rules ---
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+      allow create: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming(), uid)
+        && (!('accountType' in incoming()) || incoming().accountType == 'standard')
+        && !('upgradedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(uid)
+        && isOwner(uid)
+        && isValidUserProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoURL', 'updatedAt'])
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['accountType', 'upgradedAt', 'updatedAt'])
+            && 'accountType' in incoming()
+            && incoming().accountType in ['standard', 'creator', 'team']
+            && 'upgradedAt' in incoming()
+            && incoming().upgradedAt == request.time
+          )
+        );
+      allow delete: if false;
+
+      match /paymentMethods/{methodId} {
+        allow get: if isValidId(uid) && isValidId(methodId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid)
+          && isValidId(methodId)
+          && isOwner(uid)
+          && isValidPaymentMethod(incoming(), uid, methodId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && isValidId(methodId)
+          && isOwner(uid)
+          && isValidPaymentMethod(incoming(), uid, methodId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['providerName', 'accountNumber', 'accountHolder', 'updatedAt']);
+        allow delete: if isValidId(uid) && isValidId(methodId) && isOwner(uid);
+      }
+
+      match /socialAccounts/{accountId} {
+        allow get: if isValidId(uid) && isValidId(accountId) && isOwner(uid);
+        allow list: if isValidId(uid) && isOwner(uid);
+        allow create: if isValidId(uid)
+          && isValidId(accountId)
+          && isOwner(uid)
+          && isValidSocialAccount(incoming(), uid, accountId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(uid)
+          && isValidId(accountId)
+          && isOwner(uid)
+          && isValidSocialAccount(incoming(), uid, accountId)
+          && incoming().id == existing().id
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['platform', 'username', 'accountUrl', 'updatedAt']);
+        allow delete: if isValidId(uid) && isValidId(accountId) && isOwner(uid);
+      }
+    }
+
+    match /paymentInfos/{uid} {
+      allow get: if isValidId(uid)
+        && isVerifiedUser()
+        && (
+          request.auth.uid == uid
+          || (
+            exists(/databases/$(database)/documents/teamConnections/$(request.auth.uid + '_' + uid))
+            && get(/databases/$(database)/documents/teamConnections/$(request.auth.uid + '_' + uid)).data.status == 'active'
+          )
+        );
+      allow list: if false;
+      allow create, update: if isValidId(uid)
+        && isOwner(uid)
+        && isValidPaymentInfo(incoming(), uid)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(uid) && isOwner(uid);
+    }
+
+    match /teamInvites/{inviteId} {
+      allow get: if isValidToken(inviteId)
+        && isVerifiedUser()
+        && resource != null
+        && (
+          existing().inviterId == request.auth.uid
+          || existing().acceptedByUid == request.auth.uid
+          || (existing().inviteMode == 'email' && existing().targetEmail == request.auth.token.email.lower())
+          || (existing().inviteMode == 'link' && existing().status == 'pending')
+        );
+      allow list: if isVerifiedUser()
+        && (
+          resource.data.inviterId == request.auth.uid
+          || resource.data.acceptedByUid == request.auth.uid
+          || (resource.data.inviteMode == 'email' && resource.data.targetEmail == request.auth.token.email.lower())
+        );
+      allow create: if isValidToken(inviteId)
+        && isVerifiedUser()
+        && isValidTeamInvite(incoming(), inviteId)
+        && incoming().inviterId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().acceptedByUid == null
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !(incoming().inviteMode == 'email' && incoming().targetEmail == request.auth.token.email.lower())
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType == 'creator';
+      allow update: if isValidToken(inviteId)
+        && isVerifiedUser()
+        && isValidTeamInvite(incoming(), inviteId)
+        && existing().status == 'pending'
+        && incoming().inviteToken == existing().inviteToken
+        && incoming().inviterId == existing().inviterId
+        && incoming().relationType == existing().relationType
+        && incoming().inviteMode == existing().inviteMode
+        && incoming().targetEmail == existing().targetEmail
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().inviterId == request.auth.uid
+            && incoming().status == 'revoked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().inviterId != request.auth.uid
+            && existing().inviteMode == 'email'
+            && existing().targetEmail == request.auth.token.email.lower()
+            && incoming().status == 'accepted'
+            && incoming().acceptedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acceptedByUid', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/teamConnections/$(existing().inviterId + '_' + request.auth.uid))
+            && getAfter(/databases/$(database)/documents/teamConnections/$(existing().inviterId + '_' + request.auth.uid)).data.status == 'active'
+            && getAfter(/databases/$(database)/documents/teamConnections/$(existing().inviterId + '_' + request.auth.uid)).data.inviteId == inviteId
+          )
+          || (
+            existing().inviterId != request.auth.uid
+            && existing().inviteMode == 'email'
+            && existing().targetEmail == request.auth.token.email.lower()
+            && incoming().status == 'declined'
+            && incoming().acceptedByUid == null
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidToken(inviteId) && isVerifiedUser() && existing().inviterId == request.auth.uid;
+    }
+
+    match /teamConnections/{connId} {
+      allow get: if isValidConnectionId(connId)
+        && isVerifiedUser()
+        && resource != null
+        && (existing().inviterId == request.auth.uid || existing().memberId == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && (resource.data.inviterId == request.auth.uid || resource.data.memberId == request.auth.uid);
+      allow create: if isValidConnectionId(connId)
+        && isVerifiedUser()
+        && isValidTeamConnection(incoming(), connId)
+        && incoming().memberId == request.auth.uid
+        && incoming().memberEmail == request.auth.token.email
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (
+          (
+            incoming().relationType == 'partner'
+            && (
+              (!('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) && incoming().memberAccountType == 'standard')
+              || ('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data && incoming().memberAccountType == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType)
+            )
+            && incoming().teamName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
+          )
+          || (
+            incoming().relationType == 'member'
+            && (
+              !('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+              || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType != 'creator'
+            )
+            && (
+              (!('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) && incoming().memberAccountType == 'standard')
+              || ('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data && incoming().memberAccountType == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType)
+            )
+            && incoming().memberAccountType != 'creator'
+          )
+        )
+        && exists(/databases/$(database)/documents/teamInvites/$(incoming().inviteId))
+        && get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.inviterId == incoming().inviterId
+        && get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.relationType == incoming().relationType
+        && get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.status == 'pending'
+        && (
+          get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.inviteMode == 'link'
+          || (
+            get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.inviteMode == 'email'
+            && getAfter(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.status == 'accepted'
+            && getAfter(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.acceptedByUid == request.auth.uid
+          )
+        );
+      allow update: if isValidConnectionId(connId)
+        && isVerifiedUser()
+        && isValidTeamConnection(incoming(), connId)
+        && incoming().connectionId == existing().connectionId
+        && incoming().inviterId == existing().inviterId
+        && incoming().memberId == existing().memberId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().memberId == request.auth.uid
+            && incoming().memberEmail == request.auth.token.email
+            && incoming().status == 'active'
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+            && (
+              (
+                incoming().relationType == 'partner'
+                && (
+                  (!('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) && incoming().memberAccountType == 'standard')
+                  || ('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data && incoming().memberAccountType == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType)
+                )
+                && incoming().teamName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
+              )
+              || (
+                incoming().relationType == 'member'
+                && (
+                  !('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+                  || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType != 'creator'
+                )
+                && (
+                  (!('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) && incoming().memberAccountType == 'standard')
+                  || ('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data && incoming().memberAccountType == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType)
+                )
+                && incoming().memberAccountType != 'creator'
+              )
+            )
+            && exists(/databases/$(database)/documents/teamInvites/$(incoming().inviteId))
+            && get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.inviterId == incoming().inviterId
+            && get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.relationType == incoming().relationType
+            && get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.status == 'pending'
+            && (
+              get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.inviteMode == 'link'
+              || (
+                get(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.inviteMode == 'email'
+                && getAfter(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.status == 'accepted'
+                && getAfter(/databases/$(database)/documents/teamInvites/$(incoming().inviteId)).data.acceptedByUid == request.auth.uid
+              )
+            )
+            && incoming().diff(existing()).affectedKeys().hasOnly(['inviterName', 'memberName', 'memberEmail', 'memberAccountType', 'relationType', 'teamName', 'inviteId', 'status', 'updatedAt'])
+          )
+          || (
+            existing().inviterId == request.auth.uid
+            && incoming().status == 'removed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().inviterId == request.auth.uid
+            && existing().status == 'active'
+            && existing().relationType == 'partner'
+            && existing().memberAccountType != 'creator'
+            && incoming().status == 'active'
+            && incoming().relationType == 'member'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['relationType', 'updatedAt'])
+          )
+          || (
+            existing().memberId == request.auth.uid
+            && (
+              (incoming().status == 'removed' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['memberName', 'teamName', 'memberAccountType', 'updatedAt'])
+                && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+                && incoming().memberName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
+                && (
+                  (!('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) && incoming().memberAccountType == 'standard')
+                  || ('accountType' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data && incoming().memberAccountType == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountType)
+                )
+                && (
+                  existing().relationType != 'partner'
+                  || incoming().teamName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.name
+                )
+              )
+            )
+          )
+        );
+      allow delete: if isValidConnectionId(connId)
+        && isVerifiedUser()
+        && (existing().inviterId == request.auth.uid || existing().memberId == request.auth.uid);
+    }
+
+    match /forms/{formId} {
+      allow get: if isValidId(formId)
+        && resource != null
+        && (
+          (isVerifiedUser() && (
+            existing().ownerId == request.auth.uid
+            || existing().status in ['Published', 'Closed']
+            || isSharedSheetViewer(formId)
+            || ('batchGroupId' in existing() && existing().batchGroupId is string && isSharedSheetViewer(existing().batchGroupId))
+          ))
+          || isPublicSharedSheet(formId)
+          || ('batchGroupId' in existing() && existing().batchGroupId is string && isPublicSharedSheet(existing().batchGroupId))
+        );
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(formId)
+        && isVerifiedUser()
+        && isValidForm(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'Draft'
+        && incoming().currentVersion == 1
+        && incoming().responseCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          !('batchGroupId' in incoming())
+          || incoming().batchGroupId == null
+          || (formExists(incoming().batchGroupId) && getForm(incoming().batchGroupId).data.ownerId == request.auth.uid)
+          || (batchGroupExists(incoming().batchGroupId) && getBatchGroup(incoming().batchGroupId).data.ownerId == request.auth.uid)
+        );
+      allow update: if isValidId(formId)
+        && isVerifiedUser()
+        && isValidForm(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            existing().status != 'Closed'
+            && existing().ownerId == request.auth.uid
+            && incoming().updatedAt == request.time
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'currentVersion', 'updatedAt'])
+              || incoming().diff(existing()).affectedKeys().hasOnly(['responseLimit', 'updatedAt'])
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'publishedAt', 'updatedAt'])
+                && incoming().status in ['Draft', 'Published', 'Closed']
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['takeItemListId', 'takeItemListTitle', 'takeItemRequired', 'takeItemSelectionMode', 'takeItemMaxCount', 'updatedAt'])
+                && (
+                  !('takeItemListId' in incoming())
+                  || incoming().takeItemListId == null
+                  || (
+                    takeListExists(incoming().takeItemListId)
+                    && getTakeList(incoming().takeItemListId).data.ownerId == request.auth.uid
+                  )
+                )
+              )
+            )
+          )
+          || (
+            existing().ownerId == request.auth.uid
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['batchGroupId', 'batchNumber', 'updatedAt'])
+            && (
+              !('batchGroupId' in existing())
+              || existing().batchGroupId == null
+              || incoming().batchGroupId == existing().batchGroupId
+              || (incoming().batchGroupId == null && (!('batchNumber' in incoming()) || incoming().batchNumber == null))
+            )
+          )
+          || (
+            existing().status == 'Published'
+            && incoming().updatedAt == existing().updatedAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['responseCount'])
+            && incoming().responseCount == existing().responseCount + 1
+            && (
+              !('responseLimit' in existing())
+              || existing().responseLimit == null
+              || existing().responseCount < existing().responseLimit
+            )
+          )
+          || (
+            existing().ownerId == request.auth.uid
+            && incoming().updatedAt == existing().updatedAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['responseCount'])
+            && existing().responseCount > 0
+            && incoming().responseCount == existing().responseCount - 1
+          )
+        );
+      allow delete: if isValidId(formId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      match /questions/{questionId} {
+        allow get: if isValidId(formId)
+          && isValidId(questionId)
+          && formExists(formId)
+          && (
+            (isVerifiedUser() && (getForm(formId).data.ownerId == request.auth.uid || getForm(formId).data.status == 'Published' || isFormSharedViewer(formId)))
+            || isFormPublicShared(formId)
+          );
+        allow list: if isValidId(formId)
+          && formExists(formId)
+          && (
+            (isVerifiedUser() && (getForm(formId).data.ownerId == request.auth.uid || getForm(formId).data.status == 'Published' || isFormSharedViewer(formId)))
+            || isFormPublicShared(formId)
+          );
+        allow create: if isValidId(formId)
+          && isValidId(questionId)
+          && isVerifiedUser()
+          && isValidFormQuestion(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && formExists(formId)
+          && getForm(formId).data.ownerId == request.auth.uid
+          && getForm(formId).data.status != 'Closed';
+        allow update: if isValidId(formId)
+          && isValidId(questionId)
+          && isVerifiedUser()
+          && isValidFormQuestion(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'title', 'description', 'required', 'order', 'choiceSettings', 'uploadSettings', 'teamChoiceSettings', 'socialMediaSettings', 'updatedAt'])
+          && formExists(formId)
+          && getForm(formId).data.ownerId == request.auth.uid
+          && getForm(formId).data.status != 'Closed';
+        allow delete: if isValidId(formId)
+          && isValidId(questionId)
+          && isVerifiedUser()
+          && formExists(formId)
+          && getForm(formId).data.ownerId == request.auth.uid
+          && (getForm(formId).data.status != 'Closed' || !existsAfter(/databases/$(database)/documents/forms/$(formId)));
+      }
+    }
+
+    match /batchGroups/{groupId} {
+      allow get: if isValidId(groupId)
+        && (
+          (isVerifiedUser() && (
+            (resource != null && existing().ownerId == request.auth.uid)
+            || (resource == null && formExists(groupId) && getForm(groupId).data.ownerId == request.auth.uid)
+            || isSharedSheetViewer(groupId)
+          ))
+          || isPublicSharedSheet(groupId)
+        );
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(groupId)
+        && isVerifiedUser()
+        && isValidBatchGroup(incoming(), groupId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          (formExists(groupId) && getForm(groupId).data.ownerId == request.auth.uid)
+          || getFormAfter(groupId).data.ownerId == request.auth.uid
+        );
+      allow update: if isValidId(groupId)
+        && isVerifiedUser()
+        && isValidBatchGroup(incoming(), groupId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().groupId == existing().groupId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['items', 'updatedAt']);
+      allow delete: if isValidId(groupId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /takeItemLists/{listId} {
+      allow get: if isValidId(listId) && (isVerifiedUser() || isPublicSharedTakeList(listId));
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(listId)
+        && isVerifiedUser()
+        && isValidTakeItemList(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(listId)
+        && isVerifiedUser()
+        && isValidTakeItemList(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'reservationDurationMinutes', 'updatedAt']);
+      allow delete: if isValidId(listId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+
+      match /items/{itemId} {
+        allow get: if isValidId(listId)
+          && isValidId(itemId)
+          && takeListExists(listId)
+          && (isVerifiedUser() || isPublicSharedTakeList(listId));
+        allow list: if isValidId(listId)
+          && takeListExists(listId)
+          && (isVerifiedUser() || isPublicSharedTakeList(listId));
+        allow create: if isValidId(listId)
+          && isValidId(itemId)
+          && isVerifiedUser()
+          && isValidTakeItem(incoming(), listId)
+          && incoming().status == 'available'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && takeListExists(listId)
+          && getTakeList(listId).data.ownerId == request.auth.uid;
+        allow update: if isValidId(listId)
+          && isValidId(itemId)
+          && isVerifiedUser()
+          && isValidTakeItem(incoming(), listId)
+          && incoming().listId == existing().listId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            // Action 1: Owner edits unclaimed item label or order
+            (
+              takeListExists(listId)
+              && getTakeList(listId).data.ownerId == request.auth.uid
+              && existing().status != 'claimed'
+              && incoming().status == existing().status
+              && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'order', 'updatedAt'])
+            )
+            // Action 2: Owner releases unsubmitted reservation back to available
+            || (
+              takeListExists(listId)
+              && getTakeList(listId).data.ownerId == request.auth.uid
+              && existing().status == 'reserved'
+              && incoming().status == 'available'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'takenBy', 'takenByName', 'takenUntil', 'updatedAt'])
+            )
+            // Action 3: User takes available or expired item
+            || (
+              takeListExists(listId)
+              && (
+                existing().status == 'available'
+                || (
+                  existing().status == 'reserved'
+                  && existing().takenUntil != null
+                  && existing().takenUntil < request.time
+                )
+              )
+              && incoming().status == 'reserved'
+              && incoming().takenBy == request.auth.uid
+              && (
+                (
+                  getTakeList(listId).data.reservationDurationMinutes == 0
+                  && incoming().takenUntil == null
+                )
+                || (
+                  getTakeList(listId).data.reservationDurationMinutes > 0
+                  && incoming().takenUntil is timestamp
+                  && incoming().takenUntil > request.time
+                  && incoming().takenUntil <= request.time + duration.value(125, 'm')
+                )
+              )
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'takenBy', 'takenByName', 'takenUntil', 'updatedAt'])
+            )
+            // Action 4: User releases own unsubmitted item back to available
+            || (
+              existing().status == 'reserved'
+              && existing().takenBy == request.auth.uid
+              && incoming().status == 'available'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'takenBy', 'takenByName', 'takenUntil', 'updatedAt'])
+            )
+            // Action 5: Atomic claim synced with form submission creation
+            || (
+              (
+                existing().status == 'available'
+                || (
+                  existing().status == 'reserved'
+                  && (
+                    existing().takenBy == request.auth.uid
+                    || (existing().takenUntil != null && existing().takenUntil < request.time)
+                  )
+                )
+              )
+              && incoming().status == 'claimed'
+              && incoming().takenBy == request.auth.uid
+              && incoming().claimedAt == request.time
+              && existsAfter(/databases/$(database)/documents/submissions/$(incoming().submissionId))
+              && getAfter(/databases/$(database)/documents/submissions/$(incoming().submissionId)).data.userId == request.auth.uid
+              && getAfter(/databases/$(database)/documents/submissions/$(incoming().submissionId)).data.takeItemListId == listId
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'takenBy', 'takenByName', 'takenUntil', 'claimedAt', 'submissionId', 'updatedAt'])
+            )
+            // Action 6: Form/List owner returns claimed item to available atomically when deleting its submission
+            || (
+              takeListExists(listId)
+              && getTakeList(listId).data.ownerId == request.auth.uid
+              && existing().status == 'claimed'
+              && existing().submissionId != null
+              && exists(/databases/$(database)/documents/submissions/$(existing().submissionId))
+              && get(/databases/$(database)/documents/submissions/$(existing().submissionId)).data.formOwnerId == request.auth.uid
+              && !existsAfter(/databases/$(database)/documents/submissions/$(existing().submissionId))
+              && incoming().status == 'available'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'takenBy', 'takenByName', 'takenUntil', 'submissionId', 'claimedAt', 'updatedAt'])
+            )
+          );
+        allow delete: if isValidId(listId)
+          && isValidId(itemId)
+          && isVerifiedUser()
+          && (
+            (
+              takeListExists(listId)
+              && getTakeList(listId).data.ownerId == request.auth.uid
+              && existing().status != 'claimed'
+            )
+            || (
+              !existsAfter(/databases/$(database)/documents/takeItemLists/$(listId))
+              && takeListExists(listId)
+              && getTakeList(listId).data.ownerId == request.auth.uid
+            )
+          );
+      }
+    }
+
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId)
+        && (
+          (isVerifiedUser() && (existing().userId == request.auth.uid || existing().formOwnerId == request.auth.uid || isFormSharedViewer(existing().formId)))
+          || isFormPublicShared(existing().formId)
+        );
+      allow list: if (
+          isVerifiedUser()
+          && (resource.data.userId == request.auth.uid || resource.data.formOwnerId == request.auth.uid || isFormSharedViewer(resource.data.formId))
+        )
+        || isFormPublicShared(resource.data.formId);
+      allow create: if isValidId(submissionId)
+        && isVerifiedUser()
+        && isValidSubmission(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().submittedAt == request.time
+        && formExists(incoming().formId)
+        && getForm(incoming().formId).data.status == 'Published'
+        && (
+          !('responseLimit' in getForm(incoming().formId).data)
+          || getForm(incoming().formId).data.responseLimit == null
+          || getForm(incoming().formId).data.responseCount < getForm(incoming().formId).data.responseLimit
+        )
+        && getForm(incoming().formId).data.ownerId == incoming().formOwnerId
+        && getForm(incoming().formId).data.currentVersion == incoming().formVersion
+        && getFormAfter(incoming().formId).data.responseCount == getForm(incoming().formId).data.responseCount + 1
+        && (
+          incoming().takeItems.size() == 0
+          || (
+            incoming().takeItemListId != null
+            && incoming().takeItems[0].listId == incoming().takeItemListId
+            && existsAfter(/databases/$(database)/documents/takeItemLists/$(incoming().takeItemListId)/items/$(incoming().takeItems[0].itemId))
+            && getAfter(/databases/$(database)/documents/takeItemLists/$(incoming().takeItemListId)/items/$(incoming().takeItems[0].itemId)).data.status == 'claimed'
+            && getAfter(/databases/$(database)/documents/takeItemLists/$(incoming().takeItemListId)/items/$(incoming().takeItems[0].itemId)).data.takenBy == request.auth.uid
+            && getAfter(/databases/$(database)/documents/takeItemLists/$(incoming().takeItemListId)/items/$(incoming().takeItems[0].itemId)).data.submissionId == submissionId
+          )
+        );
+      allow update: if false;
+      allow delete: if isValidId(submissionId)
+        && isVerifiedUser()
+        && existing().formOwnerId == request.auth.uid
+        && (
+          !('takeItems' in existing())
+          || !(existing().takeItems is list)
+          || existing().takeItems.size() == 0
+          || !exists(/databases/$(database)/documents/takeItemLists/$(existing().takeItems[0].listId)/items/$(existing().takeItems[0].itemId))
+          || get(/databases/$(database)/documents/takeItemLists/$(existing().takeItems[0].listId)/items/$(existing().takeItems[0].itemId)).data.status != 'claimed'
+          || get(/databases/$(database)/documents/takeItemLists/$(existing().takeItems[0].listId)/items/$(existing().takeItems[0].itemId)).data.submissionId != submissionId
+          || getAfter(/databases/$(database)/documents/takeItemLists/$(existing().takeItems[0].listId)/items/$(existing().takeItems[0].itemId)).data.status == 'available'
+        )
+        && (
+          !formExists(existing().formId)
+          || getForm(existing().formId).data.responseCount == 0
+          || getFormAfter(existing().formId).data.responseCount == getForm(existing().formId).data.responseCount - 1
+        );
+    }
+
+    match /liveSheetSecrets/{formId} {
+      allow get: if isValidId(formId)
+        && isVerifiedUser()
+        && (
+          (resource != null && existing().ownerId == request.auth.uid)
+          || (resource == null && formExists(formId) && getForm(formId).data.ownerId == request.auth.uid)
+          || (resource == null && batchGroupExists(formId) && getBatchGroup(formId).data.ownerId == request.auth.uid)
+        );
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(formId)
+        && isVerifiedUser()
+        && isValidLiveSheetSecret(incoming(), formId)
+        && incoming().updatedAt == request.time
+        && (
+          (formExists(formId) && getForm(formId).data.ownerId == request.auth.uid)
+          || (batchGroupExists(formId) && getBatchGroup(formId).data.ownerId == request.auth.uid)
+        );
+      allow update: if isValidId(formId)
+        && isVerifiedUser()
+        && isValidLiveSheetSecret(incoming(), formId)
+        && existing().ownerId == request.auth.uid
+        && incoming().formId == existing().formId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['activeShareToken', 'active', 'accessMode', 'updatedAt']);
+      allow delete: if isValidId(formId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /liveSheetShares/{shareToken} {
+      allow get: if isValidToken(shareToken)
+        && (
+          (resource != null && existing().active == true)
+          || (isVerifiedUser() && resource != null && existing().ownerId == request.auth.uid)
+        );
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidToken(shareToken)
+        && isVerifiedUser()
+        && isValidLiveSheetShare(incoming(), shareToken)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (formExists(incoming().formId) && getForm(incoming().formId).data.ownerId == request.auth.uid)
+          || (batchGroupExists(incoming().formId) && getBatchGroup(incoming().formId).data.ownerId == request.auth.uid)
+        );
+      allow update: if isValidToken(shareToken)
+        && isVerifiedUser()
+        && isValidLiveSheetShare(incoming(), shareToken)
+        && existing().ownerId == request.auth.uid
+        && incoming().shareToken == existing().shareToken
+        && incoming().formId == existing().formId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'accessMode', 'formTitle', 'updatedAt']);
+      allow delete: if isValidToken(shareToken) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /liveSheetViewers/{viewerId} {
+      allow get: if isValidId(viewerId) && isVerifiedUser() && existing().uid == request.auth.uid;
+      allow list: if false;
+      allow create, update: if isValidId(viewerId)
+        && isVerifiedUser()
+        && isValidLiveSheetViewer(incoming(), viewerId)
+        && incoming().joinedAt == request.time
+        && exists(/databases/$(database)/documents/liveSheetShares/$(incoming().shareToken))
+        && get(/databases/$(database)/documents/liveSheetShares/$(incoming().shareToken)).data.formId == incoming().formId
+        && get(/databases/$(database)/documents/liveSheetShares/$(incoming().shareToken)).data.active == true;
+      allow delete: if isValidId(viewerId) && isVerifiedUser() && existing().uid == request.auth.uid;
+    }
+
+    match /publicTakeItemLinks/{listId} {
+      allow get: if isValidId(listId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+      allow list: if false;
+      allow create, update: if isValidId(listId)
+        && isVerifiedUser()
+        && isValidPublicTakeItemLink(incoming(), listId)
+        && incoming().ownerId == request.auth.uid
+        && takeListExists(listId)
+        && getTakeList(listId).data.ownerId == request.auth.uid
+        && formExists(incoming().formId)
+        && getForm(incoming().formId).data.ownerId == request.auth.uid;
+      allow delete: if isValidId(listId) && isVerifiedUser() && existing().ownerId == request.auth.uid;
+    }
+
+    match /recaps/{recapId} {
+      allow get: if isValidId(recapId)
+        && isVerifiedUser()
+        && resource != null
+        && (
+          existing().ownerId == request.auth.uid
+          || (
+            exists(/databases/$(database)/documents/recapShares/$(recapId + '_' + request.auth.uid))
+            && get(/databases/$(database)/documents/recapShares/$(recapId + '_' + request.auth.uid)).data.status == 'accepted'
+          )
+        );
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(recapId)
+        && isVerifiedUser()
+        && isValidRecap(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time);
+      allow update: if isValidId(recapId)
+        && isVerifiedUser()
+        && isValidRecap(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['feeConfig', 'paymentStatuses', 'updatedAt'])
+        );
+      allow delete: if isValidId(recapId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    match /recapShares/{shareId} {
+      allow get: if isValidConnectionId(shareId)
+        && isVerifiedUser()
+        && resource != null
+        && (existing().ownerId == request.auth.uid || existing().partnerId == request.auth.uid);
+      allow list: if isVerifiedUser()
+        && (resource.data.ownerId == request.auth.uid || resource.data.partnerId == request.auth.uid);
+      allow create: if isValidConnectionId(shareId)
+        && isVerifiedUser()
+        && isValidRecapShare(incoming(), shareId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/recaps/$(incoming().recapId))
+        && get(/databases/$(database)/documents/recaps/$(incoming().recapId)).data.ownerId == request.auth.uid
+        && isValidPartnerConnectionForShare(incoming().connectionId, request.auth.uid, incoming().partnerId);
+      allow update: if isValidConnectionId(shareId)
+        && isVerifiedUser()
+        && isValidRecapShare(incoming(), shareId)
+        && incoming().shareId == existing().shareId
+        && incoming().recapId == existing().recapId
+        && incoming().ownerId == existing().ownerId
+        && incoming().partnerId == existing().partnerId
+        && incoming().connectionId == existing().connectionId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().ownerId == request.auth.uid
+            && existing().status == 'declined'
+            && incoming().status == 'pending'
+            && isValidPartnerConnectionForShare(existing().connectionId, request.auth.uid, existing().partnerId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'recapTitle', 'ownerName', 'partnerName', 'totalForms', 'totalSubmissions', 'feeConfig', 'paymentStatuses', 'updatedAt'])
+          )
+          || (
+            existing().partnerId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status in ['accepted', 'declined']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'partnerName', 'updatedAt'])
+          )
+          || (
+            existing().ownerId == request.auth.uid
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['recapTitle', 'updatedAt'])
+          )
+          || (
+            existing().partnerId == request.auth.uid
+            && existing().status == 'accepted'
+            && incoming().status == 'accepted'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['feeConfig', 'paymentStatuses', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidConnectionId(shareId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    match /formPrivateConfigs/{formId} {
+      allow get: if isValidId(formId)
+        && isVerifiedUser()
+        && (
+          (resource != null && existing().ownerId == request.auth.uid)
+          || (resource == null && formExists(formId) && getForm(formId).data.ownerId == request.auth.uid)
+        );
+      allow list: if isVerifiedUser() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(formId)
+        && isVerifiedUser()
+        && isValidFormPrivateConfig(incoming(), formId)
+        && incoming().updatedAt == request.time
+        && formExists(formId)
+        && getForm(formId).data.ownerId == request.auth.uid;
+      allow update: if isValidId(formId)
+        && isVerifiedUser()
+        && isValidFormPrivateConfig(incoming(), formId)
+        && existing().ownerId == request.auth.uid
+        && incoming().formId == existing().formId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fee', 'updatedAt']);
+      allow delete: if isValidId(formId)
+        && isVerifiedUser()
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

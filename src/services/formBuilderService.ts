@@ -1,0 +1,477 @@
+import type {
+  BatchGroup,
+  ChoiceSettings,
+  FormQuestion,
+  FormSummary,
+  QuestionType,
+  TeamChoiceSettings,
+  UploadSettings,
+} from '@/src/types/form';
+import type { SocialMediaQuestionSettings } from '@/src/types/socialMedia';
+import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
+import {
+  ApiError,
+  apiFetch,
+  createPollingSubscription,
+  createRealtimeSubscription,
+  isPermissionDeniedError,
+  notifyTopic,
+} from '@/src/utils/apiClient';
+
+export const FORM_TITLE_MAX_LENGTH = 150;
+export const FORM_DESC_MAX_LENGTH = 2000;
+export const QUESTION_TITLE_MAX_LENGTH = 200;
+export const QUESTION_DESC_MAX_LENGTH = 500;
+export const CHOICE_OPTION_MAX_LENGTH = 150;
+export const CHOICE_MAX_OPTIONS = 30;
+export const FORM_RESPONSE_LIMIT_MAX = 100000;
+export const FORM_FEE_MAX = 1_000_000_000;
+export const MAX_BATCHES_PER_GROUP = 50;
+
+export async function createDraftForm(
+  ownerId: string,
+  ownerName: string,
+  initialResponseLimit: number | null = null,
+): Promise<string> {
+  const sanitizedLimit =
+    typeof initialResponseLimit === 'number' && initialResponseLimit >= 1
+      ? Math.min(FORM_RESPONSE_LIMIT_MAX, Math.round(initialResponseLimit))
+      : null;
+
+  const res = await apiFetch<{ id: string }>('/api/forms', {
+    method: 'POST',
+    body: {
+      ownerName: (ownerName.trim() || 'Pengguna').slice(0, 80),
+      initialResponseLimit: sanitizedLimit,
+    },
+  });
+
+  notifyTopic('forms:mine', `forms:mine:${ownerId}`);
+  return res.id;
+}
+
+export function subscribeForm(
+  formId: string,
+  onData: (form: FormSummary | null) => void,
+  onPermissionDenied?: () => void,
+  shareToken?: string,
+  allowGuest = false,
+): Unsubscribe {
+  const endpoint = shareToken
+    ? `/api/shared-sheets/${encodeURIComponent(shareToken)}/forms/${encodeURIComponent(formId)}`
+    : `/api/forms/${encodeURIComponent(formId)}`;
+
+  return createRealtimeSubscription(
+    `form:${formId}`,
+    async () => {
+      const res = await apiFetch<{ form: FormSummary | null }>(endpoint, {
+        authMode: shareToken || allowGuest ? 'optional' : 'required',
+      });
+      return res.form ? hydrateTimestamps(res.form) : null;
+    },
+    onData,
+    (error) => {
+      if (
+        (isPermissionDeniedError(error) ||
+          (error instanceof ApiError && error.status === 404 && Boolean(shareToken))) &&
+        onPermissionDenied
+      ) {
+        onPermissionDenied();
+        return;
+      }
+      console.error('Failed loading form:', error);
+    },
+    { shareToken, allowGuest },
+  );
+}
+
+export function subscribeFormQuestions(
+  formId: string,
+  onData: (questions: FormQuestion[]) => void,
+  onPermissionDenied?: () => void,
+  shareToken?: string,
+  allowGuest = false,
+): Unsubscribe {
+  const endpoint = shareToken
+    ? `/api/shared-sheets/${encodeURIComponent(shareToken)}/forms/${encodeURIComponent(formId)}/questions`
+    : `/api/forms/${encodeURIComponent(formId)}/questions`;
+
+  return createRealtimeSubscription(
+    `form:${formId}:questions`,
+    async () => {
+      const res = await apiFetch<{ questions: FormQuestion[] }>(endpoint, {
+        authMode: shareToken || allowGuest ? 'optional' : 'required',
+      });
+      const items = hydrateTimestamps(res.questions ?? []);
+      items.sort((a, b) => a.order - b.order);
+      return items;
+    },
+    onData,
+    (error) => {
+      if (
+        (isPermissionDeniedError(error) ||
+          (error instanceof ApiError && error.status === 404 && Boolean(shareToken))) &&
+        onPermissionDenied
+      ) {
+        onPermissionDenied();
+        return;
+      }
+      console.error('Failed loading form questions:', error);
+    },
+    { shareToken, allowGuest },
+  );
+}
+
+export async function updateFormMetadata(
+  formId: string,
+  input: {
+    title: string;
+    description: string;
+    nextVersion?: number;
+  },
+): Promise<void> {
+  const cleanTitle = (input.title.trim() || 'Formulir Tanpa Judul').slice(
+    0,
+    FORM_TITLE_MAX_LENGTH,
+  );
+  const cleanDescription = input.description.slice(0, FORM_DESC_MAX_LENGTH);
+
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/metadata`, {
+    method: 'PATCH',
+    body: {
+      title: cleanTitle,
+      description: cleanDescription,
+      ...(typeof input.nextVersion === 'number' && input.nextVersion >= 1
+        ? { nextVersion: input.nextVersion }
+        : {}),
+    },
+  });
+
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export async function updateFormResponseLimit(
+  formId: string,
+  responseLimit: number | null,
+): Promise<void> {
+  const sanitized =
+    responseLimit === null
+      ? null
+      : Math.min(FORM_RESPONSE_LIMIT_MAX, Math.max(1, Math.round(responseLimit)));
+
+  await apiFetch<{ ok: true }>(
+    `/api/forms/${encodeURIComponent(formId)}/response-limit`,
+    {
+      method: 'PATCH',
+      body: { responseLimit: sanitized },
+    },
+  );
+
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export async function updateFormTakeItemConfig(
+  formId: string,
+  config: {
+    takeItemListId: string | null;
+    takeItemListTitle: string | null;
+  },
+): Promise<void> {
+  await apiFetch<{ ok: true }>(
+    `/api/forms/${encodeURIComponent(formId)}/take-item-config`,
+    {
+      method: 'PATCH',
+      body: {
+        takeItemListId: config.takeItemListId,
+        takeItemListTitle: config.takeItemListTitle
+          ? config.takeItemListTitle.slice(0, 200)
+          : null,
+      },
+    },
+  );
+
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export function subscribeFormPrivateFee(
+  formId: string,
+  onData: (fee: number) => void,
+  onPermissionDenied?: () => void,
+): Unsubscribe {
+  return createPollingSubscription(
+    `form:${formId}:fee`,
+    async () => {
+      const res = await apiFetch<{ fee: number }>(
+        `/api/forms/${encodeURIComponent(formId)}/fee`,
+      );
+      return Math.min(FORM_FEE_MAX, Math.max(0, Math.round(Number(res.fee) || 0)));
+    },
+    onData,
+    (error) => {
+      if (isPermissionDeniedError(error) && onPermissionDenied) {
+        onPermissionDenied();
+        return;
+      }
+      console.error('Failed polling form fee:', error);
+    },
+    10000,
+  );
+}
+
+export async function updateFormPrivateFee(
+  formId: string,
+  _ownerId: string,
+  fee: number,
+): Promise<void> {
+  const sanitized = Math.min(
+    FORM_FEE_MAX,
+    Math.max(0, Math.round(Number(fee) || 0)),
+  );
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/fee`, {
+    method: 'PUT',
+    body: { fee: sanitized },
+  });
+
+  notifyTopic(`form:${formId}:fee`);
+}
+
+export async function publishForm(formId: string): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/publish`, {
+    method: 'POST',
+  });
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export async function closeForm(formId: string): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/close`, {
+    method: 'POST',
+  });
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export async function setFormArchived(
+  formId: string,
+  archived: boolean,
+): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/archive`, {
+    method: 'POST',
+    body: { archived },
+  });
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export async function setBatchGroupArchived(
+  groupId: string,
+  archived: boolean,
+): Promise<void> {
+  await apiFetch<{ ok: true }>(
+    `/api/batch-groups/${encodeURIComponent(groupId)}/archive`,
+    {
+      method: 'POST',
+      body: { archived },
+    },
+  );
+  notifyTopic(`batch-group:${groupId}`, 'forms:mine');
+}
+
+export function subscribeBatchGroup(
+  groupId: string,
+  onData: (group: BatchGroup | null) => void,
+  onPermissionDenied?: () => void,
+  shareToken?: string,
+): Unsubscribe {
+  const endpoint = shareToken
+    ? `/api/shared-sheets/${encodeURIComponent(shareToken)}/batch-group`
+    : `/api/batch-groups/${encodeURIComponent(groupId)}`;
+
+  return createRealtimeSubscription(
+    `batch-group:${groupId}`,
+    async () => {
+      const res = await apiFetch<{ group: BatchGroup | null }>(endpoint, {
+        authMode: shareToken ? 'optional' : 'required',
+      });
+      if (!res.group) return null;
+      const hydrated = hydrateTimestamps(res.group);
+      const sortedItems = [...(hydrated.items ?? [])].sort(
+        (a, b) => a.batchNumber - b.batchNumber,
+      );
+      return { ...hydrated, items: sortedItems };
+    },
+    onData,
+    (error) => {
+      if (isPermissionDeniedError(error) && onPermissionDenied) {
+        onPermissionDenied();
+        return;
+      }
+      console.error('Failed loading batch group:', error);
+    },
+    { shareToken },
+  );
+}
+
+export async function updateBatchGroupTitle(
+  groupId: string,
+  title: string,
+): Promise<BatchGroup> {
+  const res = await apiFetch<{ group: BatchGroup }>(
+    `/api/batch-groups/${encodeURIComponent(groupId)}`,
+    {
+      method: 'PATCH',
+      body: { title },
+    },
+  );
+  notifyTopic(`batch-group:${groupId}`, 'forms:mine');
+  return hydrateTimestamps(res.group);
+}
+
+export async function createFormBatch(
+  sourceForm: FormSummary,
+  ownerId: string,
+  ownerName: string,
+  maxBatchesPerGroup: number = MAX_BATCHES_PER_GROUP,
+): Promise<string> {
+  const res = await apiFetch<{ id: string }>(
+    `/api/forms/${encodeURIComponent(sourceForm.id)}/batches`,
+    {
+      method: 'POST',
+      body: {
+        ownerName: (ownerName.trim() || 'Pengguna').slice(0, 80),
+        maxBatchesPerGroup,
+      },
+    },
+  );
+
+  const groupId = sourceForm.batchGroupId || sourceForm.id;
+  notifyTopic(
+    `batch-group:${groupId}`,
+    `form:${sourceForm.id}`,
+    'forms:mine',
+    `forms:mine:${ownerId}`,
+  );
+  return res.id;
+}
+
+export async function deleteFormWithQuestions(formId: string): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}`, {
+    method: 'DELETE',
+  });
+  notifyTopic(`form:${formId}`, `batch-group:${formId}`, 'forms:mine');
+}
+
+export async function addFormQuestion(
+  formId: string,
+  type: QuestionType,
+  order: number,
+  uploadMaxSizeMB = 5,
+): Promise<string> {
+  const res = await apiFetch<{ id: string }>(
+    `/api/forms/${encodeURIComponent(formId)}/questions`,
+    {
+      method: 'POST',
+      body: {
+        type,
+        order: Math.max(0, Math.floor(order)),
+        uploadMaxSizeMB,
+      },
+    },
+  );
+
+  notifyTopic(`form:${formId}:questions`);
+  return res.id;
+}
+
+export async function saveFormQuestion(
+  formId: string,
+  question: FormQuestion,
+): Promise<void> {
+  const cleanTitle = (question.title.trim() || 'Pertanyaan Tanpa Judul').slice(
+    0,
+    QUESTION_TITLE_MAX_LENGTH,
+  );
+  const cleanDescription = question.description.slice(0, QUESTION_DESC_MAX_LENGTH);
+
+  const payload: {
+    type: QuestionType;
+    title: string;
+    description: string;
+    required: boolean;
+    order: number;
+    choiceSettings?: ChoiceSettings;
+    uploadSettings?: UploadSettings;
+    teamChoiceSettings?: TeamChoiceSettings;
+    socialMediaSettings?: SocialMediaQuestionSettings;
+  } = {
+    type: question.type,
+    title: cleanTitle,
+    description: cleanDescription,
+    required: Boolean(question.required),
+    order: Math.max(0, Math.floor(question.order)),
+  };
+
+  if (question.type === 'choice') {
+    payload.choiceSettings = question.choiceSettings;
+  } else if (question.type === 'upload_file') {
+    payload.uploadSettings = question.uploadSettings;
+  } else if (question.type === 'choice_team') {
+    payload.teamChoiceSettings = question.teamChoiceSettings;
+  } else if (question.type === 'social_media') {
+    payload.socialMediaSettings = question.socialMediaSettings;
+  }
+
+  await apiFetch<{ ok: true }>(
+    `/api/forms/${encodeURIComponent(formId)}/questions/${encodeURIComponent(question.id)}`,
+    {
+      method: 'PUT',
+      body: payload,
+    },
+  );
+
+  notifyTopic(`form:${formId}:questions`);
+}
+
+export async function duplicateFormQuestion(
+  formId: string,
+  source: FormQuestion,
+  newOrder: number,
+): Promise<string> {
+  const res = await apiFetch<{ id: string }>(
+    `/api/forms/${encodeURIComponent(formId)}/questions/duplicate`,
+    {
+      method: 'POST',
+      body: {
+        source,
+        newOrder: Math.max(0, Math.floor(newOrder)),
+      },
+    },
+  );
+
+  notifyTopic(`form:${formId}:questions`);
+  return res.id;
+}
+
+export async function deleteFormQuestion(
+  formId: string,
+  questionId: string,
+): Promise<void> {
+  await apiFetch<{ ok: true }>(
+    `/api/forms/${encodeURIComponent(formId)}/questions/${encodeURIComponent(questionId)}`,
+    { method: 'DELETE' },
+  );
+
+  notifyTopic(`form:${formId}:questions`);
+}
+
+export async function reorderFormQuestions(
+  formId: string,
+  orderedQuestionIds: string[],
+): Promise<void> {
+  await apiFetch<{ ok: true }>(
+    `/api/forms/${encodeURIComponent(formId)}/questions/reorder`,
+    {
+      method: 'PUT',
+      body: { orderedQuestionIds },
+    },
+  );
+
+  notifyTopic(`form:${formId}:questions`);
+}

@@ -1,0 +1,1073 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Forbiz user profile linked to Firebase Authentication UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name chosen by the user for Forbiz",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Google email address",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL from Google account",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was created"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when profile was last updated"
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["standard", "creator", "team"],
+          "description": "Account tier: standard user, creator (Kreator), or team account (Tim)"
+        },
+        "upgradedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when accountType was last upgraded or changed"
+        }
+      },
+      "required": ["uid", "name", "email", "photoURL", "createdAt", "updatedAt"]
+    },
+    "Form": {
+      "title": "Form",
+      "description": "A Forbiz form created by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Form title",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional form description",
+          "maxLength": 2000
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the form owner",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Display name snapshot of the form owner",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Published", "Closed"],
+          "description": "Form lifecycle status"
+        },
+        "currentVersion": {
+          "type": "integer",
+          "description": "Current form schema version number"
+        },
+        "responseCount": {
+          "type": "integer",
+          "description": "Total submissions received"
+        },
+        "responseLimit": {
+          "type": "integer",
+          "description": "Nullable maximum number of allowed submissions (1..100000); null or omitted means unlimited"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "publishedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "takeItemListId": {
+          "type": "string",
+          "description": "Nullable ID of linked TakeItemList",
+          "maxLength": 128
+        },
+        "takeItemListTitle": {
+          "type": "string",
+          "description": "Nullable cached title of linked TakeItemList",
+          "maxLength": 200
+        },
+        "takeItemRequired": {
+          "type": "boolean",
+          "description": "Whether respondent must include Take Item(s) when submitting"
+        },
+        "takeItemSelectionMode": {
+          "type": "string",
+          "enum": ["single", "custom", "unlimited"],
+          "description": "How many items can be attached per submission"
+        },
+        "takeItemMaxCount": {
+          "type": "integer",
+          "description": "Maximum items per submission when mode is custom (1..15)"
+        },
+        "batchGroupId": {
+          "type": "string",
+          "description": "Nullable batch group ID shared across duplicated batches",
+          "maxLength": 128
+        },
+        "batchNumber": {
+          "type": "integer",
+          "description": "Nullable 1-based batch sequence number within the batch group"
+        }
+      },
+      "required": ["title", "description", "ownerId", "ownerName", "status", "currentVersion", "responseCount", "createdAt", "updatedAt"]
+    },
+    "BatchGroup": {
+      "title": "BatchGroup",
+      "description": "Group metadata linking duplicated form batches for unified Live Sheet monitoring.",
+      "type": "object",
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "items": {
+          "type": "array",
+          "description": "Ordered list of { formId, batchNumber } entries in this batch group (max 50)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["groupId", "ownerId", "items", "updatedAt"]
+    },
+    "FormQuestion": {
+      "title": "FormQuestion",
+      "description": "Standard input component inside a Forbiz form.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["short_text", "long_text", "choice", "upload_file", "choice_team", "social_media"],
+          "description": "Input component type"
+        },
+        "title": {
+          "type": "string",
+          "description": "Question label",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional helper text",
+          "maxLength": 500
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "choiceSettings": {
+          "type": "object",
+          "description": "Settings for choice type questions"
+        },
+        "uploadSettings": {
+          "type": "object",
+          "description": "Settings for upload_file type questions"
+        },
+        "teamChoiceSettings": {
+          "type": "object",
+          "description": "Settings for choice_team type questions containing selected Partner/Tim entries"
+        },
+        "socialMediaSettings": {
+          "type": "object",
+          "description": "Settings for social_media type questions containing selected platforms to ask"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["type", "title", "description", "required", "order", "createdAt", "updatedAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "A form submission record stored with user name snapshot, question snapshots, and answers.",
+      "type": "object",
+      "properties": {
+        "formId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "formTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "formOwnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "formOwnerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "formVersion": {
+          "type": "integer"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "answers": {
+          "type": "object",
+          "description": "Map of questionId to submitted answer value"
+        },
+        "questionSnapshots": {
+          "type": "array",
+          "description": "Snapshot of question titles, types, and order at submission time"
+        },
+        "takeItemListId": {
+          "type": "string",
+          "description": "Nullable ID of TakeItemList linked at submission time",
+          "maxLength": 128
+        },
+        "takeItems": {
+          "type": "array",
+          "description": "Claimed Take Item records attached to this submission"
+        },
+        "submittedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["formId", "formTitle", "formOwnerId", "formOwnerName", "formVersion", "userId", "userName", "answers", "questionSnapshots", "takeItemListId", "takeItems", "submittedAt"]
+    },
+    "LiveSheetSecret": {
+      "title": "LiveSheetSecret",
+      "description": "Owner-only state storing the active share token for a form's Live Sheet.",
+      "type": "object",
+      "properties": {
+        "formId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "activeShareToken": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "accessMode": {
+          "type": "string",
+          "enum": ["authenticated", "public"],
+          "description": "Whether viewers must sign in with Forbiz or can view publicly via token"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["formId", "ownerId", "activeShareToken", "active", "updatedAt"]
+    },
+    "LiveSheetShare": {
+      "title": "LiveSheetShare",
+      "description": "Share token record keyed by unguessable token for read-only Live Sheet monitoring.",
+      "type": "object",
+      "properties": {
+        "shareToken": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "formId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "formTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "accessMode": {
+          "type": "string",
+          "enum": ["authenticated", "public"],
+          "description": "Whether viewers must sign in with Forbiz or can view publicly via token"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["shareToken", "formId", "ownerId", "formTitle", "active", "createdAt", "updatedAt"]
+    },
+    "LiveSheetViewer": {
+      "title": "LiveSheetViewer",
+      "description": "Authorized viewer session linked to a valid Live Sheet share token.",
+      "type": "object",
+      "properties": {
+        "formId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shareToken": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["formId", "uid", "shareToken", "joinedAt"]
+    },
+    "PublicTakeItemLink": {
+      "title": "PublicTakeItemLink",
+      "description": "Mapping from a TakeItemList ID to a formId for verifying public Live Sheet read access.",
+      "type": "object",
+      "properties": {
+        "listId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "formId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": ["listId", "formId", "ownerId"]
+    },
+    "TakeItemList": {
+      "title": "TakeItemList",
+      "description": "Standalone Take Item list owned by a user and optionally linked to forms.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Take Item list title",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional instructions",
+          "maxLength": 500
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "reservationDurationMinutes": {
+          "type": "integer",
+          "description": "Hold window in minutes (0 = none/no expiry, or 1 to 120)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "description", "ownerId", "ownerName", "reservationDurationMinutes", "createdAt", "updatedAt"]
+    },
+    "TakeItem": {
+      "title": "TakeItem",
+      "description": "Individual claimable item inside a standalone TakeItemList.",
+      "type": "object",
+      "properties": {
+        "listId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["available", "reserved", "claimed"]
+        },
+        "takenBy": {
+          "type": "string",
+          "description": "Nullable UID of user who took or claimed this item",
+          "maxLength": 128
+        },
+        "takenByName": {
+          "type": "string",
+          "description": "Nullable display name snapshot of user who took or claimed this item",
+          "maxLength": 80
+        },
+        "takenUntil": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Nullable expiration timestamp when reservationDurationMinutes > 0"
+        },
+        "submissionId": {
+          "type": "string",
+          "description": "Nullable submission document ID once reported via form",
+          "maxLength": 128
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Nullable server timestamp when reported via form"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["listId", "label", "status", "takenBy", "takenByName", "takenUntil", "submissionId", "claimedAt", "order", "createdAt", "updatedAt"]
+    },
+    "PaymentInfo": {
+      "title": "PaymentInfo",
+      "description": "Private payment destination details owned by a user and readable only by active team inviters.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "providerName": {
+          "type": "string",
+          "description": "Bank or E-Wallet provider name",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "accountNumber": {
+          "type": "string",
+          "description": "Bank account number or E-Wallet ID",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "accountHolder": {
+          "type": "string",
+          "description": "Account holder name",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "activeMethodId": {
+          "type": "string",
+          "description": "Optional ID of the selected PaymentMethod currently displayed",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "providerName", "accountNumber", "accountHolder", "updatedAt"]
+    },
+    "PaymentMethod": {
+      "title": "PaymentMethod",
+      "description": "Individual saved payment method owned privately by a user under /users/{uid}/paymentMethods/{methodId}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "providerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "accountNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "accountHolder": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "providerName", "accountNumber", "accountHolder", "createdAt", "updatedAt"]
+    },
+    "SocialAccount": {
+      "title": "SocialAccount",
+      "description": "User social media account registered under /users/{uid}/socialAccounts/{accountId}.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["Instagram", "Tiktok", "Youtube", "X", "Threads", "Facebook"]
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "accountUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "uid", "platform", "username", "createdAt", "updatedAt"]
+    },
+    "TeamInvite": {
+      "title": "TeamInvite",
+      "description": "Invitation sent by a Kreator via email or shareable token link to join as Anggota or Partner/Tim.",
+      "type": "object",
+      "properties": {
+        "inviteToken": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "relationType": {
+          "type": "string",
+          "enum": ["member", "partner"],
+          "description": "Whether invite is for Anggota (member) or Partner/Tim (partner)"
+        },
+        "teamLabel": {
+          "type": "string",
+          "description": "Team or partner display label",
+          "maxLength": 100
+        },
+        "inviteMode": {
+          "type": "string",
+          "enum": ["email", "link"]
+        },
+        "targetEmail": {
+          "type": "string",
+          "description": "Normalized lowercase Google email when inviteMode is email",
+          "maxLength": 254
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined", "revoked"]
+        },
+        "acceptedByUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["inviteToken", "inviterId", "inviterName", "relationType", "teamLabel", "inviteMode", "targetEmail", "status", "acceptedByUid", "createdAt", "updatedAt"]
+    },
+    "TeamConnection": {
+      "title": "TeamConnection",
+      "description": "Confirmed relationship between a Kreator (inviterId) and an Anggota or Partner/Tim (memberId) keyed deterministically by {inviterId}_{memberId}.",
+      "type": "object",
+      "properties": {
+        "connectionId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviterId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inviterName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "memberEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "memberAccountType": {
+          "type": "string",
+          "enum": ["standard", "creator", "team"]
+        },
+        "relationType": {
+          "type": "string",
+          "enum": ["member", "partner"]
+        },
+        "teamName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "inviteId": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "removed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["connectionId", "inviterId", "inviterName", "memberId", "memberName", "memberEmail", "memberAccountType", "relationType", "teamName", "inviteId", "status", "createdAt", "updatedAt"]
+    },
+    "Recap": {
+      "title": "Recap",
+      "description": "Multi-form recapitulation snapshot owned by a creator.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "selectedFormIds": {
+          "type": "array",
+          "description": "List of form IDs included in this recap (1..50)"
+        },
+        "summaryData": {
+          "type": "object",
+          "description": "Aggregated submission snapshot across selected forms"
+        },
+        "feeConfig": {
+          "type": "object",
+          "description": "Optional payment fee configuration ({ defaultFee, rowFees })"
+        },
+        "paymentStatuses": {
+          "type": "object",
+          "description": "Optional map of summary row keys to payment status records ({ status, note, updatedAtMs })"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "selectedFormIds", "summaryData", "createdAt"]
+    },
+    "RecapShare": {
+      "title": "RecapShare",
+      "description": "Partner share record and confirmation status for a Recap keyed by {recapId}_{partnerId}.",
+      "type": "object",
+      "properties": {
+        "shareId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recapId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recapTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 150
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "partnerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "partnerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "connectionId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 260,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "totalForms": {
+          "type": "integer"
+        },
+        "totalSubmissions": {
+          "type": "integer"
+        },
+        "recapCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "declined"]
+        },
+        "feeConfig": {
+          "type": "object",
+          "description": "Recipient payment fee configuration ({ defaultFee, rowFees })"
+        },
+        "paymentStatuses": {
+          "type": "object",
+          "description": "Recipient map of summary row keys to payment status records ({ status, note, updatedAtMs })"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["shareId", "recapId", "recapTitle", "ownerId", "ownerName", "partnerId", "partnerName", "connectionId", "totalForms", "totalSubmissions", "status", "createdAt", "updatedAt"]
+    },
+    "FormPrivateConfig": {
+      "title": "FormPrivateConfig",
+      "description": "Owner-only private form configuration (such as form Fee) hidden from respondents and the public.",
+      "type": "object",
+      "properties": {
+        "formId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fee": {
+          "type": "integer",
+          "description": "Default per-submission fee in IDR visible only to the form owner (0..1000000000)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["formId", "ownerId", "fee", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profiles keyed by Firebase Auth UID."
+    },
+    "/users/{uid}/paymentMethods/{methodId}": {
+      "schema": {
+        "$ref": "#/entities/PaymentMethod"
+      },
+      "description": "Private owner-only collection of saved payment methods from which one is chosen for /paymentInfos/{uid}."
+    },
+    "/users/{uid}/socialAccounts/{accountId}": {
+      "schema": {
+        "$ref": "#/entities/SocialAccount"
+      },
+      "description": "Private owner-managed social media accounts available for answering social media questions in forms."
+    },
+    "/paymentInfos/{uid}": {
+      "schema": {
+        "$ref": "#/entities/PaymentInfo"
+      },
+      "description": "Isolated active user payment details readable only by owner and active team inviters."
+    },
+    "/teamInvites/{inviteId}": {
+      "schema": {
+        "$ref": "#/entities/TeamInvite"
+      },
+      "description": "Team invitations for Anggota and Partner/Tim keyed by unguessable inviteToken."
+    },
+    "/teamConnections/{connectionId}": {
+      "schema": {
+        "$ref": "#/entities/TeamConnection"
+      },
+      "description": "Active or removed team relationships keyed deterministically by {inviterId}_{memberId}."
+    },
+    "/forms/{formId}": {
+      "schema": {
+        "$ref": "#/entities/Form"
+      },
+      "description": "Forms owned by users."
+    },
+    "/forms/{formId}/questions/{questionId}": {
+      "schema": {
+        "$ref": "#/entities/FormQuestion"
+      },
+      "description": "Ordered standard input components belonging to a form."
+    },
+    "/takeItemLists/{listId}": {
+      "schema": {
+        "$ref": "#/entities/TakeItemList"
+      },
+      "description": "Standalone Take Item lists owned by creators and linkable to forms."
+    },
+    "/takeItemLists/{listId}/items/{itemId}": {
+      "schema": {
+        "$ref": "#/entities/TakeItem"
+      },
+      "description": "Ordered numbered items inside a Take Item list."
+    },
+    "/submissions/{submissionId}": {
+      "schema": {
+        "$ref": "#/entities/Submission"
+      },
+      "description": "Form submissions with owner, submitter, and shared Live Sheet viewer access boundaries."
+    },
+    "/liveSheetSecrets/{formId}": {
+      "schema": {
+        "$ref": "#/entities/LiveSheetSecret"
+      },
+      "description": "Owner-only Live Sheet share configuration per form."
+    },
+    "/liveSheetShares/{shareToken}": {
+      "schema": {
+        "$ref": "#/entities/LiveSheetShare"
+      },
+      "description": "Share token lookup document for Live Sheet links."
+    },
+    "/liveSheetViewers/{viewerId}": {
+      "schema": {
+        "$ref": "#/entities/LiveSheetViewer"
+      },
+      "description": "Verified viewers authorized via shareToken."
+    },
+    "/publicTakeItemLinks/{listId}": {
+      "schema": {
+        "$ref": "#/entities/PublicTakeItemLink"
+      },
+      "description": "Owner-managed reverse lookup linking TakeItemLists to forms with public Live Sheet sharing."
+    },
+    "/batchGroups/{groupId}": {
+      "schema": {
+        "$ref": "#/entities/BatchGroup"
+      },
+      "description": "Batch group registry linking duplicated form batches and unified Live Sheet sharing."
+    },
+    "/recaps/{recapId}": {
+      "schema": {
+        "$ref": "#/entities/Recap"
+      },
+      "description": "Multi-form recapitulation snapshots owned by creators with optional fee configuration."
+    },
+    "/recapShares/{shareId}": {
+      "schema": {
+        "$ref": "#/entities/RecapShare"
+      },
+      "description": "Partner recap share invitations and accepted access records keyed deterministically by {recapId}_{partnerId}."
+    },
+    "/formPrivateConfigs/{formId}": {
+      "schema": {
+        "$ref": "#/entities/FormPrivateConfig"
+      },
+      "description": "Owner-only private settings per form hidden from public and respondents."
+    }
+  }
+}
