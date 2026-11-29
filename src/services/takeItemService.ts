@@ -12,7 +12,6 @@ export const TAKE_LIST_TITLE_MAX_LENGTH = 200;
 export const TAKE_LIST_DESC_MAX_LENGTH = 500;
 export const TAKE_ITEM_LABEL_MAX_LENGTH = 200;
 export const TAKE_ITEM_MAX_PER_SUBMISSION = 15;
-export const TAKE_DURATION_OPTIONS = [0, 5, 10, 15, 30, 60] as const;
 
 let serverClockOffsetMs = 0;
 let lastClockSyncAtMs = 0;
@@ -46,11 +45,6 @@ async function syncServerClockOffsetMs(): Promise<void> {
 
 export function getEstimatedServerNowMs(): number {
   return Date.now() + serverClockOffsetMs;
-}
-
-export function formatTakeDurationLabel(minutes: number): string {
-  if (minutes <= 0) return 'Tidak ada';
-  return `${minutes} menit`;
 }
 
 export function subscribeUserTakeItemLists(
@@ -174,7 +168,6 @@ export async function updateTakeItemList(
   input: {
     title: string;
     description: string;
-    reservationDurationMinutes: number;
   },
 ): Promise<void> {
   const cleanTitle = (input.title.trim() || 'Daftar Item').slice(
@@ -182,17 +175,13 @@ export async function updateTakeItemList(
     TAKE_LIST_TITLE_MAX_LENGTH,
   );
   const cleanDescription = input.description.slice(0, TAKE_LIST_DESC_MAX_LENGTH);
-  const duration = Math.min(
-    120,
-    Math.max(0, Math.round(input.reservationDurationMinutes ?? 0)),
-  );
 
   await apiFetch<{ ok: true }>(`/api/take-items/${encodeURIComponent(listId)}`, {
     method: 'PUT',
     body: {
       title: cleanTitle,
       description: cleanDescription,
-      reservationDurationMinutes: duration,
+      reservationDurationMinutes: 0,
     },
   });
 

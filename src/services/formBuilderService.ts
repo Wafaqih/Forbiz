@@ -1,4 +1,5 @@
 import type {
+  ApprovementRole,
   BatchGroup,
   ChoiceSettings,
   FormQuestion,
@@ -6,6 +7,8 @@ import type {
   QuestionType,
   TeamChoiceSettings,
   UploadSettings,
+  ReadOnlyTextSettings,
+  ContentBlockSettings,
 } from '@/src/types/form';
 import type { SocialMediaQuestionSettings } from '@/src/types/socialMedia';
 import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
@@ -164,6 +167,67 @@ export async function updateFormResponseLimit(
     {
       method: 'PATCH',
       body: { responseLimit: sanitized },
+    },
+  );
+
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export async function updateFormSchedule(
+  formId: string,
+  schedule: {
+    submissionOpenAt: string | null;
+    submissionCloseAt: string | null;
+  },
+): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/schedule`, {
+    method: 'PATCH',
+    body: schedule,
+  });
+
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export async function updateFormApprovement(
+  formId: string,
+  config: {
+    approvementEnabled: boolean;
+    approvementRoles: ApprovementRole[];
+  },
+): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/approvement`, {
+    method: 'PATCH',
+    body: {
+      approvementEnabled: Boolean(config.approvementEnabled),
+      approvementRoles: config.approvementRoles,
+    },
+  });
+
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export async function updateFormSubmissionTargetConfig(
+  formId: string,
+  config: {
+    submissionTargetEnabled: boolean;
+    submissionTargetDescription: string;
+    submissionTargetDeadlineEnabled: boolean;
+    submissionTargetDeadlineMode: 'respondent' | 'owner';
+    submissionTargetFixedDeadlineAt: string | null;
+  },
+): Promise<void> {
+  await apiFetch<{ ok: true }>(
+    `/api/forms/${encodeURIComponent(formId)}/submission-target-config`,
+    {
+      method: 'PATCH',
+      body: {
+        submissionTargetEnabled: Boolean(config.submissionTargetEnabled),
+        submissionTargetDescription: config.submissionTargetDescription.trim().slice(0, 1000),
+        submissionTargetDeadlineEnabled: Boolean(config.submissionTargetDeadlineEnabled),
+        submissionTargetDeadlineMode:
+          config.submissionTargetDeadlineMode === 'owner' ? 'owner' : 'respondent',
+        submissionTargetFixedDeadlineAt: config.submissionTargetFixedDeadlineAt ?? null,
+      },
     },
   );
 
@@ -384,10 +448,14 @@ export async function saveFormQuestion(
   formId: string,
   question: FormQuestion,
 ): Promise<void> {
-  const cleanTitle = (question.title.trim() || 'Pertanyaan Tanpa Judul').slice(
-    0,
-    QUESTION_TITLE_MAX_LENGTH,
-  );
+  const rawTitle = question.title.trim();
+  const isNonInput =
+    question.type === 'read_only_text' ||
+    question.type === 'content_block' ||
+    question.type === 'separator';
+  const cleanTitle = (
+    isNonInput ? rawTitle : rawTitle || 'Pertanyaan Tanpa Judul'
+  ).slice(0, QUESTION_TITLE_MAX_LENGTH);
   const cleanDescription = question.description.slice(0, QUESTION_DESC_MAX_LENGTH);
 
   const payload: {
@@ -400,11 +468,13 @@ export async function saveFormQuestion(
     uploadSettings?: UploadSettings;
     teamChoiceSettings?: TeamChoiceSettings;
     socialMediaSettings?: SocialMediaQuestionSettings;
+    readOnlyTextSettings?: ReadOnlyTextSettings;
+    contentBlockSettings?: ContentBlockSettings;
   } = {
     type: question.type,
     title: cleanTitle,
     description: cleanDescription,
-    required: Boolean(question.required),
+    required: isNonInput ? false : Boolean(question.required),
     order: Math.max(0, Math.floor(question.order)),
   };
 
@@ -416,6 +486,10 @@ export async function saveFormQuestion(
     payload.teamChoiceSettings = question.teamChoiceSettings;
   } else if (question.type === 'social_media') {
     payload.socialMediaSettings = question.socialMediaSettings;
+  } else if (question.type === 'read_only_text') {
+    payload.readOnlyTextSettings = question.readOnlyTextSettings;
+  } else if (question.type === 'content_block') {
+    payload.contentBlockSettings = question.contentBlockSettings;
   }
 
   await apiFetch<{ ok: true }>(

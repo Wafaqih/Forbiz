@@ -1,9 +1,31 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, ChevronUp, Copy, Plus, Trash2 } from 'lucide-react';
+import {
+  Bold,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Italic,
+  List,
+  ListOrdered,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { ContentBlockEditor } from '@/src/components/ContentBlockEditor';
+import {
+  canonicalHtmlToEditorHtml,
+  domToCanonicalHtml,
+  execValueToFontSize,
+  fontSizeToExecValue,
+  getCanonicalRichHtmlFromSettings,
+  stripRichHtmlToPlainText,
+} from '@/src/utils/richText';
 import type {
   FormQuestion,
   QuestionType,
   TeamChoiceOption,
+  TextDisplaySize,
   UploadFileCategory,
 } from '@/src/types/form';
 import type { TeamConnection } from '@/src/types/user';
@@ -33,7 +55,10 @@ interface QuestionEditorCardProps {
   onMoveDown: () => void;
 }
 
-const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
+const INPUT_QUESTION_TYPE_LABELS: Record<
+  Exclude<QuestionType, 'read_only_text' | 'content_block' | 'separator'>,
+  string
+> = {
   short_text: 'Teks Singkat',
   long_text: 'Teks Panjang',
   choice: 'Pilihan',
@@ -41,6 +66,13 @@ const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   upload_file: 'Unggah File',
   social_media: 'Media Sosial',
 };
+
+const FONT_SIZE_OPTIONS: { value: TextDisplaySize; label: string; title: string }[] = [
+  { value: 'sm', label: 'S', title: 'Ukuran Kecil' },
+  { value: 'base', label: 'M', title: 'Ukuran Normal' },
+  { value: 'lg', label: 'L', title: 'Ukuran Besar' },
+  { value: 'xl', label: 'XL', title: 'Ukuran Sangat Besar' },
+];
 
 const UPLOAD_CATEGORIES: { value: UploadFileCategory; label: string }[] = [
   { value: 'any', label: 'Semua Jenis File' },
@@ -51,6 +83,62 @@ const UPLOAD_CATEGORIES: { value: UploadFileCategory; label: string }[] = [
 ];
 
 const SIZE_LIMIT_OPTIONS = [1, 2, 5, 10, 25];
+
+interface ToolbarFormatState {
+  fontSize: TextDisplaySize | null;
+  isBold: boolean;
+  isItalic: boolean;
+  isBullet: boolean;
+  isNumbered: boolean;
+}
+
+const EMPTY_TOOLBAR_STATE: ToolbarFormatState = {
+  fontSize: null,
+  isBold: false,
+  isItalic: false,
+  isBullet: false,
+  isNumbered: false,
+};
+
+function getSelectionFontSize(container: HTMLElement, range: Range): TextDisplaySize | null {
+  const getSizeForNode = (node: Node): TextDisplaySize => {
+    let cur: Node | null = node;
+    while (cur && cur !== container) {
+      if (cur.nodeType === Node.ELEMENT_NODE) {
+        const el = cur as HTMLElement;
+        if (el.tagName.toLowerCase() === 'font') {
+          const mapped = execValueToFontSize(el.getAttribute('size'));
+          if (mapped) return mapped;
+        }
+      }
+      cur = cur.parentNode;
+    }
+    return 'base';
+  };
+
+  if (range.collapsed) {
+    if (range.startContainer) {
+      return getSizeForNode(range.startContainer);
+    }
+    return 'base';
+  }
+
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+  const sizes = new Set<TextDisplaySize>();
+  let node = walker.nextNode();
+  while (node) {
+    if ((node.textContent ?? '').length > 0 && range.intersectsNode(node)) {
+      sizes.add(getSizeForNode(node));
+      if (sizes.size > 1) return null;
+    }
+    node = walker.nextNode();
+  }
+
+  if (sizes.size === 1) {
+    return Array.from(sizes)[0];
+  }
+  return getSizeForNode(range.startContainer);
+}
 
 export function QuestionEditorCard({
   question,
@@ -66,7 +154,64 @@ export function QuestionEditorCard({
   onMoveUp,
   onMoveDown,
 }: QuestionEditorCardProps) {
+  const [isBodyFocused, setIsBodyFocused] = useState(false);
+  const [toolbarState, setToolbarState] = useState<ToolbarFormatState>(EMPTY_TOOLBAR_STATE);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const savedRangeRef = useRef<Range | null>(null);
+  const lastSyncedHtmlRef = useRef<string>('');
   const effectiveMaxUploadMB = Math.min(25, Math.max(1, maxUploadSizeMB));
+
+  const canonicalRichHtml =
+    question.type === 'read_only_text'
+      ? getCanonicalRichHtmlFromSettings(question.readOnlyTextSettings, question.description)
+      : '';
+  const isBodyEmpty =
+    question.type === 'read_only_text' &&
+    stripRichHtmlToPlainText(canonicalRichHtml).trim().length === 0 &&
+    !/<(ul|ol)>[\s\S]*<li>/i.test(canonicalRichHtml);
+
+  useEffect(() => {
+    if (question.type !== 'read_only_text') return;
+    const el = editorRef.current;
+    if (!el) return;
+    if (canonicalRichHtml === lastSyncedHtmlRef.current) return;
+    if (isBodyFocused && document.activeElement === el) return;
+
+    el.innerHTML = canonicalHtmlToEditorHtml(canonicalRichHtml);
+    lastSyncedHtmlRef.current = canonicalRichHtml;
+  }, [question.type, question.id, canonicalRichHtml, isBodyFocused]);
+
+  const refreshToolbarState = useCallback(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    const sel = window.getSelection();
+    if (
+      !sel ||
+      sel.rangeCount === 0 ||
+      !el.contains(sel.anchorNode) ||
+      !el.contains(sel.focusNode)
+    ) {
+      return;
+    }
+
+    const range = sel.getRangeAt(0);
+    savedRangeRef.current = range.cloneRange();
+
+    setToolbarState({
+      fontSize: getSelectionFontSize(el, range),
+      isBold: document.queryCommandState('bold'),
+      isItalic: document.queryCommandState('italic'),
+      isBullet: document.queryCommandState('insertUnorderedList'),
+      isNumbered: document.queryCommandState('insertOrderedList'),
+    });
+  }, []);
+
+  useEffect(() => {
+    if (question.type !== 'read_only_text' || !isBodyFocused) return;
+    const onSelectionChange = () => refreshToolbarState();
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  }, [question.type, isBodyFocused, refreshToolbarState]);
 
   const handleTypeChange = (nextType: QuestionType) => {
     if (nextType === question.type) return;
@@ -85,6 +230,7 @@ export function QuestionEditorCard({
       delete updated.uploadSettings;
       delete updated.teamChoiceSettings;
       delete updated.socialMediaSettings;
+      delete updated.readOnlyTextSettings;
     } else if (nextType === 'upload_file') {
       updated.uploadSettings = question.uploadSettings ?? {
         acceptedTypes: ['any'],
@@ -93,6 +239,7 @@ export function QuestionEditorCard({
       delete updated.choiceSettings;
       delete updated.teamChoiceSettings;
       delete updated.socialMediaSettings;
+      delete updated.readOnlyTextSettings;
     } else if (nextType === 'choice_team') {
       updated.teamChoiceSettings = question.teamChoiceSettings ?? {
         teams: [],
@@ -101,6 +248,7 @@ export function QuestionEditorCard({
       delete updated.choiceSettings;
       delete updated.uploadSettings;
       delete updated.socialMediaSettings;
+      delete updated.readOnlyTextSettings;
     } else if (nextType === 'social_media') {
       updated.socialMediaSettings = question.socialMediaSettings ?? {
         platforms: [],
@@ -109,11 +257,25 @@ export function QuestionEditorCard({
       delete updated.choiceSettings;
       delete updated.uploadSettings;
       delete updated.teamChoiceSettings;
+      delete updated.readOnlyTextSettings;
+    } else if (nextType === 'read_only_text') {
+      updated.readOnlyTextSettings = question.readOnlyTextSettings ?? {
+        text: 'Tuliskan informasi atau catatan penting di sini.',
+        fontSize: 'base',
+        isBold: false,
+        isItalic: false,
+        displayStyle: 'paragraph',
+      };
+      delete updated.choiceSettings;
+      delete updated.uploadSettings;
+      delete updated.teamChoiceSettings;
+      delete updated.socialMediaSettings;
     } else {
       delete updated.choiceSettings;
       delete updated.uploadSettings;
       delete updated.teamChoiceSettings;
       delete updated.socialMediaSettings;
+      delete updated.readOnlyTextSettings;
     }
 
     onChange(updated);
@@ -228,6 +390,383 @@ export function QuestionEditorCard({
     });
   };
 
+  if (question.type === 'separator') {
+    return (
+      <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 flex-1 min-w-0">
+          {!disabled && (
+            <div className="flex flex-col items-center shrink-0">
+              <button
+                type="button"
+                disabled={!canMoveUp}
+                onClick={onMoveUp}
+                title="Pindah ke atas"
+                aria-label="Pindah ke atas"
+                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                <ChevronUp className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={!canMoveDown}
+                onClick={onMoveDown}
+                title="Pindah ke bawah"
+                aria-label="Pindah ke bawah"
+                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                <ChevronDown className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <span className="text-xs font-medium text-slate-400 shrink-0">
+              Separator
+            </span>
+            <div className="h-px bg-slate-200 flex-1" />
+          </div>
+        </div>
+
+        {!disabled && (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onDuplicate}
+              title="Gandakan komponen"
+              aria-label="Gandakan komponen"
+              className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+            >
+              <Copy className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onDelete}
+              title="Hapus komponen"
+              aria-label="Hapus komponen"
+              className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (question.type === 'content_block') {
+    return (
+      <ContentBlockEditor
+        question={question}
+        disabled={disabled}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
+        onChange={onChange}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+      />
+    );
+  }
+
+  if (question.type === 'read_only_text') {
+    const roSettings = question.readOnlyTextSettings ?? {
+      text: question.description || '',
+      fontSize: 'base',
+      isBold: false,
+      isItalic: false,
+      displayStyle: 'paragraph',
+    };
+
+    const syncEditorToQuestion = () => {
+      const el = editorRef.current;
+      if (!el) return;
+      const nextHtml = domToCanonicalHtml(el);
+      const nextPlain = stripRichHtmlToPlainText(nextHtml).slice(0, 5000);
+      lastSyncedHtmlRef.current = nextHtml;
+      onChange({
+        ...question,
+        required: false,
+        readOnlyTextSettings: {
+          ...roSettings,
+          html: nextHtml,
+          text: nextPlain,
+        },
+      });
+    };
+
+    const ensureSelectionInEditor = () => {
+      const el = editorRef.current;
+      if (!el) return false;
+      const sel = window.getSelection();
+      if (
+        sel &&
+        sel.rangeCount > 0 &&
+        el.contains(sel.anchorNode) &&
+        el.contains(sel.focusNode)
+      ) {
+        return true;
+      }
+
+      el.focus();
+      if (!sel) return false;
+      sel.removeAllRanges();
+      if (
+        savedRangeRef.current &&
+        el.contains(savedRangeRef.current.startContainer) &&
+        el.contains(savedRangeRef.current.endContainer)
+      ) {
+        sel.addRange(savedRangeRef.current);
+        return true;
+      }
+
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      sel.addRange(range);
+      savedRangeRef.current = range.cloneRange();
+      return true;
+    };
+
+    const applyFormatCommand = (
+      action:
+        | { kind: 'size'; size: TextDisplaySize }
+        | { kind: 'bold' | 'italic' | 'bullet' | 'numbered' },
+    ) => {
+      if (disabled) return;
+      if (!ensureSelectionInEditor()) return;
+
+      try {
+        document.execCommand('styleWithCSS', false, 'false');
+      } catch {
+        // Ignore browsers that do not support styleWithCSS
+      }
+
+      if (action.kind === 'size') {
+        document.execCommand('fontSize', false, fontSizeToExecValue(action.size));
+      } else if (action.kind === 'bold') {
+        document.execCommand('bold');
+      } else if (action.kind === 'italic') {
+        document.execCommand('italic');
+      } else if (action.kind === 'bullet') {
+        document.execCommand('insertUnorderedList');
+      } else if (action.kind === 'numbered') {
+        document.execCommand('insertOrderedList');
+      }
+
+      syncEditorToQuestion();
+      refreshToolbarState();
+    };
+
+    const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const plain = e.clipboardData.getData('text/plain');
+      if (plain) {
+        document.execCommand('insertText', false, plain);
+        syncEditorToQuestion();
+      }
+    };
+
+    return (
+      <div className="bg-white border border-slate-200 border-l-4 border-l-brand-600 rounded-xl p-5 sm:p-6 transition-colors">
+        <div className="flex items-start gap-2">
+          {!disabled && (
+            <div className="flex flex-col items-center shrink-0 pt-1">
+              <button
+                type="button"
+                disabled={!canMoveUp}
+                onClick={onMoveUp}
+                title="Pindah ke atas"
+                aria-label="Pindah ke atas"
+                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                <ChevronUp className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                disabled={!canMoveDown}
+                onClick={onMoveDown}
+                title="Pindah ke bawah"
+                aria-label="Pindah ke bawah"
+                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+              >
+                <ChevronDown className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          <div className="flex-1 min-w-0 space-y-3">
+            <input
+              type="text"
+              disabled={disabled}
+              maxLength={QUESTION_TITLE_MAX_LENGTH}
+              value={question.title}
+              onChange={(e) =>
+                onChange({ ...question, title: e.target.value, required: false })
+              }
+              placeholder="Judul teks (opsional)"
+              aria-label="Judul teks"
+              className="w-full text-base sm:text-lg font-semibold text-slate-900 bg-transparent border-b border-slate-200 pb-1.5 focus:outline-none focus:border-brand-600 disabled:opacity-70"
+            />
+
+            <div className="relative">
+              {isBodyEmpty && (
+                <span className="pointer-events-none select-none absolute top-0 left-0 text-sm sm:text-base text-slate-400">
+                  Deskripsi atau isi teks (opsional)
+                </span>
+              )}
+              <div
+                ref={editorRef}
+                contentEditable={!disabled}
+                suppressContentEditableWarning
+                role="textbox"
+                aria-multiline="true"
+                aria-label="Isi teks informasi"
+                onFocus={() => {
+                  setIsBodyFocused(true);
+                  refreshToolbarState();
+                }}
+                onBlur={() => {
+                  setIsBodyFocused(false);
+                  setToolbarState(EMPTY_TOOLBAR_STATE);
+                  syncEditorToQuestion();
+                }}
+                onInput={syncEditorToQuestion}
+                onKeyUp={refreshToolbarState}
+                onMouseUp={refreshToolbarState}
+                onPaste={handlePaste}
+                className={`rich-text-editor w-full min-h-[2.75rem] bg-transparent border-b pb-1.5 text-slate-700 focus:outline-none break-words transition-colors ${
+                  isBodyFocused
+                    ? 'border-brand-600'
+                    : 'border-slate-200 hover:border-slate-300'
+                } ${disabled ? 'opacity-70 pointer-events-none' : ''}`}
+              />
+            </div>
+          </div>
+        </div>
+
+        {!disabled && (
+          <div className="mt-4 pt-3 border-t border-slate-100 sm:pl-7 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1 flex-wrap">
+              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                {FONT_SIZE_OPTIONS.map((opt) => {
+                  const active = toolbarState.fontSize === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => applyFormatCommand({ kind: 'size', size: opt.value })}
+                      title={opt.title}
+                      aria-label={opt.title}
+                      aria-pressed={active}
+                      className={`px-2 py-1 text-xs rounded-md transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-white text-brand-700 font-semibold shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <span aria-hidden="true" className="w-px h-4 bg-slate-200 mx-1" />
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyFormatCommand({ kind: 'bold' })}
+                title="Tebal"
+                aria-label="Tebal"
+                aria-pressed={toolbarState.isBold}
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  toolbarState.isBold
+                    ? 'bg-brand-50 text-brand-700'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                <Bold className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyFormatCommand({ kind: 'italic' })}
+                title="Miring"
+                aria-label="Miring"
+                aria-pressed={toolbarState.isItalic}
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  toolbarState.isItalic
+                    ? 'bg-brand-50 text-brand-700'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                <Italic className="w-4 h-4" />
+              </button>
+
+              <span aria-hidden="true" className="w-px h-4 bg-slate-200 mx-1" />
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyFormatCommand({ kind: 'bullet' })}
+                title="Daftar bullet"
+                aria-label="Daftar bullet"
+                aria-pressed={toolbarState.isBullet}
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  toolbarState.isBullet
+                    ? 'bg-brand-50 text-brand-700'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                <List className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => applyFormatCommand({ kind: 'numbered' })}
+                title="Daftar bernomor"
+                aria-label="Daftar bernomor"
+                aria-pressed={toolbarState.isNumbered}
+                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                  toolbarState.isNumbered
+                    ? 'bg-brand-50 text-brand-700'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+              >
+                <ListOrdered className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={onDuplicate}
+                title="Gandakan komponen"
+                aria-label="Gandakan komponen"
+                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              >
+                <Copy className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onDelete}
+                title="Hapus komponen"
+                aria-label="Hapus komponen"
+                className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 transition-colors">
       {/* Top Row: Reorder buttons, Title, Type selector */}
@@ -277,9 +816,14 @@ export function QuestionEditorCard({
           aria-label="Jenis input"
           className="px-3 py-2 text-sm text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:opacity-70 shrink-0"
         >
-          {(Object.keys(QUESTION_TYPE_LABELS) as QuestionType[]).map((typeKey) => (
+          {(
+            Object.keys(INPUT_QUESTION_TYPE_LABELS) as Exclude<
+              QuestionType,
+              'read_only_text' | 'content_block' | 'separator'
+            >[]
+          ).map((typeKey) => (
             <option key={typeKey} value={typeKey}>
-              {QUESTION_TYPE_LABELS[typeKey]}
+              {INPUT_QUESTION_TYPE_LABELS[typeKey]}
             </option>
           ))}
         </select>

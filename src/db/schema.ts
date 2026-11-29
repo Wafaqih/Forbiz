@@ -238,6 +238,28 @@ export const forms = pgTable(
     batchGroupId: text('batch_group_id'),
     batchNumber: integer('batch_number'),
     fee: integer('fee').notNull().default(0),
+    submissionOpenAt: timestamp('submission_open_at', { withTimezone: true }),
+    submissionCloseAt: timestamp('submission_close_at', { withTimezone: true }),
+    approvementEnabled: boolean('approvement_enabled').notNull().default(false),
+    approvementRoles: jsonb('approvement_roles')
+      .$type<Array<'owner' | 'partner' | 'client'>>()
+      .notNull()
+      .default(['owner']),
+    submissionTargetEnabled: boolean('submission_target_enabled')
+      .notNull()
+      .default(false),
+    submissionTargetDescription: text('submission_target_description')
+      .notNull()
+      .default(''),
+    submissionTargetDeadlineEnabled: boolean('submission_target_deadline_enabled')
+      .notNull()
+      .default(false),
+    submissionTargetDeadlineMode: text('submission_target_deadline_mode')
+      .notNull()
+      .default('respondent'),
+    submissionTargetFixedDeadlineAt: timestamp('submission_target_fixed_deadline_at', {
+      withTimezone: true,
+    }),
     publishedAt: timestamp('published_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -265,6 +287,8 @@ export const formQuestions = pgTable(
     uploadSettings: jsonb('upload_settings'),
     teamChoiceSettings: jsonb('team_choice_settings'),
     socialMediaSettings: jsonb('social_media_settings'),
+    readOnlyTextSettings: jsonb('read_only_text_settings'),
+    contentBlockSettings: jsonb('content_block_settings'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -286,12 +310,60 @@ export const submissions = pgTable(
     questionSnapshots: jsonb('question_snapshots').notNull(),
     takeItemListId: text('take_item_list_id'),
     takeItems: jsonb('take_items').notNull(),
+    approvalStatus: text('approval_status').notNull().default('pending'),
+    approvalNote: text('approval_note').notNull().default(''),
+    approvalByRole: text('approval_by_role'),
+    approvalByUid: text('approval_by_uid'),
+    approvalByName: text('approval_by_name'),
+    approvalUpdatedAt: timestamp('approval_updated_at', { withTimezone: true }),
+    revisionSubmittedAt: timestamp('revision_submitted_at', { withTimezone: true }),
+    submissionTargetId: text('submission_target_id'),
     submittedAt: timestamp('submitted_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index('submissions_form_idx').on(table.formId),
     index('submissions_owner_idx').on(table.formOwnerId),
     index('submissions_user_idx').on(table.userId),
+    index('submissions_form_approval_idx').on(table.formId, table.approvalStatus),
+    index('submissions_target_idx').on(table.submissionTargetId),
+  ],
+);
+
+export interface SubmissionTargetHistoryEntry {
+  at: string;
+  action: 'created' | 'updated' | 'overdue' | 'completed' | 'completed_late' | 'cancelled';
+  targetQuantity?: number;
+  deadlineAt?: string | null;
+  note?: string;
+}
+
+export const submissionTargets = pgTable(
+  'submission_targets',
+  {
+    id: text('id').primaryKey(),
+    formId: text('form_id')
+      .notNull()
+      .references(() => forms.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+    userName: text('user_name').notNull(),
+    targetQuantity: integer('target_quantity').notNull(),
+    completedQuantity: integer('completed_quantity').notNull().default(0),
+    deadlineAt: timestamp('deadline_at', { withTimezone: true }),
+    status: text('status').notNull().default('in_progress'),
+    wasEverOverdue: boolean('was_ever_overdue').notNull().default(false),
+    history: jsonb('history')
+      .$type<SubmissionTargetHistoryEntry[]>()
+      .notNull()
+      .default([]),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('submission_targets_form_idx').on(table.formId),
+    index('submission_targets_user_idx').on(table.userId),
+    index('submission_targets_form_user_idx').on(table.formId, table.userId),
   ],
 );
 
@@ -302,9 +374,11 @@ export const liveSheetShares = pgTable(
     ownerId: text('owner_id').notNull(),
     activeShareToken: text('active_share_token').notNull().unique(),
     clientShareToken: text('client_share_token'),
+    partnerShareToken: text('partner_share_token'),
     formTitle: text('form_title').notNull(),
     active: boolean('active').notNull().default(true),
     clientActive: boolean('client_active').notNull().default(false),
+    partnerActive: boolean('partner_active').notNull().default(false),
     accessMode: text('access_mode').notNull().default('public'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -312,6 +386,7 @@ export const liveSheetShares = pgTable(
   (table) => [
     index('live_sheet_shares_owner_idx').on(table.ownerId),
     index('live_sheet_shares_client_token_idx').on(table.clientShareToken),
+    index('live_sheet_shares_partner_token_idx').on(table.partnerShareToken),
   ],
 );
 
@@ -459,7 +534,18 @@ export const takeItemsRelations = relations(takeItems, ({ one }) => ({
 
 export const formsRelations = relations(forms, ({ many }) => ({
   questions: many(formQuestions),
+  submissionTargets: many(submissionTargets),
 }));
+
+export const submissionTargetsRelations = relations(
+  submissionTargets,
+  ({ one }) => ({
+    form: one(forms, {
+      fields: [submissionTargets.formId],
+      references: [forms.id],
+    }),
+  }),
+);
 
 export const formQuestionsRelations = relations(formQuestions, ({ one }) => ({
   form: one(forms, {

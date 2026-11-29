@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ClipboardCheck,
   Download,
   ExternalLink,
   Eye,
@@ -17,9 +18,11 @@ import {
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
+import { ApprovementReviewModal } from '@/src/features/live-sheet/ApprovementReviewModal';
 import { LiveSheetSummaryCard } from '@/src/features/live-sheet/LiveSheetSummaryCard';
 import { ShareLiveSheetModal } from '@/src/features/live-sheet/ShareLiveSheetModal';
 import { SubmissionInspectorModal } from '@/src/features/live-sheet/SubmissionInspectorModal';
+import { SubmissionTargetStatusView } from '@/src/features/live-sheet/SubmissionTargetStatusView';
 import { TakeItemStatusView } from '@/src/features/live-sheet/TakeItemStatusView';
 import {
   subscribeBatchGroup,
@@ -37,6 +40,7 @@ import {
   isTeamChoiceAnswer,
   isUploadedFileAnswer,
   subscribeFormSubmissions,
+  updateSubmissionApproval,
 } from '@/src/services/liveSheetService';
 import { SocialAccountConfirmModal } from '@/src/components/SocialAccountConfirmModal';
 import { formatFollowersCount } from '@/src/types/socialMedia';
@@ -49,12 +53,18 @@ import {
   subscribeMyTeamConnections,
 } from '@/src/services/teamService';
 import type {
+  ApprovalStatus,
   BatchGroup,
   FormQuestion,
   FormSummary,
   SubmissionRecord,
 } from '@/src/types/form';
 import type { PaymentInfo } from '@/src/types/user';
+import {
+  APPROVAL_STATUS_META,
+  formatApprovalActionLabel,
+  normalizeApprovalStatus,
+} from '@/src/utils/approvement';
 import { formatIndonesianDateTime } from '@/src/utils/date';
 
 type SortField = 'submittedAt' | 'userName';
@@ -85,12 +95,17 @@ export function LiveSheetPage() {
   const [isEditingGroupTitle, setIsEditingGroupTitle] = useState(false);
   const [groupTitleInput, setGroupTitleInput] = useState('');
 
-  const [activeTab, setActiveTab] = useState<'responses' | 'take_item'>('responses');
+  const [activeTab, setActiveTab] = useState<'responses' | 'take_item' | 'targets'>('responses');
   const [searchQuery, setSearchQuery] = useState('');
+  const [approvalFilter, setApprovalFilter] = useState<'all' | ApprovalStatus>('all');
   const [sortField, setSortField] = useState<SortField>('submittedAt');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [selectedSubmission, setSelectedSubmission] =
     useState<SubmissionRecord | null>(null);
+  const [reviewSubmission, setReviewSubmission] =
+    useState<SubmissionRecord | null>(null);
+  const [reviewSaving, setReviewSaving] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -210,6 +225,8 @@ export function LiveSheetPage() {
     setQuestionsLoaded(false);
     setSubmissionsLoaded(false);
     setSelectedSubmission(null);
+    setReviewSubmission(null);
+    setApprovalFilter('all');
     setConfirmDeleteId(null);
 
     const unsubQuestions = subscribeFormQuestions(activeFormId, (nextQuestions) => {
@@ -245,10 +262,13 @@ export function LiveSheetPage() {
   }, [isFormOwner, profileUid, routeFormLoaded, shareTargetId]);
 
   useEffect(() => {
-    if (!form?.takeItemListId && activeTab === 'take_item') {
+    if (
+      (!form?.takeItemListId && activeTab === 'take_item') ||
+      (!form?.submissionTargetEnabled && activeTab === 'targets')
+    ) {
       setActiveTab('responses');
     }
-  }, [activeTab, form?.takeItemListId]);
+  }, [activeTab, form?.submissionTargetEnabled, form?.takeItemListId]);
 
   useEffect(() => {
     if (!hasMultipleBatches || !activeFormId) return;
@@ -313,17 +333,37 @@ export function LiveSheetPage() {
     [questions, submissions],
   );
 
+  const hasApprovementColumn = useMemo(
+    () =>
+      Boolean(form?.approvementEnabled) ||
+      submissions.some(
+        (s) => Boolean(s.approvalStatus) && s.approvalStatus !== 'pending',
+      ),
+    [form?.approvementEnabled, submissions],
+  );
+
+  const canOwnerReview = Boolean(
+    form?.approvementEnabled && form.approvementRoles?.includes('owner'),
+  );
+
   const filteredAndSorted = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
+    const byStatus =
+      hasApprovementColumn && approvalFilter !== 'all'
+        ? submissions.filter(
+            (sub) => normalizeApprovalStatus(sub.approvalStatus) === approvalFilter,
+          )
+        : submissions;
+
     const filtered = q
-      ? submissions.filter((sub) => {
+      ? byStatus.filter((sub) => {
           if (sub.userName.toLowerCase().includes(q)) return true;
           return columns.some((col) =>
             formatAnswerAsText(sub.answers?.[col.id]).toLowerCase().includes(q),
           );
         })
-      : [...submissions];
+      : [...byStatus];
 
     filtered.sort((a, b) => {
       if (sortField === 'userName') {
@@ -336,7 +376,15 @@ export function LiveSheetPage() {
     });
 
     return filtered;
-  }, [columns, searchQuery, sortDirection, sortField, submissions]);
+  }, [
+    approvalFilter,
+    columns,
+    hasApprovementColumn,
+    searchQuery,
+    sortDirection,
+    sortField,
+    submissions,
+  ]);
 
   const handleToggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -363,6 +411,36 @@ export function LiveSheetPage() {
       );
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleSubmitReview = async (
+    decision: 'approved' | 'revision' | 'rejected',
+    note: string,
+  ) => {
+    if (!reviewSubmission || reviewSaving) return;
+    setReviewSaving(true);
+    setReviewError(null);
+    try {
+      const updated = await updateSubmissionApproval(reviewSubmission.id, {
+        decision,
+        note,
+      });
+      setSubmissions((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setSelectedSubmission((prev) =>
+        prev?.id === updated.id ? updated : prev,
+      );
+      setReviewSubmission(null);
+    } catch (error) {
+      setReviewError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal memperbarui status Approvement.',
+      );
+    } finally {
+      setReviewSaving(false);
     }
   };
 
@@ -497,18 +575,22 @@ export function LiveSheetPage() {
                 <span>Versi {form.currentVersion}</span>
               </>
             )}
-            {(shareSecret?.active || shareSecret?.clientActive) && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="font-sans text-brand-600">
-                  {shareSecret.active && shareSecret.clientActive
-                    ? 'Dibagikan (Publik & Klien)'
-                    : shareSecret.clientActive
-                      ? 'Dibagikan (Klien)'
-                      : 'Dibagikan (Publik)'}
-                </span>
-              </>
-            )}
+            {(() => {
+              const sharedTargets = [
+                shareSecret?.active && 'Publik',
+                shareSecret?.partnerActive && 'Partner',
+                shareSecret?.clientActive && 'Klien',
+              ].filter(Boolean) as string[];
+              if (sharedTargets.length === 0) return null;
+              return (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-sans text-brand-600">
+                    Dibagikan ({sharedTargets.join(', ')})
+                  </span>
+                </>
+              );
+            })()}
           </div>
         </div>
 
@@ -534,7 +616,9 @@ export function LiveSheetPage() {
                   console.error('Gagal mengekspor grup sheet:', err);
                 }
               } else {
-                exportSubmissionsToCsv(form.title, columns, filteredAndSorted);
+                exportSubmissionsToCsv(form.title, columns, filteredAndSorted, {
+                  includeApprovement: hasApprovementColumn,
+                });
               }
             }}
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
@@ -599,18 +683,18 @@ export function LiveSheetPage() {
         </div>
       ) : (
         <>
-          {form.takeItemListId && (
+          {(form.takeItemListId || form.submissionTargetEnabled) && (
             <div
               role="tablist"
               aria-label="Tampilan Live Sheet"
-              className="flex items-center gap-1 border-b border-slate-200"
+              className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'responses'}
                 onClick={() => setActiveTab('responses')}
-                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                   activeTab === 'responses'
                     ? 'border-brand-600 text-brand-700'
                     : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -618,24 +702,43 @@ export function LiveSheetPage() {
               >
                 Respons Formulir
               </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === 'take_item'}
-                onClick={() => setActiveTab('take_item')}
-                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
-                  activeTab === 'take_item'
-                    ? 'border-brand-600 text-brand-700'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Status Item
-              </button>
+              {form.takeItemListId && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'take_item'}
+                  onClick={() => setActiveTab('take_item')}
+                  className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'take_item'
+                      ? 'border-brand-600 text-brand-700'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Status Item
+                </button>
+              )}
+              {form.submissionTargetEnabled && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'targets'}
+                  onClick={() => setActiveTab('targets')}
+                  className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'targets'
+                      ? 'border-brand-600 text-brand-700'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Target Responden
+                </button>
+              )}
             </div>
           )}
 
           {form.takeItemListId && activeTab === 'take_item' ? (
             <TakeItemStatusView listId={form.takeItemListId} />
+          ) : form.submissionTargetEnabled && activeTab === 'targets' ? (
+            <SubmissionTargetStatusView formId={form.id} />
           ) : (
             <>
           {deleteError && (
@@ -650,16 +753,35 @@ export function LiveSheetPage() {
           {/* Search & Table Card */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="relative flex-1 max-w-sm">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama pengirim atau jawaban..."
-                  aria-label="Cari respons"
-                  className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
-                />
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
+                <div className="relative flex-1 max-w-sm">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama pengirim atau jawaban..."
+                    aria-label="Cari respons"
+                    className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
+                  />
+                </div>
+
+                {hasApprovementColumn && (
+                  <select
+                    value={approvalFilter}
+                    onChange={(e) =>
+                      setApprovalFilter(e.target.value as 'all' | ApprovalStatus)
+                    }
+                    aria-label="Filter status approvement"
+                    className="px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 cursor-pointer"
+                  >
+                    <option value="all">Semua Status</option>
+                    <option value="pending">Menunggu Review</option>
+                    <option value="approved">Disetujui</option>
+                    <option value="revision">Perlu Revisi</option>
+                    <option value="rejected">Ditolak</option>
+                  </select>
+                )}
               </div>
 
               <span className="text-xs text-slate-500 font-mono tabular-nums">
@@ -681,7 +803,7 @@ export function LiveSheetPage() {
               </div>
             ) : filteredAndSorted.length === 0 ? (
               <div className="py-12 px-6 text-center text-sm text-slate-500">
-                Tidak ada respons yang cocok dengan pencarian &ldquo;{searchQuery}&rdquo;.
+                Tidak ada respons yang cocok dengan filter saat ini.
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -734,6 +856,11 @@ export function LiveSheetPage() {
                           )}
                         </th>
                       ))}
+                      {hasApprovementColumn && (
+                        <th className="py-3 px-4 whitespace-nowrap">
+                          Status Approvement
+                        </th>
+                      )}
                       <th className="py-3 px-4 text-right whitespace-nowrap">Aksi</th>
                     </tr>
                   </thead>
@@ -810,6 +937,32 @@ export function LiveSheetPage() {
                               </td>
                             );
                           })}
+                          {hasApprovementColumn && (() => {
+                            const status = normalizeApprovalStatus(sub.approvalStatus);
+                            const meta = APPROVAL_STATUS_META[status];
+                            const actionLabel = formatApprovalActionLabel(
+                              sub.approvalStatus,
+                              sub.approvalByRole,
+                              sub.approvalByName,
+                            );
+                            return (
+                              <td className="py-3 px-4 max-w-[240px]">
+                                <span
+                                  className={`inline-flex items-center px-2 py-0.5 text-xs font-medium border rounded-md whitespace-nowrap ${meta.badgeClass}`}
+                                >
+                                  {actionLabel}
+                                </span>
+                                {sub.approvalNote && (
+                                  <p
+                                    className="mt-1 text-xs text-slate-500 line-clamp-1"
+                                    title={sub.approvalNote}
+                                  >
+                                    {sub.approvalNote}
+                                  </p>
+                                )}
+                              </td>
+                            );
+                          })()}
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             {confirmDeleteId === sub.id ? (
                               <div className="inline-flex items-center gap-2">
@@ -833,6 +986,19 @@ export function LiveSheetPage() {
                               </div>
                             ) : (
                               <div className="inline-flex items-center gap-3">
+                                {canOwnerReview && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReviewError(null);
+                                      setReviewSubmission(sub);
+                                    }}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                                  >
+                                    <ClipboardCheck className="w-3.5 h-3.5" />
+                                    Review
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setSelectedSubmission(sub)}
@@ -878,6 +1044,17 @@ export function LiveSheetPage() {
         submission={selectedSubmission}
         paymentInfoMap={paymentInfoMap}
         onClose={() => setSelectedSubmission(null)}
+      />
+
+      <ApprovementReviewModal
+        submission={reviewSubmission}
+        saving={reviewSaving}
+        error={reviewError}
+        onClose={() => {
+          setReviewSubmission(null);
+          setReviewError(null);
+        }}
+        onSubmit={handleSubmitReview}
       />
 
       {shareTargetId && form && (

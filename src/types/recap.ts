@@ -1,5 +1,15 @@
 import type { CompatTimestamp as Timestamp } from '@/src/types/timestamp';
 
+import type { ApprovalStatus, ApprovementRole } from '@/src/types/form';
+
+export type RecapApprovalFilter =
+  | 'all'
+  | 'approved'
+  | 'not_rejected'
+  | 'pending'
+  | 'revision'
+  | 'rejected';
+
 export interface RecapSubmissionItem {
   submissionId: string;
   formId: string;
@@ -8,6 +18,10 @@ export interface RecapSubmissionItem {
   userName: string;
   submittedAt: Timestamp | any;
   answers: Record<string, any>;
+  approvalStatus?: ApprovalStatus;
+  approvalNote?: string;
+  approvalByRole?: ApprovementRole | null;
+  approvalByName?: string | null;
   questionSnapshots?: Array<{
     id: string;
     title: string;
@@ -67,6 +81,8 @@ export interface RecapRecord {
   selectedFormIds: string[];
   summaryData: {
     recapBasis?: RecapBasis;
+    hasApprovement?: boolean;
+    approvalFilter?: RecapApprovalFilter;
     totalForms: number;
     totalSubmissions: number;
     totalQuota?: number;

@@ -8,6 +8,7 @@ import {
   Link2,
   Loader2,
   RefreshCw,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
@@ -65,6 +66,11 @@ export function ShareLiveSheetModal({
   const isClientActive = Boolean(secret?.clientActive && secret.clientShareToken);
   const clientUrl = isClientActive
     ? buildShareUrl(`/share/${secret?.clientShareToken}`)
+    : '';
+
+  const isPartnerActive = Boolean(secret?.partnerActive && secret.partnerShareToken);
+  const partnerUrl = isPartnerActive
+    ? buildShareUrl(`/share/${secret?.partnerShareToken}`)
     : '';
 
   const markCopied = (target: LiveSheetAccessMode) => {
@@ -280,7 +286,7 @@ export function ShareLiveSheetModal({
             </div>
           )}
 
-          {!allowLiveSheetShare && !isPublicActive && !isClientActive ? (
+          {!allowLiveSheetShare && !isPublicActive && !isClientActive && !isPartnerActive ? (
             <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
               <p className="text-xs text-slate-600">
                 Bagikan Live Sheet ke penonton eksternal tersedia mulai PIC Pass.
@@ -312,9 +318,21 @@ export function ShareLiveSheetModal({
 
               <div className="pt-5 border-t border-slate-100">
                 {renderLinkSection({
+                  target: 'partner',
+                  title: 'Partner',
+                  description: 'Perlu masuk, kolom tim tampil, tersedia export & review.',
+                  icon: UserCheck,
+                  isActive: isPartnerActive,
+                  url: partnerUrl,
+                  inputLabel: 'Tautan Live Sheet Partner',
+                })}
+              </div>
+
+              <div className="pt-5 border-t border-slate-100">
+                {renderLinkSection({
                   target: 'client',
                   title: 'Klien',
-                  description: 'Tanpa kolom pilih tim, tersedia export CSV.',
+                  description: 'Tanpa login & kolom pilih tim, tersedia export & review.',
                   icon: Briefcase,
                   isActive: isClientActive,
                   url: clientUrl,

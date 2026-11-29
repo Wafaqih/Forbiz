@@ -7,6 +7,7 @@ import {
   type PaidPlanTier,
   type PlanTier,
 } from '../config/plans.ts';
+import { logDbError, withDbRetry } from './errors.ts';
 import { db } from './index.ts';
 import { createNotificationDb } from './notifications.ts';
 import { billingTransactions, userSubscriptions } from './schema.ts';
@@ -85,36 +86,38 @@ export async function getOrCreateSubscription(
   try {
     const cleanEmail = email.trim().toLowerCase() || `${uid}@forbiz.local`;
     const isPerm = isPermanentAgencyEmail(cleanEmail);
-    const rows = await db
-      .insert(userSubscriptions)
-      .values({
-        uid,
-        email: cleanEmail,
-        planTier: isPerm ? 'agency' : 'starter',
-        isPermanentAgency: isPerm,
-        planExpiresAt: null,
-        formsCreatedTotal: 0,
-      })
-      .onConflictDoUpdate({
-        target: userSubscriptions.uid,
-        set: isPerm
-          ? {
-              email: cleanEmail,
-              planTier: 'agency',
-              isPermanentAgency: true,
-              planExpiresAt: null,
-              updatedAt: new Date(),
-            }
-          : {
-              email: cleanEmail,
-              updatedAt: new Date(),
-            },
-      })
-      .returning();
+    const rows = await withDbRetry(() =>
+      db
+        .insert(userSubscriptions)
+        .values({
+          uid,
+          email: cleanEmail,
+          planTier: isPerm ? 'agency' : 'starter',
+          isPermanentAgency: isPerm,
+          planExpiresAt: null,
+          formsCreatedTotal: 0,
+        })
+        .onConflictDoUpdate({
+          target: userSubscriptions.uid,
+          set: isPerm
+            ? {
+                email: cleanEmail,
+                planTier: 'agency',
+                isPermanentAgency: true,
+                planExpiresAt: null,
+                updatedAt: new Date(),
+              }
+            : {
+                email: cleanEmail,
+                updatedAt: new Date(),
+              },
+        })
+        .returning(),
+    );
 
     return toSubscriptionRecord(rows[0]);
   } catch (error) {
-    console.error('Database query failed in getOrCreateSubscription:', error);
+    logDbError('getOrCreateSubscription', error);
     throw new Error('Gagal memuat data langganan pengguna.', { cause: error });
   }
 }
@@ -148,10 +151,7 @@ export async function syncFormsFloorAndGetSubscription(
 
     return sub;
   } catch (error) {
-    console.error(
-      'Database query failed in syncFormsFloorAndGetSubscription:',
-      error,
-    );
+    logDbError('syncFormsFloorAndGetSubscription', error);
     throw new Error('Gagal menyinkronkan kuota formulir pengguna.', {
       cause: error,
     });
@@ -265,7 +265,7 @@ export async function checkAndIncrementFormQuota(
       };
     });
   } catch (error) {
-    console.error('Database query failed in checkAndIncrementFormQuota:', error);
+    logDbError('checkAndIncrementFormQuota', error);
     throw new Error('Gagal memeriksa kuota pembuatan formulir.', { cause: error });
   }
 }
@@ -402,7 +402,7 @@ export async function listUserTransactions(
       .orderBy(desc(billingTransactions.createdAt))
       .limit(limit);
   } catch (error) {
-    console.error('Database query failed in listUserTransactions:', error);
+    logDbError('listUserTransactions', error);
     throw new Error('Gagal memuat riwayat transaksi.', { cause: error });
   }
 }

@@ -153,6 +153,8 @@ export interface LegacyImportPayload {
       uploadSettings?: unknown;
       teamChoiceSettings?: unknown;
       socialMediaSettings?: unknown;
+      readOnlyTextSettings?: unknown;
+      contentBlockSettings?: unknown;
       createdAt?: unknown;
       updatedAt?: unknown;
     }>;
@@ -732,15 +734,21 @@ export async function importLegacyFirestoreDataDb(
                 typeof q.type === 'string' && q.type.trim()
                   ? q.type.trim()
                   : 'short_text';
+              const isNonInput =
+                qType === 'read_only_text' ||
+                qType === 'content_block' ||
+                qType === 'separator';
               await tx
                 .insert(formQuestions)
                 .values({
                   id: q.id,
                   formId: f.id,
                   type: qType,
-                  title: cleanStr(q.title, 200, 'Pertanyaan'),
+                  title: isNonInput
+                    ? cleanStr(q.title, 200)
+                    : cleanStr(q.title, 200, 'Pertanyaan'),
                   description: cleanStr(q.description, 500),
-                  required: Boolean(q.required),
+                  required: isNonInput ? false : Boolean(q.required),
                   order:
                     typeof q.order === 'number' && Number.isFinite(q.order)
                       ? Math.round(q.order)
@@ -760,6 +768,14 @@ export async function importLegacyFirestoreDataDb(
                   socialMediaSettings:
                     q.socialMediaSettings && typeof q.socialMediaSettings === 'object'
                       ? q.socialMediaSettings
+                      : null,
+                  readOnlyTextSettings:
+                    q.readOnlyTextSettings && typeof q.readOnlyTextSettings === 'object'
+                      ? q.readOnlyTextSettings
+                      : null,
+                  contentBlockSettings:
+                    q.contentBlockSettings && typeof q.contentBlockSettings === 'object'
+                      ? q.contentBlockSettings
                       : null,
                   createdAt: parseDate(q.createdAt, now),
                   updatedAt: parseDate(q.updatedAt, now),

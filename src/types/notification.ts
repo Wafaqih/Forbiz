@@ -1,6 +1,13 @@
 import type { CompatTimestamp } from './timestamp.ts';
 
-export type NotificationCategory = 'recap' | 'team' | 'take_item' | 'billing' | 'system';
+export type NotificationCategory =
+  | 'recap'
+  | 'team'
+  | 'take_item'
+  | 'billing'
+  | 'approvement'
+  | 'submission_target'
+  | 'system';
 
 export interface AppNotification {
   id: string;

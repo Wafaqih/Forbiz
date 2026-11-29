@@ -9,6 +9,11 @@ import {
 import type { SubmissionRecord } from '@/src/types/form';
 import { formatFollowersCount } from '@/src/types/socialMedia';
 import { maskAccountHolder, type PaymentInfo } from '@/src/types/user';
+import {
+  APPROVAL_STATUS_META,
+  formatApprovalActionLabel,
+  normalizeApprovalStatus,
+} from '@/src/utils/approvement';
 import { formatIndonesianDateTime } from '@/src/utils/date';
 
 interface SubmissionInspectorModalProps {
@@ -71,6 +76,34 @@ export function SubmissionInspectorModal({
 
           {/* Body */}
           <div className="p-6 overflow-y-auto space-y-4">
+            {(submission.approvementEnabled ||
+              (submission.approvalStatus &&
+                submission.approvalStatus !== 'pending')) && (() => {
+              const status = normalizeApprovalStatus(submission.approvalStatus);
+              const meta = APPROVAL_STATUS_META[status];
+              const actionLabel = formatApprovalActionLabel(
+                submission.approvalStatus,
+                submission.approvalByRole,
+                submission.approvalByName,
+              );
+              return (
+                <div className="pb-4 border-b border-slate-100 space-y-1.5">
+                  <p className="text-xs font-medium text-slate-500">
+                    Status Approvement
+                  </p>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-1 text-xs font-medium border rounded-lg ${meta.badgeClass}`}
+                  >
+                    {actionLabel}
+                  </span>
+                  {submission.approvalNote && (
+                    <p className="text-xs text-slate-600 whitespace-pre-line">
+                      Catatan: {submission.approvalNote}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
             {snapshots.length === 0 ? (
               <p className="text-sm text-slate-500">
                 Tidak ada pertanyaan pada versi formulir ini.

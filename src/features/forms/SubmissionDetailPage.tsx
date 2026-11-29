@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, Copy, ExternalLink, Loader2 } from 'lucide-react';
+import { ArrowLeft, Check, Copy, ExternalLink, Loader2, Pencil } from 'lucide-react';
 import {
   isSocialMediaAnswer,
   isTeamChoiceAnswer,
@@ -12,6 +12,11 @@ import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import { getSubmissionById } from '@/src/services/submissionService';
 import type { ClaimedTakeItem, SubmissionRecord } from '@/src/types/form';
 import { formatFollowersCount } from '@/src/types/socialMedia';
+import {
+  APPROVAL_STATUS_META,
+  formatApprovalActionLabel,
+  normalizeApprovalStatus,
+} from '@/src/utils/approvement';
 import { formatIndonesianDateTime } from '@/src/utils/date';
 
 export function SubmissionDetailPage() {
@@ -99,6 +104,13 @@ export function SubmissionDetailPage() {
     (a, b) => a.order - b.order,
   );
 
+  const showApprovalInfo =
+    Boolean(submission.approvementEnabled) ||
+    (Boolean(submission.approvalStatus) &&
+      submission.approvalStatus !== 'pending');
+  const approvalStatus = normalizeApprovalStatus(submission.approvalStatus);
+  const approvalMeta = APPROVAL_STATUS_META[approvalStatus];
+
   return (
     <div className="max-w-2xl mx-auto space-y-6">
       <div className="pb-4 border-b border-slate-200">
@@ -111,19 +123,59 @@ export function SubmissionDetailPage() {
         </Link>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-2">
-        <h1 className="text-xl font-bold text-slate-900">
-          {submission.formTitle}
-        </h1>
-        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-          <span>Pemilik: {submission.formOwnerName}</span>
-          <span aria-hidden="true">·</span>
-          <span>Pengirim: {submission.userName}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums">
-            {formatIndonesianDateTime(submission.submittedAt)}
-          </span>
+      <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">
+            {submission.formTitle}
+          </h1>
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <span>Pemilik: {submission.formOwnerName}</span>
+            <span aria-hidden="true">·</span>
+            <span>Pengirim: {submission.userName}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
+              {formatIndonesianDateTime(submission.submittedAt)}
+            </span>
+          </div>
         </div>
+
+        {showApprovalInfo && (
+          <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <span
+                className={`inline-flex items-center px-2.5 py-1 text-xs font-medium rounded-md border ${approvalMeta.badgeClass}`}
+              >
+                {formatApprovalActionLabel(
+                  submission.approvalStatus,
+                  submission.approvalByRole,
+                  submission.approvalByName,
+                )}
+              </span>
+              {submission.approvalNote?.trim() && (
+                <p className="text-xs text-slate-600">
+                  Catatan: {submission.approvalNote.trim()}
+                </p>
+              )}
+            </div>
+
+            {approvalStatus === 'revision' ? (
+              <Link
+                to={`/f/${submission.formId}?revise=${submission.id}`}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition-colors shrink-0 self-start sm:self-auto"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                Edit & Kirim Revisi
+              </Link>
+            ) : approvalStatus === 'rejected' ? (
+              <Link
+                to={`/f/${submission.formId}`}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors shrink-0 self-start sm:self-auto"
+              >
+                Isi Formulir Baru
+              </Link>
+            ) : null}
+          </div>
+        )}
       </div>
 
       <div className="space-y-3">

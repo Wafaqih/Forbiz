@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import {
   ArrowDown,
   ArrowUp,
+  ClipboardCheck,
   Download,
   ExternalLink,
   Eye,
@@ -12,8 +13,11 @@ import {
   Table2,
 } from 'lucide-react';
 import { useAuth } from '@/src/features/auth/AuthContext';
+import { AuthFormCard } from '@/src/features/auth/AuthPage';
+import { ApprovementReviewModal } from '@/src/features/live-sheet/ApprovementReviewModal';
 import { LiveSheetSummaryCard } from '@/src/features/live-sheet/LiveSheetSummaryCard';
 import { SubmissionInspectorModal } from '@/src/features/live-sheet/SubmissionInspectorModal';
+import { SubmissionTargetStatusView } from '@/src/features/live-sheet/SubmissionTargetStatusView';
 import { TakeItemStatusView } from '@/src/features/live-sheet/TakeItemStatusView';
 import {
   subscribeBatchGroup,
@@ -32,18 +36,26 @@ import {
 import { SocialAccountConfirmModal } from '@/src/components/SocialAccountConfirmModal';
 import {
   getSharedLiveSheetInfo,
+  registerSharedLiveSheetViewer,
   resolveShareAccessMode,
   subscribeSharedFormSubmissions,
   subscribeSharedLiveSheetStatus,
+  updateSharedSubmissionApproval,
   type LiveSheetShare,
 } from '@/src/services/liveSheetShareService';
 import type {
+  ApprovalStatus,
   BatchGroup,
   FormQuestion,
   FormSummary,
   SubmissionRecord,
 } from '@/src/types/form';
 import { formatFollowersCount } from '@/src/types/socialMedia';
+import {
+  APPROVAL_STATUS_META,
+  formatApprovalActionLabel,
+  normalizeApprovalStatus,
+} from '@/src/utils/approvement';
 import { formatIndonesianDateTime } from '@/src/utils/date';
 
 type SortField = 'submittedAt' | 'userName';
@@ -69,12 +81,17 @@ export function SharedLiveSheetPage() {
   const [submissions, setSubmissions] = useState<SubmissionRecord[]>([]);
   const [dataReady, setDataReady] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'responses' | 'take_item'>('responses');
+  const [activeTab, setActiveTab] = useState<'responses' | 'take_item' | 'targets'>('responses');
   const [searchQuery, setSearchQuery] = useState('');
+  const [approvalFilter, setApprovalFilter] = useState<'all' | ApprovalStatus>('all');
   const [sortField, setSortField] = useState<SortField>('submittedAt');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [selectedSubmission, setSelectedSubmission] =
     useState<SubmissionRecord | null>(null);
+  const [reviewSubmission, setReviewSubmission] =
+    useState<SubmissionRecord | null>(null);
+  const [reviewSaving, setReviewSaving] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const [confirmSocial, setConfirmSocial] = useState<{
     platform: string;
     username: string;
@@ -137,6 +154,8 @@ export function SharedLiveSheetPage() {
       ? resolveShareAccessMode(shareState.share.accessMode)
       : 'public';
   const isClientMode = accessMode === 'client';
+  const isPartnerMode = accessMode === 'partner';
+  const partnerNeedsAuth = isPartnerMode && authStatus !== 'authenticated';
 
   useEffect(() => {
     if (shareState.kind === 'loading') {
@@ -156,7 +175,20 @@ export function SharedLiveSheetPage() {
   }, [shareState]);
 
   useEffect(() => {
-    if (status !== 'active' || !shareRootId) return;
+    if (
+      status === 'active' &&
+      isPartnerMode &&
+      authStatus === 'authenticated' &&
+      shareState.kind === 'ok'
+    ) {
+      void registerSharedLiveSheetViewer(shareState.share, '').catch(() => {
+        // Non-blocking viewer registration
+      });
+    }
+  }, [authStatus, isPartnerMode, shareState, status]);
+
+  useEffect(() => {
+    if (status !== 'active' || !shareRootId || partnerNeedsAuth) return;
 
     setBatchGroupReady(false);
     const unsubGroup = subscribeBatchGroup(
@@ -175,7 +207,7 @@ export function SharedLiveSheetPage() {
     return () => {
       unsubGroup();
     };
-  }, [shareRootId, shareToken, status]);
+  }, [partnerNeedsAuth, shareRootId, shareToken, status]);
 
   const batches = useMemo(() => batchGroup?.items ?? [], [batchGroup]);
   const hasMultipleBatches = batches.length > 1;
@@ -195,7 +227,7 @@ export function SharedLiveSheetPage() {
   }, [batches, selectedBatchFormId, shareRootId]);
 
   useEffect(() => {
-    if (status !== 'active' || !batchGroupReady || !shareToken) {
+    if (status !== 'active' || !batchGroupReady || !shareToken || partnerNeedsAuth) {
       return;
     }
 
@@ -209,6 +241,8 @@ export function SharedLiveSheetPage() {
 
     setDataReady(false);
     setSelectedSubmission(null);
+    setReviewSubmission(null);
+    setApprovalFilter('all');
     let questionsReady = false;
     let submissionsReady = false;
     const checkReady = () => {
@@ -255,13 +289,18 @@ export function SharedLiveSheetPage() {
       unsubQuestions();
       unsubSubmissions();
     };
-  }, [accessMode, activeFormId, batchGroupReady, shareToken, status]);
+  }, [accessMode, activeFormId, batchGroupReady, partnerNeedsAuth, shareToken, status]);
+
+  const canViewTargetsTab = Boolean(isPartnerMode && form?.submissionTargetEnabled);
 
   useEffect(() => {
-    if (!form?.takeItemListId && activeTab === 'take_item') {
+    if (
+      (!form?.takeItemListId && activeTab === 'take_item') ||
+      (!canViewTargetsTab && activeTab === 'targets')
+    ) {
       setActiveTab('responses');
     }
-  }, [activeTab, form?.takeItemListId]);
+  }, [activeTab, canViewTargetsTab, form?.takeItemListId]);
 
   useEffect(() => {
     if (!hasMultipleBatches || !activeFormId) return;
@@ -332,17 +371,39 @@ export function SharedLiveSheetPage() {
     [visibleQuestions, visibleSubmissions],
   );
 
+  const hasApprovementColumn = useMemo(
+    () =>
+      Boolean(form?.approvementEnabled) ||
+      visibleSubmissions.some(
+        (s) => Boolean(s.approvalStatus) && s.approvalStatus !== 'pending',
+      ),
+    [form?.approvementEnabled, visibleSubmissions],
+  );
+
+  const canReview = Boolean(
+    (isClientMode || isPartnerMode) &&
+      form?.approvementEnabled &&
+      form.approvementRoles?.includes(accessMode),
+  );
+
   const filteredAndSorted = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
+    const byStatus =
+      hasApprovementColumn && approvalFilter !== 'all'
+        ? visibleSubmissions.filter(
+            (sub) => normalizeApprovalStatus(sub.approvalStatus) === approvalFilter,
+          )
+        : visibleSubmissions;
+
     const filtered = q
-      ? visibleSubmissions.filter((sub) => {
+      ? byStatus.filter((sub) => {
           if (sub.userName.toLowerCase().includes(q)) return true;
           return columns.some((col) =>
             formatAnswerAsText(sub.answers?.[col.id]).toLowerCase().includes(q),
           );
         })
-      : [...visibleSubmissions];
+      : [...byStatus];
 
     filtered.sort((a, b) => {
       if (sortField === 'userName') {
@@ -355,7 +416,15 @@ export function SharedLiveSheetPage() {
     });
 
     return filtered;
-  }, [columns, searchQuery, sortDirection, sortField, visibleSubmissions]);
+  }, [
+    approvalFilter,
+    columns,
+    hasApprovementColumn,
+    searchQuery,
+    sortDirection,
+    sortField,
+    visibleSubmissions,
+  ]);
 
   const handleToggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -366,7 +435,39 @@ export function SharedLiveSheetPage() {
     }
   };
 
+  const handleSubmitReview = async (
+    decision: 'approved' | 'revision' | 'rejected',
+    note: string,
+  ) => {
+    if (!shareToken || !reviewSubmission || reviewSaving) return;
+    setReviewSaving(true);
+    setReviewError(null);
+    try {
+      const updated = await updateSharedSubmissionApproval(
+        shareToken,
+        reviewSubmission.id,
+        { decision, note },
+      );
+      setSubmissions((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setSelectedSubmission((prev) =>
+        prev?.id === updated.id ? updated : prev,
+      );
+      setReviewSubmission(null);
+    } catch (error) {
+      setReviewError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal memperbarui status Approvement.',
+      );
+    } finally {
+      setReviewSaving(false);
+    }
+  };
+
   const isLoggedIn = authStatus === 'authenticated';
+  const partnerAuthLoading = isPartnerMode && authStatus === 'loading';
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -390,7 +491,9 @@ export function SharedLiveSheetPage() {
       </header>
 
       <main className="max-w-6xl mx-auto px-4 sm:px-8 py-8">
-        {status === 'loading' || (status === 'active' && !batchGroupReady) ? (
+        {status === 'loading' ||
+        partnerAuthLoading ||
+        (status === 'active' && !partnerNeedsAuth && !batchGroupReady) ? (
           <div className="py-16 flex flex-col items-center justify-center gap-3">
             <Loader2 className="w-6 h-6 text-brand-600 animate-spin" />
             <p className="text-sm text-slate-600">Memuat Live Sheet...</p>
@@ -413,6 +516,10 @@ export function SharedLiveSheetPage() {
               {isLoggedIn ? 'Kembali ke Dashboard' : 'Masuk ke Forbiz'}
             </Link>
           </div>
+        ) : partnerNeedsAuth ? (
+          <div className="max-w-md mx-auto py-4">
+            <AuthFormCard reason="Masuk ke Forbiz untuk mengakses Live Sheet Partner." />
+          </div>
         ) : (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-slate-200">
@@ -421,7 +528,13 @@ export function SharedLiveSheetPage() {
                   {batchGroup?.title || (form?.title ?? formTitleFallback)}
                 </h1>
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                  <span className="font-sans">Pemantauan Realtime (Hanya Baca)</span>
+                  <span className="font-sans">
+                    {isPartnerMode
+                      ? 'Akses Partner'
+                      : isClientMode
+                        ? 'Akses Klien'
+                        : 'Pemantauan Realtime (Hanya Baca)'}
+                  </span>
                   {dataReady && (
                     <>
                       <span aria-hidden="true">·</span>
@@ -435,7 +548,7 @@ export function SharedLiveSheetPage() {
                 </div>
               </div>
 
-              {isClientMode && (
+              {(isClientMode || isPartnerMode) && (
                 <button
                   type="button"
                   disabled={
@@ -451,7 +564,7 @@ export function SharedLiveSheetPage() {
                           batchGroup?.title || form?.title || formTitleFallback,
                           batches,
                           shareToken,
-                          true,
+                          isClientMode,
                         );
                       } catch (err) {
                         console.error('Gagal mengekspor grup sheet:', err);
@@ -460,7 +573,9 @@ export function SharedLiveSheetPage() {
                       }
                     } else {
                       const baseTitle = form?.title ?? formTitleFallback;
-                      exportSubmissionsToCsv(baseTitle, columns, filteredAndSorted);
+                      exportSubmissionsToCsv(baseTitle, columns, filteredAndSorted, {
+                        includeApprovement: hasApprovementColumn,
+                      });
                     }
                   }}
                   className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
@@ -518,18 +633,18 @@ export function SharedLiveSheetPage() {
               </div>
             ) : (
               <>
-                {form?.takeItemListId && (
+                {(form?.takeItemListId || canViewTargetsTab) && (
                   <div
                     role="tablist"
                     aria-label="Tampilan Live Sheet"
-                    className="flex items-center gap-1 border-b border-slate-200"
+                    className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden"
                   >
                     <button
                       type="button"
                       role="tab"
                       aria-selected={activeTab === 'responses'}
                       onClick={() => setActiveTab('responses')}
-                      className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
+                      className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
                         activeTab === 'responses'
                           ? 'border-brand-600 text-brand-700'
                           : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -537,38 +652,76 @@ export function SharedLiveSheetPage() {
                     >
                       Respons Formulir
                     </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === 'take_item'}
-                      onClick={() => setActiveTab('take_item')}
-                      className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer ${
-                        activeTab === 'take_item'
-                          ? 'border-brand-600 text-brand-700'
-                          : 'border-transparent text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      Status Item
-                    </button>
+                    {form?.takeItemListId && (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'take_item'}
+                        onClick={() => setActiveTab('take_item')}
+                        className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                          activeTab === 'take_item'
+                            ? 'border-brand-600 text-brand-700'
+                            : 'border-transparent text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Status Item
+                      </button>
+                    )}
+                    {canViewTargetsTab && (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'targets'}
+                        onClick={() => setActiveTab('targets')}
+                        className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                          activeTab === 'targets'
+                            ? 'border-brand-600 text-brand-700'
+                            : 'border-transparent text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Target Responden
+                      </button>
+                    )}
                   </div>
                 )}
 
                 {form?.takeItemListId && activeTab === 'take_item' ? (
                   <TakeItemStatusView listId={form.takeItemListId} shareToken={shareToken} />
+                ) : canViewTargetsTab && form && activeTab === 'targets' ? (
+                  <SubmissionTargetStatusView formId={form.id} shareToken={shareToken} />
                 ) : (
                   <>
                 <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
                   <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="relative flex-1 max-w-sm">
-                      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <input
-                        type="search"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Cari nama pengirim atau jawaban..."
-                        aria-label="Cari respons"
-                        className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
-                      />
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1">
+                      <div className="relative flex-1 max-w-sm">
+                        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="search"
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          placeholder="Cari nama pengirim atau jawaban..."
+                          aria-label="Cari respons"
+                          className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
+                        />
+                      </div>
+
+                      {hasApprovementColumn && (
+                        <select
+                          value={approvalFilter}
+                          onChange={(e) =>
+                            setApprovalFilter(e.target.value as 'all' | ApprovalStatus)
+                          }
+                          aria-label="Filter status approvement"
+                          className="px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 cursor-pointer"
+                        >
+                          <option value="all">Semua Status</option>
+                          <option value="pending">Menunggu Review</option>
+                          <option value="approved">Disetujui</option>
+                          <option value="revision">Perlu Revisi</option>
+                          <option value="rejected">Ditolak</option>
+                        </select>
+                      )}
                     </div>
 
                     <span className="text-xs text-slate-500 font-mono tabular-nums">
@@ -590,7 +743,7 @@ export function SharedLiveSheetPage() {
                     </div>
                   ) : filteredAndSorted.length === 0 ? (
                     <div className="py-12 px-6 text-center text-sm text-slate-500">
-                      Tidak ada respons yang cocok dengan pencarian &ldquo;{searchQuery}&rdquo;.
+                      Tidak ada respons yang cocok dengan filter saat ini.
                     </div>
                   ) : (
                     <div className="overflow-x-auto">
@@ -643,8 +796,13 @@ export function SharedLiveSheetPage() {
                                 )}
                               </th>
                             ))}
+                            {hasApprovementColumn && (
+                              <th className="py-3 px-4 whitespace-nowrap">
+                                Status Approvement
+                              </th>
+                            )}
                             <th className="py-3 px-4 text-right whitespace-nowrap">
-                              Detail
+                              {canReview ? 'Aksi' : 'Detail'}
                             </th>
                           </tr>
                         </thead>
@@ -725,15 +883,56 @@ export function SharedLiveSheetPage() {
                                     </td>
                                   );
                                 })}
+                                {hasApprovementColumn && (() => {
+                                  const appStatus = normalizeApprovalStatus(sub.approvalStatus);
+                                  const meta = APPROVAL_STATUS_META[appStatus];
+                                  const actionLabel = formatApprovalActionLabel(
+                                    sub.approvalStatus,
+                                    sub.approvalByRole,
+                                    sub.approvalByName,
+                                  );
+                                  return (
+                                    <td className="py-3 px-4 max-w-[240px]">
+                                      <span
+                                        className={`inline-flex items-center px-2 py-0.5 text-xs font-medium border rounded-md whitespace-nowrap ${meta.badgeClass}`}
+                                      >
+                                        {actionLabel}
+                                      </span>
+                                      {sub.approvalNote && (
+                                        <p
+                                          className="mt-1 text-xs text-slate-500 line-clamp-1"
+                                          title={sub.approvalNote}
+                                        >
+                                          {sub.approvalNote}
+                                        </p>
+                                      )}
+                                    </td>
+                                  );
+                                })()}
                                 <td className="py-3 px-4 text-right whitespace-nowrap">
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedSubmission(sub)}
-                                    className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
-                                  >
-                                    <Eye className="w-3.5 h-3.5" />
-                                    Detail
-                                  </button>
+                                  <div className="inline-flex items-center gap-3">
+                                    {canReview && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReviewError(null);
+                                          setReviewSubmission(sub);
+                                        }}
+                                        className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                                      >
+                                        <ClipboardCheck className="w-3.5 h-3.5" />
+                                        Review
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedSubmission(sub)}
+                                      className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
+                                    >
+                                      <Eye className="w-3.5 h-3.5" />
+                                      Detail
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -759,6 +958,17 @@ export function SharedLiveSheetPage() {
       <SubmissionInspectorModal
         submission={selectedSubmission}
         onClose={() => setSelectedSubmission(null)}
+      />
+
+      <ApprovementReviewModal
+        submission={reviewSubmission}
+        saving={reviewSaving}
+        error={reviewError}
+        onClose={() => {
+          setReviewSubmission(null);
+          setReviewError(null);
+        }}
+        onSubmit={handleSubmitReview}
       />
 
       {confirmSocial && (

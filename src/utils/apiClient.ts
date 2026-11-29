@@ -141,18 +141,25 @@ export async function apiFetch<T>(
     return parsed as T;
   };
 
-  try {
-    return await executeOnce();
-  } catch (error) {
-    if (
-      method === 'GET' &&
-      error instanceof ApiError &&
-      isTransientStatus(error.status)
-    ) {
-      await new Promise((resolve) => window.setTimeout(resolve, 600));
+  const retryDelaysMs = [700, 1600];
+  let attempt = 0;
+  while (true) {
+    try {
       return await executeOnce();
+    } catch (error) {
+      if (
+        method === 'GET' &&
+        error instanceof ApiError &&
+        isTransientStatus(error.status) &&
+        attempt < retryDelaysMs.length
+      ) {
+        const delay = retryDelaysMs[attempt] ?? 1000;
+        attempt += 1;
+        await new Promise((resolve) => window.setTimeout(resolve, delay));
+        continue;
+      }
+      throw error;
     }
-    throw error;
   }
 }
 

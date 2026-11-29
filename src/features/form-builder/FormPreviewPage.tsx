@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Layers, Loader2, Share2, Upload } from 'lucide-react';
 import { LinkifiedText } from '@/src/components/LinkifiedText';
+import { ContentBlockDisplay } from '@/src/components/ContentBlockDisplay';
+import { ReadOnlyTextDisplay } from '@/src/components/ReadOnlyTextDisplay';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import {
@@ -155,7 +157,25 @@ export function FormPreviewPage() {
             Formulir ini belum memiliki pertanyaan.
           </div>
         ) : (
-          questions.map((q) => (
+          questions.map((q) =>
+            q.type === 'read_only_text' ? (
+              <ReadOnlyTextDisplay
+                key={q.id}
+                title={q.title}
+                description={q.description}
+                settings={q.readOnlyTextSettings}
+              />
+            ) : q.type === 'content_block' ? (
+              <ContentBlockDisplay
+                key={q.id}
+                title={q.title}
+                settings={q.contentBlockSettings}
+              />
+            ) : q.type === 'separator' ? (
+              <div key={q.id} className="py-1">
+                <hr className="border-t border-slate-200" />
+              </div>
+            ) : (
             <div
               key={q.id}
               className="bg-white border border-slate-200 rounded-xl p-6 space-y-3"
@@ -400,7 +420,8 @@ export function FormPreviewPage() {
                 </div>
               )}
             </div>
-          ))
+            ),
+          )
         )}
 
         {form.takeItemListId && (

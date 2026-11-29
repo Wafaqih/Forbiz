@@ -18,11 +18,9 @@ import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import {
   addTakeItems,
   deleteTakeItem,
-  formatTakeDurationLabel,
   ownerReleaseTakeItem,
   subscribeTakeItemList,
   subscribeTakeItems,
-  TAKE_DURATION_OPTIONS,
   TAKE_ITEM_LABEL_MAX_LENGTH,
   TAKE_LIST_DESC_MAX_LENGTH,
   TAKE_LIST_TITLE_MAX_LENGTH,
@@ -58,7 +56,6 @@ export function TakeItemEditorPage() {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState(0);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const [newItemLabel, setNewItemLabel] = useState('');
@@ -81,8 +78,6 @@ export function TakeItemEditorPage() {
   titleRef.current = title;
   const descriptionRef = useRef(description);
   descriptionRef.current = description;
-  const durationMinutesRef = useRef(durationMinutes);
-  durationMinutesRef.current = durationMinutes;
 
   const maxItemsPerList = entitlement.limits.maxItemsPerTakeList;
   const allowImport = entitlement.limits.allowTakeItemImport;
@@ -110,7 +105,6 @@ export function TakeItemEditorPage() {
       if (nextList && !isLocalDirtyRef.current) {
         setTitle(nextList.title);
         setDescription(nextList.description);
-        setDurationMinutes(nextList.reservationDurationMinutes ?? 0);
       }
     });
 
@@ -140,7 +134,6 @@ export function TakeItemEditorPage() {
           await updateTakeItemList(listId, {
             title: titleRef.current,
             description: descriptionRef.current,
-            reservationDurationMinutes: durationMinutesRef.current,
           });
           isLocalDirtyRef.current = false;
           setSaveState('saved');
@@ -460,54 +453,26 @@ export function TakeItemEditorPage() {
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="sm:col-span-2">
-            <label
-              htmlFor="take-list-desc"
-              className="block text-xs font-medium text-slate-500 mb-1"
-            >
-              Keterangan (Opsional)
-            </label>
-            <input
-              id="take-list-desc"
-              type="text"
-              maxLength={TAKE_LIST_DESC_MAX_LENGTH}
-              value={description}
-              onChange={(e) => {
-                descriptionRef.current = e.target.value;
-                setDescription(e.target.value);
-                scheduleMetaSave();
-              }}
-              placeholder="Petunjuk singkat untuk pengambil item"
-              className="w-full px-3 py-2 text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-brand-600"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="take-list-duration"
-              className="block text-xs font-medium text-slate-500 mb-1"
-            >
-              Durasi Tahan
-            </label>
-            <select
-              id="take-list-duration"
-              value={durationMinutes}
-              onChange={(e) => {
-                const next = Number(e.target.value);
-                durationMinutesRef.current = next;
-                setDurationMinutes(next);
-                scheduleMetaSave();
-              }}
-              className="w-full px-3 py-2 text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-brand-600 cursor-pointer"
-            >
-              {TAKE_DURATION_OPTIONS.map((mins) => (
-                <option key={mins} value={mins}>
-                  {formatTakeDurationLabel(mins)}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div>
+          <label
+            htmlFor="take-list-desc"
+            className="block text-xs font-medium text-slate-500 mb-1"
+          >
+            Keterangan (Opsional)
+          </label>
+          <input
+            id="take-list-desc"
+            type="text"
+            maxLength={TAKE_LIST_DESC_MAX_LENGTH}
+            value={description}
+            onChange={(e) => {
+              descriptionRef.current = e.target.value;
+              setDescription(e.target.value);
+              scheduleMetaSave();
+            }}
+            placeholder="Petunjuk singkat untuk pengambil item"
+            className="w-full px-3 py-2 text-sm text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-brand-600"
+          />
         </div>
       </section>
 

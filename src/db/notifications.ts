@@ -25,6 +25,8 @@ const VALID_CATEGORIES = new Set<NotificationCategory>([
   'team',
   'take_item',
   'billing',
+  'approvement',
+  'submission_target',
   'system',
 ]);
 
@@ -224,6 +226,10 @@ export async function syncTimeBasedNotificationsForUserDb(
 
     // 3) Storage capacity alerts for configured admin accounts (e.g. forbuzzers@gmail.com)
     await maybeSyncStorageAlertsForUser(userId);
+
+    // 4) Overdue submission targets for this user
+    const { syncOverdueSubmissionTargetsDb } = await import('./submissionTargets.ts');
+    await syncOverdueSubmissionTargetsDb({ userId });
   } catch (error) {
     lastTimeSyncAt.delete(userId);
     if (isTransientDbError(error)) {

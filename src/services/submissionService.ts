@@ -40,6 +40,23 @@ export function isFormQuotaFull(
   );
 }
 
+export type FormScheduleState = 'open' | 'before_open' | 'after_close';
+
+export function getFormScheduleState(
+  form: Pick<FormSummary, 'submissionOpenAt' | 'submissionCloseAt'>,
+  nowMs: number = Date.now(),
+): FormScheduleState {
+  const openMs = form.submissionOpenAt?.toMillis?.() ?? null;
+  const closeMs = form.submissionCloseAt?.toMillis?.() ?? null;
+  if (openMs !== null && nowMs < openMs) {
+    return 'before_open';
+  }
+  if (closeMs !== null && nowMs > closeMs) {
+    return 'after_close';
+  }
+  return 'open';
+}
+
 export async function getFormForSubmission(
   formId: string,
 ): Promise<FormFetchResult> {
@@ -364,49 +381,64 @@ function generateClientSubmissionId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export async function submitFormResponse(
-  input: SubmitFormInput,
-): Promise<SubmitFormResult> {
+export interface SubmitRevisionInput {
+  submissionId: string;
+  form: FormSummary;
+  questions: FormQuestion[];
+  userId: string;
+  userName: string;
+  textAndChoiceAnswers: Record<string, QuestionAnswerValue>;
+  otherChoiceInputs?: Record<string, string>;
+  otherTeamInputs?: Record<string, string>;
+  pendingFiles: Record<string, File>;
+  existingFileAnswers?: Record<string, UploadedFileAnswer>;
+}
+
+async function buildFinalSubmissionAnswers(input: {
+  formId: string;
+  submissionId: string;
+  questions: FormQuestion[];
+  textAndChoiceAnswers: Record<string, QuestionAnswerValue>;
+  otherChoiceInputs?: Record<string, string>;
+  otherTeamInputs?: Record<string, string>;
+  pendingFiles: Record<string, File>;
+  existingFileAnswers?: Record<string, UploadedFileAnswer>;
+}): Promise<{
+  finalAnswers: Record<string, QuestionAnswerValue>;
+  questionSnapshots: QuestionSnapshot[];
+}> {
   const {
-    form,
+    formId,
+    submissionId,
     questions,
-    userId,
-    userName,
     textAndChoiceAnswers,
     otherChoiceInputs = {},
     otherTeamInputs = {},
     pendingFiles,
+    existingFileAnswers = {},
   } = input;
-  const submissionId = generateClientSubmissionId();
-  const cleanUserName = (userName.trim() || 'Pengguna').slice(0, 80);
-
-  if (Object.keys(pendingFiles).length > 0) {
-    const preCheck = await getFormForSubmission(form.id);
-    if (preCheck.state !== 'ok') {
-      throw new Error('Formulir tidak ditemukan.');
-    }
-    if (preCheck.form.status !== 'Published') {
-      throw new Error(
-        'Formulir sudah ditutup atau tidak lagi menerima jawaban.',
-      );
-    }
-    if (isFormQuotaFull(preCheck.form)) {
-      throw new Error('Kuota pengisian formulir sudah penuh.');
-    }
-  }
 
   const finalAnswers: Record<string, QuestionAnswerValue> = {};
 
   for (const question of questions) {
+    if (
+      question.type === 'read_only_text' ||
+      question.type === 'content_block' ||
+      question.type === 'separator'
+    ) {
+      continue;
+    }
     if (question.type === 'upload_file') {
       const file = pendingFiles[question.id];
       if (file) {
         finalAnswers[question.id] = await uploadSubmissionFile(
-          form.id,
+          formId,
           submissionId,
           question.id,
           file,
         );
+      } else if (existingFileAnswers[question.id]) {
+        finalAnswers[question.id] = existingFileAnswers[question.id];
       }
     } else if (question.type === 'choice') {
       const value = textAndChoiceAnswers[question.id];
@@ -503,12 +535,63 @@ export async function submitFormResponse(
     }
   }
 
-  const questionSnapshots: QuestionSnapshot[] = questions.map((q) => ({
-    id: q.id,
-    title: q.title,
-    type: q.type,
-    order: q.order,
-  }));
+  const questionSnapshots: QuestionSnapshot[] = questions
+    .filter(
+      (q) =>
+        q.type !== 'read_only_text' &&
+        q.type !== 'content_block' &&
+        q.type !== 'separator',
+    )
+    .map((q) => ({
+      id: q.id,
+      title: q.title,
+      type: q.type,
+      order: q.order,
+    }));
+
+  return { finalAnswers, questionSnapshots };
+}
+
+export async function submitFormResponse(
+  input: SubmitFormInput,
+): Promise<SubmitFormResult> {
+  const {
+    form,
+    questions,
+    userId,
+    userName,
+    textAndChoiceAnswers,
+    otherChoiceInputs = {},
+    otherTeamInputs = {},
+    pendingFiles,
+  } = input;
+  const submissionId = generateClientSubmissionId();
+  const cleanUserName = (userName.trim() || 'Pengguna').slice(0, 80);
+
+  if (Object.keys(pendingFiles).length > 0) {
+    const preCheck = await getFormForSubmission(form.id);
+    if (preCheck.state !== 'ok') {
+      throw new Error('Formulir tidak ditemukan.');
+    }
+    if (preCheck.form.status !== 'Published') {
+      throw new Error(
+        'Formulir sudah ditutup atau tidak lagi menerima jawaban.',
+      );
+    }
+    if (isFormQuotaFull(preCheck.form)) {
+      throw new Error('Kuota pengisian formulir sudah penuh.');
+    }
+  }
+
+  const { finalAnswers, questionSnapshots } = await buildFinalSubmissionAnswers({
+    formId: form.id,
+    submissionId,
+    questions,
+    textAndChoiceAnswers,
+    otherChoiceInputs,
+    otherTeamInputs,
+    pendingFiles,
+  });
 
   const res = await apiFetch<{ submissionId: string }>('/api/submissions', {
     method: 'POST',
@@ -529,6 +612,84 @@ export async function submitFormResponse(
     `submissions:mine:${userId}`,
     `form:${form.id}`,
     'forms:mine',
+    `my-submission-target:${form.id}`,
+    `submission-targets:mine:${userId}`,
+    `submission-targets:form:${form.id}`,
+  );
+
+  return { submissionId: res.submissionId };
+}
+
+export async function getMyRevisionSubmission(
+  formId: string,
+): Promise<SubmissionRecord | null> {
+  try {
+    const res = await apiFetch<{ submission: SubmissionRecord | null }>(
+      `/api/forms/${encodeURIComponent(formId)}/my-revision`,
+    );
+    return res.submission ? hydrateTimestamps(res.submission) : null;
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.status === 401 || error.status === 403 || error.status === 404)
+    ) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export async function submitRevisionResponse(
+  input: SubmitRevisionInput,
+): Promise<SubmitFormResult> {
+  const {
+    submissionId,
+    form,
+    questions,
+    userId,
+    userName,
+    textAndChoiceAnswers,
+    otherChoiceInputs = {},
+    otherTeamInputs = {},
+    pendingFiles,
+    existingFileAnswers = {},
+  } = input;
+  const cleanUserName = (userName.trim() || 'Pengguna').slice(0, 80);
+
+  const { finalAnswers, questionSnapshots } = await buildFinalSubmissionAnswers({
+    formId: form.id,
+    submissionId,
+    questions,
+    textAndChoiceAnswers,
+    otherChoiceInputs,
+    otherTeamInputs,
+    pendingFiles,
+    existingFileAnswers,
+  });
+
+  const res = await apiFetch<{ submissionId: string }>(
+    `/api/submissions/${encodeURIComponent(submissionId)}/revise`,
+    {
+      method: 'PATCH',
+      body: {
+        userName: cleanUserName,
+        answers: finalAnswers,
+        questionSnapshots,
+      },
+      timeoutMs: 20000,
+    },
+  );
+
+  notifyTopic(
+    `submissions:form:${form.id}`,
+    'submissions:form',
+    'submissions:mine',
+    `submissions:mine:${userId}`,
+    `form:${form.id}`,
+    'forms:mine',
+    `my-submission-target:${form.id}`,
+    `submission-targets:mine:${userId}`,
+    `submission-targets:form:${form.id}`,
   );
 
   return { submissionId: res.submissionId };

@@ -13,6 +13,7 @@ import {
   serializeFormQuestion,
   serializeFormSummary,
   serializeSubmission,
+  updateSubmissionApprovalDb,
 } from './formsAndSubmissions.ts';
 import { db } from './index.ts';
 import {
@@ -33,7 +34,9 @@ import {
   takeItems,
   teamConnections,
 } from './schema.ts';
+import type { ApprovalStatus, ApprovementRole } from '../types/form.ts';
 import type {
+  RecapApprovalFilter,
   RecapBasis,
   RecapFeeConfig,
   RecapPaymentStatus,
@@ -200,17 +203,12 @@ export async function updateTakeItemListDb(
       typeof input.description === 'string'
         ? input.description.slice(0, TAKE_LIST_DESC_MAX_LENGTH)
         : '';
-    const duration = Math.min(
-      120,
-      Math.max(0, Math.round(Number(input.reservationDurationMinutes) || 0)),
-    );
-
     await db
       .update(takeItemLists)
       .set({
         title: cleanTitle,
         description: cleanDescription,
-        reservationDurationMinutes: duration,
+        reservationDurationMinutes: 0,
         updatedAt: new Date(),
       })
       .where(eq(takeItemLists.id, listId));
@@ -466,12 +464,7 @@ export async function takeItemFromListDb(input: {
         return null;
       }
 
-      const durationMinutes = Math.min(
-        120,
-        Math.max(0, Math.round(listData.reservationDurationMinutes ?? 0)),
-      );
-      const takenUntil =
-        durationMinutes === 0 ? null : new Date(nowMs + durationMinutes * 60_000);
+      const takenUntil = null;
 
       await tx
         .update(takeItems)
@@ -580,6 +573,8 @@ export function serializeLiveSheetSecret(row: typeof liveSheetShares.$inferSelec
     active: row.active,
     clientShareToken: row.clientShareToken ?? null,
     clientActive: Boolean(row.clientActive),
+    partnerShareToken: row.partnerShareToken ?? null,
+    partnerActive: Boolean(row.partnerActive),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -591,13 +586,29 @@ export function serializeLiveSheetShare(
   const isClient = Boolean(
     matchedToken && row.clientShareToken && row.clientShareToken === matchedToken,
   );
+  const isPartner = Boolean(
+    matchedToken && row.partnerShareToken && row.partnerShareToken === matchedToken,
+  );
+  const accessMode: 'public' | 'client' | 'partner' = isClient
+    ? 'client'
+    : isPartner
+      ? 'partner'
+      : 'public';
   return {
-    shareToken: isClient ? (row.clientShareToken ?? '') : row.activeShareToken,
+    shareToken: isClient
+      ? (row.clientShareToken ?? '')
+      : isPartner
+        ? (row.partnerShareToken ?? '')
+        : row.activeShareToken,
     formId: row.formId,
     ownerId: row.ownerId,
     formTitle: row.formTitle,
-    active: isClient ? Boolean(row.clientActive && row.clientShareToken) : row.active,
-    accessMode: (isClient ? 'client' : 'public') as 'public' | 'client',
+    active: isClient
+      ? Boolean(row.clientActive && row.clientShareToken)
+      : isPartner
+        ? Boolean(row.partnerActive && row.partnerShareToken)
+        : row.active,
+    accessMode,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -647,12 +658,17 @@ export async function enableLiveSheetShareDb(input: {
   formId: string;
   ownerId: string;
   formTitle: string;
-  target?: 'public' | 'client';
+  target?: 'public' | 'client' | 'partner';
 }) {
   try {
     await assertShareTargetOwnership(input.formId, input.ownerId);
     const cleanTitle = (input.formTitle.trim() || 'Formulir Tanpa Judul').slice(0, 150);
-    const target = input.target === 'client' ? 'client' : 'public';
+    const target: 'public' | 'client' | 'partner' =
+      input.target === 'client'
+        ? 'client'
+        : input.target === 'partner'
+          ? 'partner'
+          : 'public';
 
     const existingRows = await db
       .select()
@@ -678,6 +694,20 @@ export async function enableLiveSheetShareDb(input: {
         return clientToken;
       }
 
+      if (target === 'partner') {
+        const partnerToken = existing.partnerShareToken || generateShareToken();
+        await db
+          .update(liveSheetShares)
+          .set({
+            partnerActive: true,
+            partnerShareToken: partnerToken,
+            formTitle: cleanTitle,
+            updatedAt: now,
+          })
+          .where(eq(liveSheetShares.formId, input.formId));
+        return partnerToken;
+      }
+
       await db
         .update(liveSheetShares)
         .set({
@@ -691,19 +721,26 @@ export async function enableLiveSheetShareDb(input: {
 
     const publicToken = generateShareToken();
     const clientToken = target === 'client' ? generateShareToken() : null;
+    const partnerToken = target === 'partner' ? generateShareToken() : null;
     await db.insert(liveSheetShares).values({
       formId: input.formId,
       ownerId: input.ownerId,
       activeShareToken: publicToken,
       clientShareToken: clientToken,
+      partnerShareToken: partnerToken,
       formTitle: cleanTitle,
       active: target === 'public',
       clientActive: target === 'client',
+      partnerActive: target === 'partner',
       accessMode: 'public',
       createdAt: now,
       updatedAt: now,
     });
-    return target === 'client' ? clientToken! : publicToken;
+    return target === 'client'
+      ? clientToken!
+      : target === 'partner'
+        ? partnerToken!
+        : publicToken;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     console.error('Database query failed in enableLiveSheetShareDb:', error);
@@ -750,7 +787,7 @@ export async function updateLiveSheetShareAccessModeDb(input: {
 export async function disableLiveSheetShareDb(
   formId: string,
   ownerId: string,
-  target: 'public' | 'client' = 'public',
+  target: 'public' | 'client' | 'partner' = 'public',
 ) {
   if (!isSafeId(formId)) {
     throw new AppHttpError(400, 'ID formulir tidak valid.');
@@ -761,7 +798,9 @@ export async function disableLiveSheetShareDb(
       .set(
         target === 'client'
           ? { clientActive: false, updatedAt: new Date() }
-          : { active: false, updatedAt: new Date() },
+          : target === 'partner'
+            ? { partnerActive: false, updatedAt: new Date() }
+            : { active: false, updatedAt: new Date() },
       )
       .where(
         and(
@@ -779,12 +818,17 @@ export async function regenerateLiveSheetShareDb(input: {
   formId: string;
   ownerId: string;
   formTitle: string;
-  target?: 'public' | 'client';
+  target?: 'public' | 'client' | 'partner';
 }) {
   try {
     await assertShareTargetOwnership(input.formId, input.ownerId);
     const cleanTitle = (input.formTitle.trim() || 'Formulir Tanpa Judul').slice(0, 150);
-    const target = input.target === 'client' ? 'client' : 'public';
+    const target: 'public' | 'client' | 'partner' =
+      input.target === 'client'
+        ? 'client'
+        : input.target === 'partner'
+          ? 'partner'
+          : 'public';
     const newToken = generateShareToken();
     const now = new Date();
 
@@ -806,12 +850,19 @@ export async function regenerateLiveSheetShareDb(input: {
                 formTitle: cleanTitle,
                 updatedAt: now,
               }
-            : {
-                activeShareToken: newToken,
-                active: true,
-                formTitle: cleanTitle,
-                updatedAt: now,
-              },
+            : target === 'partner'
+              ? {
+                  partnerShareToken: newToken,
+                  partnerActive: true,
+                  formTitle: cleanTitle,
+                  updatedAt: now,
+                }
+              : {
+                  activeShareToken: newToken,
+                  active: true,
+                  formTitle: cleanTitle,
+                  updatedAt: now,
+                },
         )
         .where(eq(liveSheetShares.formId, input.formId));
       return newToken;
@@ -819,14 +870,17 @@ export async function regenerateLiveSheetShareDb(input: {
 
     const publicToken = target === 'public' ? newToken : generateShareToken();
     const clientToken = target === 'client' ? newToken : null;
+    const partnerToken = target === 'partner' ? newToken : null;
     await db.insert(liveSheetShares).values({
       formId: input.formId,
       ownerId: input.ownerId,
       activeShareToken: publicToken,
       clientShareToken: clientToken,
+      partnerShareToken: partnerToken,
       formTitle: cleanTitle,
       active: target === 'public',
       clientActive: target === 'client',
+      partnerActive: target === 'partner',
       accessMode: 'public',
       createdAt: now,
       updatedAt: now,
@@ -848,6 +902,7 @@ async function findLiveSheetShareByToken(shareToken: string) {
       or(
         eq(liveSheetShares.activeShareToken, shareToken),
         eq(liveSheetShares.clientShareToken, shareToken),
+        eq(liveSheetShares.partnerShareToken, shareToken),
       ),
     )
     .limit(1);
@@ -857,10 +912,22 @@ async function findLiveSheetShareByToken(shareToken: string) {
   const isClient = Boolean(
     share.clientShareToken && share.clientShareToken === shareToken,
   );
-  const isActive = isClient ? Boolean(share.clientActive) : Boolean(share.active);
+  const isPartner = Boolean(
+    share.partnerShareToken && share.partnerShareToken === shareToken,
+  );
+  const accessMode: 'public' | 'client' | 'partner' = isClient
+    ? 'client'
+    : isPartner
+      ? 'partner'
+      : 'public';
+  const isActive = isClient
+    ? Boolean(share.clientActive)
+    : isPartner
+      ? Boolean(share.partnerActive)
+      : Boolean(share.active);
   return {
     share,
-    accessMode: (isClient ? 'client' : 'public') as 'public' | 'client',
+    accessMode,
     isActive,
   };
 }
@@ -924,7 +991,7 @@ export async function registerLiveSheetViewerDb(shareToken: string, uid: string)
   }
 }
 
-async function resolveAuthorizedSharedSheet(shareToken: string, _viewerUid?: string) {
+export async function resolveAuthorizedSharedSheet(shareToken: string, viewerUid?: string) {
   if (!isSafeToken(shareToken)) {
     throw new AppHttpError(403, 'Tautan Live Sheet tidak valid.', 'PERMISSION_DENIED');
   }
@@ -935,6 +1002,14 @@ async function resolveAuthorizedSharedSheet(shareToken: string, _viewerUid?: str
   }
 
   const { share, accessMode } = found;
+
+  if (accessMode === 'partner' && !viewerUid) {
+    throw new AppHttpError(
+      401,
+      'Silakan masuk untuk mengakses Live Sheet Partner.',
+      'UNAUTHENTICATED',
+    );
+  }
 
   const groupRows = await db
     .select()
@@ -1012,10 +1087,16 @@ export async function getSharedFormQuestionsDb(
       .from(formQuestions)
       .where(eq(formQuestions.formId, formId))
       .orderBy(asc(formQuestions.order));
+    const activeRows = rows.filter(
+      (row) =>
+        row.type !== 'read_only_text' &&
+        row.type !== 'content_block' &&
+        row.type !== 'separator',
+    );
     const filteredRows =
       accessMode === 'client'
-        ? rows.filter((row) => row.type !== 'choice_team')
-        : rows;
+        ? activeRows.filter((row) => row.type !== 'choice_team')
+        : activeRows;
     return filteredRows.map(serializeFormQuestion);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
@@ -1038,13 +1119,17 @@ export async function getSharedFormSubmissionsDb(
       throw new AppHttpError(403, 'Formulir tidak termasuk dalam tautan ini.', 'PERMISSION_DENIED');
     }
     const formRows = await db
-      .select({ status: forms.status })
+      .select({
+        status: forms.status,
+        approvementEnabled: forms.approvementEnabled,
+      })
       .from(forms)
       .where(eq(forms.id, formId))
       .limit(1);
     if (!formRows[0]) {
       return [];
     }
+    const approvementEnabled = Boolean(formRows[0].approvementEnabled);
     const rows = await db
       .select()
       .from(submissions)
@@ -1052,23 +1137,53 @@ export async function getSharedFormSubmissionsDb(
       .orderBy(desc(submissions.submittedAt));
 
     if (accessMode !== 'client') {
-      return rows.map(serializeSubmission);
+      return rows.map((r) => {
+        const serialized = serializeSubmission(r, approvementEnabled);
+        const rawSnapshots = Array.isArray(serialized.questionSnapshots)
+          ? (serialized.questionSnapshots as Array<{ id?: string; type?: string }>)
+          : [];
+        return {
+          ...serialized,
+          questionSnapshots: rawSnapshots.filter(
+            (snap) =>
+              snap?.type !== 'read_only_text' &&
+              snap?.type !== 'content_block' &&
+              snap?.type !== 'separator',
+          ),
+        };
+      });
     }
 
-    const teamQuestions = await db
-      .select({ id: formQuestions.id })
+    const teamOrReadOnlyQuestions = await db
+      .select({ id: formQuestions.id, type: formQuestions.type })
       .from(formQuestions)
-      .where(and(eq(formQuestions.formId, formId), eq(formQuestions.type, 'choice_team')));
-    const currentTeamQuestionIds = new Set(teamQuestions.map((q) => q.id));
+      .where(
+        and(
+          eq(formQuestions.formId, formId),
+          or(
+            eq(formQuestions.type, 'choice_team'),
+            eq(formQuestions.type, 'read_only_text'),
+            eq(formQuestions.type, 'content_block'),
+            eq(formQuestions.type, 'separator'),
+          ),
+        ),
+      );
+    const hiddenQuestionIds = new Set(teamOrReadOnlyQuestions.map((q) => q.id));
 
     return rows.map((row) => {
-      const serialized = serializeSubmission(row);
-      const hiddenIds = new Set(currentTeamQuestionIds);
+      const serialized = serializeSubmission(row, approvementEnabled);
+      const hiddenIds = new Set(hiddenQuestionIds);
       const rawSnapshots = Array.isArray(serialized.questionSnapshots)
         ? (serialized.questionSnapshots as Array<{ id?: string; type?: string }>)
         : [];
       for (const snap of rawSnapshots) {
-        if (snap?.type === 'choice_team' && typeof snap.id === 'string') {
+        if (
+          (snap?.type === 'choice_team' ||
+            snap?.type === 'read_only_text' ||
+            snap?.type === 'content_block' ||
+            snap?.type === 'separator') &&
+          typeof snap.id === 'string'
+        ) {
           hiddenIds.add(snap.id);
         }
       }
@@ -1086,7 +1201,13 @@ export async function getSharedFormSubmissionsDb(
       return {
         ...serialized,
         answers: nextAnswers,
-        questionSnapshots: rawSnapshots.filter((snap) => snap?.type !== 'choice_team'),
+        questionSnapshots: rawSnapshots.filter(
+          (snap) =>
+            snap?.type !== 'choice_team' &&
+            snap?.type !== 'read_only_text' &&
+            snap?.type !== 'content_block' &&
+            snap?.type !== 'separator',
+        ),
       };
     });
   } catch (error) {
@@ -1094,6 +1215,37 @@ export async function getSharedFormSubmissionsDb(
     console.error('Database query failed in getSharedFormSubmissionsDb:', error);
     throw new Error('Gagal memuat respons Live Sheet.', { cause: error });
   }
+}
+
+export async function updateSharedSubmissionApprovalDb(input: {
+  shareToken: string;
+  submissionId: string;
+  decision: unknown;
+  note?: unknown;
+  actorUid?: string;
+  actorName?: string;
+}) {
+  const { accessMode, allowedFormIds } = await resolveAuthorizedSharedSheet(
+    input.shareToken,
+    input.actorUid,
+  );
+  if (accessMode === 'public') {
+    throw new AppHttpError(
+      403,
+      'Tautan publik hanya bersifat hanya-baca.',
+      'PERMISSION_DENIED',
+    );
+  }
+
+  return updateSubmissionApprovalDb({
+    submissionId: input.submissionId,
+    decision: input.decision,
+    note: input.note,
+    actorRole: accessMode,
+    actorUid: accessMode === 'partner' ? input.actorUid : null,
+    actorName: accessMode === 'partner' ? input.actorName : 'Klien',
+    allowedFormIds,
+  });
 }
 
 async function assertSharedTakeItemListAccess(
@@ -2254,6 +2406,15 @@ export async function listUserRecapsDb(ownerId: string) {
   }
 }
 
+const VALID_RECAP_APPROVAL_FILTERS = new Set<RecapApprovalFilter>([
+  'all',
+  'approved',
+  'not_rejected',
+  'pending',
+  'revision',
+  'rejected',
+]);
+
 export async function createRecapDb(input: {
   ownerId: string;
   ownerName?: string;
@@ -2261,6 +2422,7 @@ export async function createRecapDb(input: {
   selectedFormIds: unknown[];
   recapBasis?: unknown;
   formQuotas?: unknown;
+  approvalFilter?: unknown;
 }) {
   const cleanTitle = input.title.trim().slice(0, 150);
   if (!cleanTitle) {
@@ -2281,6 +2443,11 @@ export async function createRecapDb(input: {
     input.formQuotas && typeof input.formQuotas === 'object'
       ? (input.formQuotas as Record<string, unknown>)
       : {};
+  const approvalFilter: RecapApprovalFilter =
+    typeof input.approvalFilter === 'string' &&
+    VALID_RECAP_APPROVAL_FILTERS.has(input.approvalFilter as RecapApprovalFilter)
+      ? (input.approvalFilter as RecapApprovalFilter)
+      : 'all';
 
   try {
     const ownedForms = await db
@@ -2304,10 +2471,16 @@ export async function createRecapDb(input: {
     const formMap: Record<string, string> = {};
     const formFeeMap: Record<string, number> = {};
     const formQuotaMap: Record<string, number> = {};
+    const formApprovementMap: Record<string, boolean> = {};
+    let hasApprovement = false;
     let totalQuota = 0;
 
     for (const f of ownedForms) {
       formMap[f.id] = f.title || 'Formulir Tanpa Judul';
+      if (f.approvementEnabled) {
+        formApprovementMap[f.id] = true;
+        hasApprovement = true;
+      }
       const feeVal = Math.min(
         1_000_000_000,
         Math.max(0, Math.round(Number(f.fee) || 0)),
@@ -2362,10 +2535,34 @@ export async function createRecapDb(input: {
       )
       .orderBy(desc(submissions.submittedAt));
 
-    const allSubmissions: RecapSubmissionItem[] = subRows.map((row) => {
+    const effectiveFilter: RecapApprovalFilter = hasApprovement ? approvalFilter : 'all';
+    const filteredSubRows =
+      effectiveFilter === 'all'
+        ? subRows
+        : subRows.filter((row) => {
+            if (!formApprovementMap[row.formId]) return true;
+            const st = (row.approvalStatus || 'pending') as ApprovalStatus;
+            switch (effectiveFilter) {
+              case 'approved':
+                return st === 'approved';
+              case 'not_rejected':
+                return st !== 'rejected';
+              case 'pending':
+                return st === 'pending';
+              case 'revision':
+                return st === 'revision';
+              case 'rejected':
+                return st === 'rejected';
+              default:
+                return true;
+            }
+          });
+
+    const allSubmissions: RecapSubmissionItem[] = filteredSubRows.map((row) => {
       if (submissionsByForm[row.formId]) {
         submissionsByForm[row.formId].count += 1;
       }
+      const approvalStatus = (row.approvalStatus || 'pending') as ApprovalStatus;
       return {
         submissionId: row.id,
         formId: row.formId,
@@ -2374,6 +2571,14 @@ export async function createRecapDb(input: {
         userName: row.userName || 'Pengguna',
         submittedAt: row.submittedAt.toISOString(),
         answers: (row.answers as Record<string, unknown>) ?? {},
+        ...(formApprovementMap[row.formId]
+          ? {
+              approvalStatus,
+              approvalNote: row.approvalNote ?? '',
+              approvalByRole: (row.approvalByRole as ApprovementRole | null) ?? null,
+              approvalByName: row.approvalByName ?? null,
+            }
+          : {}),
         questionSnapshots:
           (row.questionSnapshots as RecapSubmissionItem['questionSnapshots']) ?? [],
         takeItems: (row.takeItems as RecapSubmissionItem['takeItems']) ?? [],
@@ -2413,6 +2618,9 @@ export async function createRecapDb(input: {
       selectedFormIds,
       summaryData: {
         ...(recapBasis === 'quota' ? { recapBasis: 'quota', totalQuota } : {}),
+        ...(hasApprovement
+          ? { hasApprovement: true, approvalFilter: effectiveFilter }
+          : {}),
         totalForms: selectedFormIds.length,
         totalSubmissions: allSubmissions.length,
         submissionsByForm,
@@ -3472,6 +3680,52 @@ export async function authorizeRealtimeTopicsDb(
           .limit(1);
         if (formRows[0]?.ownerId === viewerUid) {
           addReg(topic);
+        }
+        continue;
+      }
+
+      if (
+        topic === 'submission-targets:mine' ||
+        topic.startsWith('submission-targets:mine:')
+      ) {
+        if (!viewerUid) continue;
+        addReg(`submission-targets:mine:${viewerUid}`);
+        continue;
+      }
+
+      if (topic.startsWith('my-submission-target:')) {
+        if (!viewerUid) continue;
+        const formId = topic.slice('my-submission-target:'.length);
+        if (!isSafeId(formId)) continue;
+        addReg(`my-submission-target:${formId}:${viewerUid}`);
+        continue;
+      }
+
+      if (topic.startsWith('submission-targets:form:')) {
+        if (!viewerUid) continue;
+        const formId = topic.slice('submission-targets:form:'.length);
+        if (!isSafeId(formId)) continue;
+        const formRows = await db
+          .select({ ownerId: forms.ownerId })
+          .from(forms)
+          .where(eq(forms.id, formId))
+          .limit(1);
+        if (formRows[0]?.ownerId === viewerUid) {
+          addReg(topic);
+        }
+        continue;
+      }
+
+      if (topic.startsWith('shared-submission-targets:')) {
+        const rest = topic.slice('shared-submission-targets:'.length);
+        const sepIdx = rest.indexOf(':');
+        if (sepIdx <= 0) continue;
+        const token = rest.slice(0, sepIdx);
+        const formId = rest.slice(sepIdx + 1);
+        if (!isSafeToken(token) || !isSafeId(formId)) continue;
+        const { accessMode, allowedFormIds } = await getSharedSheet(token);
+        if (accessMode === 'partner' && allowedFormIds.has(formId)) {
+          addReg(`shared-submission-targets:${formId}`);
         }
         continue;
       }

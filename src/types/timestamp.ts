@@ -17,6 +17,10 @@ const TIMESTAMP_KEYS = new Set([
   'claimedAt',
   'joinedAt',
   'recapCreatedAt',
+  'submissionOpenAt',
+  'submissionCloseAt',
+  'approvalUpdatedAt',
+  'revisionSubmittedAt',
 ]);
 
 export function toCompatTimestamp(value: unknown): CompatTimestamp | null {

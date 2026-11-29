@@ -50,21 +50,26 @@ import {
   getFormByIdDb,
   getFormPrivateFeeDb,
   getSubmissionByIdDb,
+  getUserRevisionSubmissionForFormDb,
   listFormQuestionsDb,
   listFormSubmissionsDb,
   listUserFormsDb,
   listUserSubmissionsDb,
   publishFormDb,
   reorderFormQuestionsDb,
+  resubmitRevisionDb,
   saveFormQuestionDb,
   setBatchGroupArchivedDb,
   setFormArchivedDb,
   submitFormResponseDb,
+  updateFormApprovementDb,
   updateFormMetadataDb,
   updateFormPrivateFeeDb,
   updateFormResponseLimitDb,
+  updateFormScheduleDb,
   updateFormTakeItemConfigDb,
   updateBatchGroupTitleDb,
+  updateSubmissionApprovalDb,
 } from '../db/formsAndSubmissions.ts';
 import {
   addTakeItemsDb,
@@ -93,6 +98,7 @@ import {
   listTakeItemsDb,
   listUserRecapsDb,
   listUserTakeItemListsDb,
+  resolveAuthorizedSharedSheet,
   ownerReleaseTakeItemDb,
   regenerateLiveSheetShareDb,
   registerLiveSheetViewerDb,
@@ -107,6 +113,7 @@ import {
   updateRecapShareFeeConfigDb,
   updateRecapSharePaymentStatusesDb,
   updateRecapTitleDb,
+  updateSharedSubmissionApprovalDb,
   updateTakeItemLabelDb,
   updateTakeItemListDb,
 } from '../db/takeItemsAndRecaps.ts';
@@ -115,6 +122,16 @@ import {
   markAllNotificationsReadDb,
   markNotificationReadDb,
 } from '../db/notifications.ts';
+import {
+  cancelSubmissionTargetDb,
+  createSubmissionTargetDb,
+  getMyFormSubmissionTargetStateDb,
+  getSharedFormSubmissionTargetsDb,
+  listFormSubmissionTargetsDb,
+  listMySubmissionTargetsDb,
+  updateFormSubmissionTargetConfigDb,
+  updateSubmissionTargetDb,
+} from '../db/submissionTargets.ts';
 import {
   checkStorageAndNotifyIfNeeded,
   collectStorageStatusSnapshot,
@@ -147,7 +164,7 @@ function handleRouteError(res: Response, error: unknown, fallbackMessage: string
 
 async function resolveOptionalAuthUser(
   req: AuthRequest,
-): Promise<{ uid: string; email: string } | null> {
+): Promise<{ uid: string; email: string; name?: string } | null> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return null;
@@ -157,7 +174,11 @@ async function resolveOptionalAuthUser(
   try {
     const decoded = await adminAuth.verifyIdToken(token);
     if (decoded.email_verified !== true) return null;
-    return { uid: decoded.uid, email: decoded.email ?? '' };
+    return {
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      name: typeof decoded.name === 'string' ? decoded.name : undefined,
+    };
   } catch {
     return null;
   }
@@ -723,6 +744,68 @@ export function createAppRoutes(): Router {
   );
 
   router.patch(
+    '/forms/:formId/schedule',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        await updateFormScheduleDb(formId, req.user!.uid, {
+          submissionOpenAt: req.body?.submissionOpenAt ?? null,
+          submissionCloseAt: req.body?.submissionCloseAt ?? null,
+        });
+        broadcastTopics(`form:${formId}`, `forms:mine:${req.user!.uid}`);
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui jadwal pengisian formulir.');
+      }
+    },
+  );
+
+  router.patch(
+    '/forms/:formId/approvement',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        await updateFormApprovementDb(formId, req.user!.uid, {
+          approvementEnabled: req.body?.approvementEnabled,
+          approvementRoles: req.body?.approvementRoles,
+        });
+        broadcastTopics(`form:${formId}`, `forms:mine:${req.user!.uid}`);
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui pengaturan Approvement formulir.');
+      }
+    },
+  );
+
+  router.patch(
+    '/forms/:formId/submission-target-config',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        await updateFormSubmissionTargetConfigDb(formId, req.user!.uid, {
+          submissionTargetEnabled: req.body?.submissionTargetEnabled,
+          submissionTargetDescription: req.body?.submissionTargetDescription,
+          submissionTargetDeadlineEnabled: req.body?.submissionTargetDeadlineEnabled,
+          submissionTargetDeadlineMode: req.body?.submissionTargetDeadlineMode,
+          submissionTargetFixedDeadlineAt: req.body?.submissionTargetFixedDeadlineAt,
+        });
+        broadcastTopics(
+          `form:${formId}`,
+          `forms:mine:${req.user!.uid}`,
+          `submission-targets:form:${formId}`,
+          `shared-submission-targets:${formId}`,
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui pengaturan Submission Target.');
+      }
+    },
+  );
+
+  router.patch(
     '/forms/:formId/take-item-config',
     requireAuth,
     async (req: AuthRequest, res: Response) => {
@@ -1115,6 +1198,14 @@ export function createAppRoutes(): Router {
         `form:${result.formId}`,
         `forms:mine:${result.formOwnerId}`,
         `submissions:mine:${req.user!.uid}`,
+        ...(result.submissionTargetId
+          ? [
+              `submission-targets:form:${result.formId}`,
+              `shared-submission-targets:${result.formId}`,
+              `submission-targets:mine:${req.user!.uid}`,
+              `my-submission-target:${result.formId}:${req.user!.uid}`,
+            ]
+          : []),
       );
       void checkStorageAndNotifyIfNeeded();
       res.json({ submissionId: result.submissionId });
@@ -1122,6 +1213,84 @@ export function createAppRoutes(): Router {
       handleRouteError(res, error, 'Gagal mengirim jawaban formulir.');
     }
   });
+
+  router.get(
+    '/forms/:formId/my-revision',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const submission = await getUserRevisionSubmissionForFormDb(
+          String(req.params.formId || ''),
+          req.user!.uid,
+        );
+        res.json({ submission });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memeriksa status revisi.');
+      }
+    },
+  );
+
+  router.patch(
+    '/submissions/:submissionId/revise',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const result = await resubmitRevisionDb({
+          submissionId: String(req.params.submissionId || ''),
+          userId: req.user!.uid,
+          userName: String(req.body?.userName ?? req.user!.name ?? 'Pengguna'),
+          answers: req.body?.answers,
+          questionSnapshots: req.body?.questionSnapshots,
+        });
+        broadcastTopics(
+          `submissions:form:${result.formId}`,
+          `shared-form-submissions:${result.formId}`,
+          `form:${result.formId}`,
+          `forms:mine:${result.formOwnerId}`,
+          `submissions:mine:${req.user!.uid}`,
+        );
+        void checkStorageAndNotifyIfNeeded();
+        res.json({ submissionId: result.submissionId });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mengirim ulang revisi jawaban.');
+      }
+    },
+  );
+
+  router.patch(
+    '/submissions/:submissionId/approval',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const result = await updateSubmissionApprovalDb({
+          submissionId: String(req.params.submissionId || ''),
+          decision: req.body?.decision,
+          note: req.body?.note,
+          actorRole: 'owner',
+          actorUid: req.user!.uid,
+          actorName: req.user!.name,
+        });
+        broadcastTopics(
+          `submissions:form:${result.formId}`,
+          `shared-form-submissions:${result.formId}`,
+          `form:${result.formId}`,
+          `forms:mine:${result.formOwnerId}`,
+          `submissions:mine:${result.respondentUid}`,
+          ...(result.submissionTargetId
+            ? [
+                `submission-targets:form:${result.formId}`,
+                `shared-submission-targets:${result.formId}`,
+                `submission-targets:mine:${result.respondentUid}`,
+                `my-submission-target:${result.formId}:${result.respondentUid}`,
+              ]
+            : []),
+        );
+        res.json({ submission: result.submission });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui status Approvement.');
+      }
+    },
+  );
 
   router.delete(
     '/submissions/:submissionId',
@@ -1140,6 +1309,14 @@ export function createAppRoutes(): Router {
             `form:${deleted.formId}`,
             `forms:mine:${deleted.formOwnerId}`,
             `submissions:mine:${deleted.userId}`,
+            ...(deleted.submissionTargetId
+              ? [
+                  `submission-targets:form:${deleted.formId}`,
+                  `shared-submission-targets:${deleted.formId}`,
+                  `submission-targets:mine:${deleted.userId}`,
+                  `my-submission-target:${deleted.formId}:${deleted.userId}`,
+                ]
+              : []),
             ...deleted.releasedListIds.map((listId) => `take-item:${listId}:items`),
           );
           void deleteCloudinaryAssetsForSubmission(
@@ -1151,6 +1328,126 @@ export function createAppRoutes(): Router {
         res.json({ ok: true });
       } catch (error) {
         handleRouteError(res, error, 'Gagal menghapus respons formulir.');
+      }
+    },
+  );
+
+  // ==========================================================================
+  // Submission Targets
+  // ==========================================================================
+  router.get(
+    '/submission-targets/mine',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const targets = await listMySubmissionTargetsDb(req.user!.uid);
+        res.json({ targets });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat daftar target pengisian.');
+      }
+    },
+  );
+
+  router.get(
+    '/forms/:formId/my-submission-target',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const state = await getMyFormSubmissionTargetStateDb(
+          String(req.params.formId || ''),
+          req.user!.uid,
+        );
+        res.json(state);
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat status target pengisian.');
+      }
+    },
+  );
+
+  router.get(
+    '/forms/:formId/submission-targets',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const targets = await listFormSubmissionTargetsDb(
+          String(req.params.formId || ''),
+          req.user!.uid,
+        );
+        res.json({ targets });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat daftar target responden.');
+      }
+    },
+  );
+
+  router.post(
+    '/forms/:formId/submission-targets',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const created = await createSubmissionTargetDb({
+          formId,
+          userId: req.user!.uid,
+          userName: String(req.body?.userName ?? req.user!.name ?? 'Pengguna'),
+          targetQuantity: req.body?.targetQuantity,
+          deadlineAt: req.body?.deadlineAt ?? null,
+        });
+        broadcastTopics(
+          `submission-targets:form:${formId}`,
+          `shared-submission-targets:${formId}`,
+          `submission-targets:mine:${req.user!.uid}`,
+          `my-submission-target:${formId}:${req.user!.uid}`,
+        );
+        res.json({ target: created.target });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal membuat target pengisian.');
+      }
+    },
+  );
+
+  router.patch(
+    '/submission-targets/:targetId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const targetId = String(req.params.targetId || '');
+        const updated = await updateSubmissionTargetDb({
+          targetId,
+          userId: req.user!.uid,
+          targetQuantity: req.body?.targetQuantity,
+          deadlineAt: req.body?.deadlineAt,
+        });
+        const formId = updated.target.formId;
+        broadcastTopics(
+          `submission-targets:form:${formId}`,
+          `shared-submission-targets:${formId}`,
+          `submission-targets:mine:${req.user!.uid}`,
+          `my-submission-target:${formId}:${req.user!.uid}`,
+        );
+        res.json({ target: updated.target });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui target pengisian.');
+      }
+    },
+  );
+
+  router.post(
+    '/submission-targets/:targetId/cancel',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const targetId = String(req.params.targetId || '');
+        const cancelled = await cancelSubmissionTargetDb(targetId, req.user!.uid);
+        broadcastTopics(
+          `submission-targets:form:${cancelled.formId}`,
+          `shared-submission-targets:${cancelled.formId}`,
+          `submission-targets:mine:${req.user!.uid}`,
+          `my-submission-target:${cancelled.formId}:${req.user!.uid}`,
+        );
+        res.json({ target: cancelled.target });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal membatalkan target pengisian.');
       }
     },
   );
@@ -1388,7 +1685,13 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const formId = String(req.params.formId || '');
-        const target = req.body?.target === 'client' ? 'client' : 'public';
+        const rawTarget = req.body?.target;
+        const target =
+          rawTarget === 'client'
+            ? 'client'
+            : rawTarget === 'partner'
+              ? 'partner'
+              : 'public';
         const shareToken = await enableLiveSheetShareDb({
           formId,
           ownerId: req.user!.uid,
@@ -1430,7 +1733,13 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const formId = String(req.params.formId || '');
-        const target = req.body?.target === 'client' ? 'client' : 'public';
+        const rawTarget = req.body?.target;
+        const target =
+          rawTarget === 'client'
+            ? 'client'
+            : rawTarget === 'partner'
+              ? 'partner'
+              : 'public';
         await disableLiveSheetShareDb(formId, req.user!.uid, target);
         broadcastTopics(`live-sheet-secret:${formId}`, `shared-sheet-status:${formId}`);
         res.json({ ok: true });
@@ -1446,7 +1755,13 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const formId = String(req.params.formId || '');
-        const target = req.body?.target === 'client' ? 'client' : 'public';
+        const rawTarget = req.body?.target;
+        const target =
+          rawTarget === 'client'
+            ? 'client'
+            : rawTarget === 'partner'
+              ? 'partner'
+              : 'public';
         const shareToken = await regenerateLiveSheetShareDb({
           formId,
           ownerId: req.user!.uid,
@@ -1555,6 +1870,59 @@ export function createAppRoutes(): Router {
     },
   );
 
+  router.patch(
+    '/shared-sheets/:shareToken/submissions/:submissionId/approval',
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const viewer = await resolveOptionalAuthUser(req);
+        const result = await updateSharedSubmissionApprovalDb({
+          shareToken: String(req.params.shareToken || ''),
+          submissionId: String(req.params.submissionId || ''),
+          decision: req.body?.decision,
+          note: req.body?.note,
+          actorUid: viewer?.uid,
+          actorName: viewer?.name,
+        });
+        broadcastTopics(
+          `submissions:form:${result.formId}`,
+          `shared-form-submissions:${result.formId}`,
+          `form:${result.formId}`,
+          `forms:mine:${result.formOwnerId}`,
+          `submissions:mine:${result.respondentUid}`,
+          ...(result.submissionTargetId
+            ? [
+                `submission-targets:form:${result.formId}`,
+                `shared-submission-targets:${result.formId}`,
+                `submission-targets:mine:${result.respondentUid}`,
+                `my-submission-target:${result.formId}:${result.respondentUid}`,
+              ]
+            : []),
+        );
+        res.json({ submission: result.submission });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui status Approvement.');
+      }
+    },
+  );
+
+  router.get(
+    '/shared-sheets/:shareToken/forms/:formId/submission-targets',
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const viewerUid = await resolveOptionalAuthUid(req);
+        const targets = await getSharedFormSubmissionTargetsDb(
+          String(req.params.shareToken || ''),
+          String(req.params.formId || ''),
+          viewerUid,
+          resolveAuthorizedSharedSheet,
+        );
+        res.json({ targets });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat monitoring target responden.');
+      }
+    },
+  );
+
   router.get(
     '/shared-sheets/:shareToken/take-items/:listId',
     async (req: AuthRequest, res: Response) => {
@@ -1624,6 +1992,7 @@ export function createAppRoutes(): Router {
           : [],
         recapBasis: req.body?.recapBasis,
         formQuotas: req.body?.formQuotas,
+        approvalFilter: req.body?.approvalFilter,
       });
       res.json({ id });
     } catch (error) {

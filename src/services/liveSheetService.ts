@@ -1,5 +1,6 @@
 import type {
   FormQuestion,
+  FormSummary,
   QuestionAnswerValue,
   SubmissionRecord,
   TeamChoiceAnswer,
@@ -11,6 +12,7 @@ import {
   createRealtimeSubscription,
   notifyTopic,
 } from '@/src/utils/apiClient';
+import { formatApprovalActionLabel } from '@/src/utils/approvement';
 import { formatIndonesianDate, formatIndonesianDateTime } from '@/src/utils/date';
 import * as XLSX from 'xlsx';
 
@@ -183,11 +185,44 @@ export async function deleteFormSubmission(
   );
 }
 
+export async function updateSubmissionApproval(
+  submissionId: string,
+  input: {
+    decision: 'approved' | 'revision' | 'rejected';
+    note?: string;
+  },
+): Promise<SubmissionRecord> {
+  const res = await apiFetch<{ submission: SubmissionRecord }>(
+    `/api/submissions/${encodeURIComponent(submissionId)}/approval`,
+    {
+      method: 'PATCH',
+      body: {
+        decision: input.decision,
+        note: (input.note ?? '').trim().slice(0, 500),
+      },
+    },
+  );
+  const hydrated = hydrateTimestamps(res.submission);
+  notifyTopic(
+    `submissions:form:${hydrated.formId}`,
+    'submissions:form',
+    'submissions:mine',
+    'forms:mine',
+  );
+  return hydrated;
+}
+
 export function buildDynamicSheetColumns(
   currentQuestions: FormQuestion[],
   submissions: SubmissionRecord[],
 ): SheetColumn[] {
-  const columns: SheetColumn[] = currentQuestions.map((q) => ({
+  const activeQuestions = currentQuestions.filter(
+    (q) =>
+      q.type !== 'read_only_text' &&
+      q.type !== 'content_block' &&
+      q.type !== 'separator',
+  );
+  const columns: SheetColumn[] = activeQuestions.map((q) => ({
     id: q.id,
     title: q.title,
     isArchived: false,
@@ -196,9 +231,14 @@ export function buildDynamicSheetColumns(
   const knownIds = new Set(columns.map((c) => c.id));
 
   for (const sub of submissions) {
-    const snapshots = [...(sub.questionSnapshots ?? [])].sort(
-      (a, b) => a.order - b.order,
-    );
+    const snapshots = [...(sub.questionSnapshots ?? [])]
+      .filter(
+        (snap) =>
+          snap.type !== 'read_only_text' &&
+          snap.type !== 'content_block' &&
+          snap.type !== 'separator',
+      )
+      .sort((a, b) => a.order - b.order);
     for (const snap of snapshots) {
       if (!knownIds.has(snap.id)) {
         knownIds.add(snap.id);
@@ -289,11 +329,21 @@ export function exportSubmissionsToCsv(
   formTitle: string,
   columns: SheetColumn[],
   submissions: SubmissionRecord[],
+  options?: { includeApprovement?: boolean },
 ): void {
+  const includeApprovement =
+    options?.includeApprovement ??
+    submissions.some(
+      (s) =>
+        Boolean(s.approvementEnabled) ||
+        (Boolean(s.approvalStatus) && s.approvalStatus !== 'pending'),
+    );
+
   const headers = [
     'Nama Pengguna',
     'Waktu Pengiriman',
     ...columns.map((c) => (c.isArchived ? `${c.title} (Versi Lama)` : c.title)),
+    ...(includeApprovement ? ['Status Approvement', 'Catatan Approvement'] : []),
   ];
 
   const rows = submissions.map((sub) => {
@@ -305,6 +355,16 @@ export function exportSubmissionsToCsv(
       sub.userName,
       formatIndonesianDateTime(sub.submittedAt),
       ...answerCells,
+      ...(includeApprovement
+        ? [
+            formatApprovalActionLabel(
+              sub.approvalStatus,
+              sub.approvalByRole,
+              sub.approvalByName,
+            ),
+            sub.approvalNote ?? '',
+          ]
+        : []),
     ];
   });
 
@@ -340,6 +400,9 @@ export async function exportBatchGroupToExcel(
   const wb = XLSX.utils.book_new();
 
   for (const batch of batches) {
+    const fUrl = shareToken
+      ? `/api/shared-sheets/${encodeURIComponent(shareToken)}/forms/${encodeURIComponent(batch.formId)}`
+      : `/api/forms/${encodeURIComponent(batch.formId)}`;
     const qUrl = shareToken
       ? `/api/shared-sheets/${encodeURIComponent(shareToken)}/forms/${encodeURIComponent(batch.formId)}/questions`
       : `/api/forms/${encodeURIComponent(batch.formId)}/questions`;
@@ -347,7 +410,8 @@ export async function exportBatchGroupToExcel(
       ? `/api/shared-sheets/${encodeURIComponent(shareToken)}/forms/${encodeURIComponent(batch.formId)}/submissions`
       : `/api/submissions/form/${encodeURIComponent(batch.formId)}`;
 
-    const [qRes, subRes] = await Promise.all([
+    const [formRes, qRes, subRes] = await Promise.all([
+      apiFetch<{ form: FormSummary | null }>(fUrl, { authMode: 'optional' }).catch(() => ({ form: null })),
       apiFetch<{ questions: FormQuestion[] }>(qUrl, { authMode: 'optional' }).catch(() => ({ questions: [] })),
       apiFetch<{ submissions: SubmissionRecord[] }>(sUrl, { authMode: 'optional' }).catch(() => ({ submissions: [] })),
     ]);
@@ -362,45 +426,82 @@ export async function exportBatchGroupToExcel(
       return bTime - aTime;
     });
 
-    let visibleQuestions = questions;
+    let visibleQuestions = questions.filter(
+      (q) =>
+        q.type !== 'read_only_text' &&
+        q.type !== 'content_block' &&
+        q.type !== 'separator',
+    );
     let visibleSubmissions: SubmissionRecord[] = submissions;
 
     if (isClientMode) {
-      const teamChoiceQuestionIds = new Set<string>();
+      const hiddenQuestionIds = new Set<string>();
       for (const q of questions) {
-        if (q.type === 'choice_team') teamChoiceQuestionIds.add(q.id);
+        if (
+          q.type === 'choice_team' ||
+          q.type === 'read_only_text' ||
+          q.type === 'content_block' ||
+          q.type === 'separator'
+        ) {
+          hiddenQuestionIds.add(q.id);
+        }
       }
       for (const sub of submissions) {
         for (const snap of sub.questionSnapshots ?? []) {
-          if (snap.type === 'choice_team') teamChoiceQuestionIds.add(snap.id);
+          if (
+            snap.type === 'choice_team' ||
+            snap.type === 'read_only_text' ||
+            snap.type === 'content_block' ||
+            snap.type === 'separator'
+          ) {
+            hiddenQuestionIds.add(snap.id);
+          }
         }
         for (const [key, val] of Object.entries(sub.answers ?? {})) {
-          if (isTeamChoiceAnswer(val)) teamChoiceQuestionIds.add(key);
+          if (isTeamChoiceAnswer(val)) hiddenQuestionIds.add(key);
         }
       }
-      visibleQuestions = questions.filter((q) => q.type !== 'choice_team');
+      visibleQuestions = questions.filter(
+        (q) =>
+          q.type !== 'choice_team' &&
+          q.type !== 'read_only_text' &&
+          q.type !== 'content_block' &&
+          q.type !== 'separator',
+      );
       visibleSubmissions = submissions.map((sub): SubmissionRecord => {
         const nextAnswers: Record<string, QuestionAnswerValue> = {};
         for (const [key, val] of Object.entries(sub.answers ?? {})) {
-          if (teamChoiceQuestionIds.has(key) || isTeamChoiceAnswer(val)) continue;
+          if (hiddenQuestionIds.has(key) || isTeamChoiceAnswer(val)) continue;
           nextAnswers[key] = val;
         }
         return {
           ...sub,
           answers: nextAnswers,
           questionSnapshots: (sub.questionSnapshots ?? []).filter(
-            (snap) => snap.type !== 'choice_team',
+            (snap) =>
+              snap.type !== 'choice_team' &&
+              snap.type !== 'read_only_text' &&
+              snap.type !== 'content_block' &&
+              snap.type !== 'separator',
           ),
         };
       });
     }
 
     const columns = buildDynamicSheetColumns(visibleQuestions, visibleSubmissions);
+    const includeApprovement =
+      Boolean(formRes.form?.approvementEnabled) ||
+      visibleSubmissions.some(
+        (s) =>
+          Boolean(s.approvementEnabled) ||
+          (Boolean(s.approvalStatus) && s.approvalStatus !== 'pending'),
+      );
 
     const headers = [
       'Nama Pengguna',
       'Waktu Pengiriman',
       ...columns.map((c) => (c.isArchived ? `${c.title} (Versi Lama)` : c.title)),
+      ...(includeApprovement ? ['Status Approvement', 'Catatan Approvement'] : []),
     ];
 
     const rows = visibleSubmissions.map((sub) => {
@@ -412,6 +513,16 @@ export async function exportBatchGroupToExcel(
         sub.userName,
         formatIndonesianDateTime(sub.submittedAt),
         ...answerCells,
+        ...(includeApprovement
+          ? [
+              formatApprovalActionLabel(
+                sub.approvalStatus,
+                sub.approvalByRole,
+                sub.approvalByName,
+              ),
+              sub.approvalNote ?? '',
+            ]
+          : []),
       ];
     });
 

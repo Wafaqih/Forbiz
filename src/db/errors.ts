@@ -21,9 +21,11 @@ const TRANSIENT_DB_CODES = new Set([
   'ETIMEDOUT',
   'EPIPE',
   'EAI_AGAIN',
+  'ENOTFOUND',
   '57P01',
   '57P02',
   '57P03',
+  '57P04',
   '08000',
   '08001',
   '08003',
@@ -48,12 +50,20 @@ export function isTransientDbError(err: unknown, depth = 0): boolean {
       msg.includes('.s.PGSQL.') ||
       msg.includes('Connection terminated') ||
       msg.includes('Client has encountered a connection error') ||
+      msg.includes('server closed the connection unexpectedly') ||
       msg.includes('the database system is starting up') ||
       msg.includes('the database system is shutting down') ||
       msg.includes('remaining connection slots') ||
+      msg.includes('sorry, too many clients already') ||
       msg.includes('timeout expired') ||
-      msg.includes('connect ENOENT') ||
-      msg.includes('connect ECONNREFUSED')
+      msg.includes('timeout exceeded when trying to connect') ||
+      msg.includes('broken pipe') ||
+      msg.includes('ECONNRESET') ||
+      msg.includes('ECONNREFUSED') ||
+      msg.includes('ETIMEDOUT') ||
+      msg.includes('EPIPE') ||
+      msg.includes('EAI_AGAIN') ||
+      msg.includes('connect ENOENT')
     ) {
       return true;
     }
@@ -69,7 +79,7 @@ export function isTransientDbError(err: unknown, depth = 0): boolean {
   return false;
 }
 
-const DEFAULT_RETRY_DELAYS_MS = [150, 450, 1000];
+const DEFAULT_RETRY_DELAYS_MS = [550, 1300, 2600];
 
 export async function withDbRetry<T>(
   operation: () => Promise<T>,
@@ -83,10 +93,22 @@ export async function withDbRetry<T>(
       if (!isTransientDbError(error) || attempt >= delaysMs.length) {
         throw error;
       }
-      const delay = delaysMs[attempt] ?? 500;
+      const baseDelay = delaysMs[attempt] ?? 600;
+      const jitter = Math.floor(Math.random() * 250);
       attempt += 1;
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await new Promise((resolve) => setTimeout(resolve, baseDelay + jitter));
     }
+  }
+}
+
+export function logDbError(context: string, error: unknown): void {
+  if (isTransientDbError(error)) {
+    console.warn(
+      `Transient DB error in ${context}:`,
+      error instanceof Error ? error.message : error,
+    );
+  } else {
+    console.error(`Database query failed in ${context}:`, error);
   }
 }
 

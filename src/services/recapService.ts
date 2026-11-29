@@ -2,6 +2,7 @@ import type { FormSummary } from '@/src/types/form';
 import type {
   EarningsSummaryResponse,
   PartnerOption,
+  RecapApprovalFilter,
   RecapBasis,
   RecapFeeConfig,
   RecapPaymentStatus,
@@ -18,6 +19,10 @@ import {
   createPollingSubscription,
   notifyTopic,
 } from '@/src/utils/apiClient';
+import {
+  APPROVAL_STATUS_META,
+  normalizeApprovalStatus,
+} from '@/src/utils/approvement';
 
 export async function getUserForms(_ownerId: string): Promise<FormSummary[]> {
   const res = await apiFetch<{ forms: FormSummary[] }>('/api/forms/mine');
@@ -62,8 +67,9 @@ export async function createRecap(input: {
   selectedFormIds: string[];
   recapBasis?: RecapBasis;
   formQuotas?: Record<string, number>;
+  approvalFilter?: RecapApprovalFilter;
 }): Promise<string> {
-  const { ownerId, ownerName, title, recapBasis, formQuotas } = input;
+  const { ownerId, ownerName, title, recapBasis, formQuotas, approvalFilter } = input;
   const selectedFormIds = input.selectedFormIds.slice(0, 50);
 
   if (!title.trim()) {
@@ -82,6 +88,7 @@ export async function createRecap(input: {
       ...(recapBasis === 'quota'
         ? { recapBasis: 'quota', formQuotas: formQuotas ?? {} }
         : { recapBasis: 'responses' }),
+      ...(approvalFilter ? { approvalFilter } : {}),
     },
   });
 
@@ -323,6 +330,13 @@ export function buildMultiFormSummary(
       } else {
         addEntry(foundTeam);
       }
+      totalMatches += 1;
+      continue;
+    }
+
+    if (groupBy === '__approvalStatus__') {
+      const status = normalizeApprovalStatus(sub.approvalStatus);
+      addEntry(APPROVAL_STATUS_META[status].label, false, status);
       totalMatches += 1;
       continue;
     }

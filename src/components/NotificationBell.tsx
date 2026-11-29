@@ -3,10 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import {
   Bell,
   CheckCheck,
+  ClipboardCheck,
   ClipboardList,
   CreditCard,
   HardDrive,
   Layers,
+  Target,
   Users,
   Volume2,
   VolumeX,
@@ -28,12 +30,16 @@ interface NotificationBellProps {
 
 function getCategoryIcon(category: NotificationCategory) {
   switch (category) {
+    case 'approvement':
+      return ClipboardCheck;
     case 'recap':
       return ClipboardList;
     case 'team':
       return Users;
     case 'take_item':
       return Layers;
+    case 'submission_target':
+      return Target;
     case 'billing':
       return CreditCard;
     case 'system':

@@ -20,7 +20,6 @@ import { useAuth } from '@/src/features/auth/AuthContext';
 import {
   createTakeItemList,
   deleteTakeItemListWithItems,
-  formatTakeDurationLabel,
   subscribeUserTakeItemLists,
 } from '@/src/services/takeItemService';
 import type { TakeItemList } from '@/src/types/form';
@@ -198,10 +197,6 @@ export function TakeItemsPage() {
                     {list.title}
                   </Link>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                    <span>
-                      Durasi tahan: {formatTakeDurationLabel(list.reservationDurationMinutes)}
-                    </span>
-                    <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">
                       Diubah {formatIndonesianDate(list.updatedAt ?? list.createdAt)}
                     </span>

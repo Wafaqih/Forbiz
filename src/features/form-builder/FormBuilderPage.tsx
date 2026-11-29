@@ -1,27 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
-  AlignLeft,
   ArchiveRestore,
   ArrowLeft,
   Banknote,
+  Calendar,
   Check,
+  ClipboardCheck,
   CopyPlus,
   ExternalLink,
   Eye,
   Layers,
   Link2,
-  ListChecks,
   Loader2,
   Lock,
   LockOpen,
   Plus,
   ScrollText,
   Send,
-  Share2,
   Table2,
-  Type,
-  Upload,
+  Target,
   Users,
   X,
 } from 'lucide-react';
@@ -33,6 +31,11 @@ import {
 } from '@/src/config/plans';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
+import {
+  COMPONENT_CATEGORIES,
+  ComponentPickerModal,
+  type ComponentCategory,
+} from '@/src/features/form-builder/ComponentPickerModal';
 import { QuestionEditorCard } from '@/src/features/form-builder/QuestionEditorCard';
 import { FormBriefModal } from '@/src/features/forms/FormBriefModal';
 import { checkAndIncrementFormQuotaOnServer } from '@/src/services/billingService';
@@ -54,9 +57,12 @@ import {
   subscribeForm,
   subscribeFormPrivateFee,
   subscribeFormQuestions,
+  updateFormApprovement,
   updateFormMetadata,
   updateFormPrivateFee,
   updateFormResponseLimit,
+  updateFormSchedule,
+  updateFormSubmissionTargetConfig,
   updateFormTakeItemConfig,
 } from '@/src/services/formBuilderService';
 import {
@@ -65,6 +71,7 @@ import {
 } from '@/src/services/takeItemService';
 import { subscribeMyTeamConnections } from '@/src/services/teamService';
 import type {
+  ApprovementRole,
   BatchGroup,
   FormQuestion,
   FormSummary,
@@ -72,20 +79,33 @@ import type {
   TakeItemList,
 } from '@/src/types/form';
 import type { TeamConnection } from '@/src/types/user';
+import type { CompatTimestamp } from '@/src/types/timestamp';
+import { APPROVEMENT_ROLE_LABELS } from '@/src/utils/approvement';
+import { formatIndonesianDateTime } from '@/src/utils/date';
 import { buildShareUrl } from '@/src/utils/shareUrl';
 
-const ADD_COMPONENT_OPTIONS: {
-  type: QuestionType;
-  label: string;
-  icon: typeof Type;
-}[] = [
-  { type: 'short_text', label: 'Teks Singkat', icon: Type },
-  { type: 'long_text', label: 'Teks Panjang', icon: AlignLeft },
-  { type: 'choice', label: 'Pilihan', icon: ListChecks },
-  { type: 'choice_team', label: 'Pilih Tim', icon: Users },
-  { type: 'upload_file', label: 'Unggah File', icon: Upload },
-  { type: 'social_media', label: 'Media Sosial', icon: Share2 },
-];
+function toLocalDateTimeInput(ts?: CompatTimestamp | null): string {
+  if (!ts || typeof ts.toDate !== 'function') return '';
+  const d = ts.toDate();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatScheduleChip(
+  openAt?: CompatTimestamp | null,
+  closeAt?: CompatTimestamp | null,
+): string {
+  if (openAt && closeAt) {
+    return `${formatIndonesianDateTime(openAt)} – ${formatIndonesianDateTime(closeAt)}`;
+  }
+  if (openAt) {
+    return `Mulai ${formatIndonesianDateTime(openAt)}`;
+  }
+  if (closeAt) {
+    return `Hingga ${formatIndonesianDateTime(closeAt)}`;
+  }
+  return '';
+}
 
 export function FormBuilderPage() {
   const { formId } = useParams<{ formId: string }>();
@@ -106,10 +126,29 @@ export function FormBuilderPage() {
   const [responseLimitInput, setResponseLimitInput] = useState('10');
   const [privateFee, setPrivateFee] = useState(0);
   const [activeSettingModal, setActiveSettingModal] = useState<
-    'quota' | 'item' | 'fee' | null
+    'quota' | 'item' | 'fee' | 'schedule' | 'approvement' | 'target' | null
   >(null);
   const [feeInput, setFeeInput] = useState('');
   const [savingFee, setSavingFee] = useState(false);
+  const [scheduleOpenInput, setScheduleOpenInput] = useState('');
+  const [scheduleCloseInput, setScheduleCloseInput] = useState('');
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [approvementEnabledDraft, setApprovementEnabledDraft] = useState(false);
+  const [approvementRolesDraft, setApprovementRolesDraft] = useState<ApprovementRole[]>([
+    'owner',
+    'partner',
+    'client',
+  ]);
+  const [approvementError, setApprovementError] = useState<string | null>(null);
+  const [savingApprovement, setSavingApprovement] = useState(false);
+  const [targetEnabledDraft, setTargetEnabledDraft] = useState(false);
+  const [targetDescriptionDraft, setTargetDescriptionDraft] = useState('');
+  const [targetDeadlineEnabledDraft, setTargetDeadlineEnabledDraft] = useState(false);
+  const [targetDeadlineModeDraft, setTargetDeadlineModeDraft] = useState<'respondent' | 'owner'>('respondent');
+  const [targetFixedDeadlineDraft, setTargetFixedDeadlineDraft] = useState('');
+  const [targetConfigError, setTargetConfigError] = useState<string | null>(null);
+  const [savingTargetConfig, setSavingTargetConfig] = useState(false);
 
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [actionBusy, setActionBusy] = useState(false);
@@ -121,6 +160,8 @@ export function FormBuilderPage() {
   const [copiedLink, setCopiedLink] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   const [briefOpen, setBriefOpen] = useState(false);
+  const [activeComponentModal, setActiveComponentModal] =
+    useState<ComponentCategory | null>(null);
 
   const metaTimerRef = useRef<number | null>(null);
   const limitTimerRef = useRef<number | null>(null);
@@ -128,6 +169,7 @@ export function FormBuilderPage() {
   const isLocalMetaDirtyRef = useRef(false);
   const isLocalLimitDirtyRef = useRef(false);
   const dirtyQuestionIdsRef = useRef<Set<string>>(new Set());
+  const addQuestionLockRef = useRef(false);
 
   const titleRef = useRef(title);
   titleRef.current = title;
@@ -322,39 +364,46 @@ export function FormBuilderPage() {
     }, 700);
   };
 
-  const handleAddQuestion = async (type: QuestionType) => {
-    if (!formId || isClosed) return;
-    setActionBusy(true);
-    setSaveState('saving');
-    setActionError(null);
-    try {
-      const defaultUploadSize = Math.min(5, entitlement.limits.maxUploadSizeMB);
-      await addFormQuestion(
-        formId,
-        type,
-        questionsRef.current.length,
-        defaultUploadSize,
-      );
-      const latestForm = formRef.current;
-      if (latestForm?.status === 'Published') {
-        await updateFormMetadata(formId, {
-          title: titleRef.current,
-          description: descriptionRef.current,
-          nextVersion: (latestForm.currentVersion ?? 1) + 1,
-        });
+  const handleAddQuestion = useCallback(
+    async (type: QuestionType): Promise<boolean> => {
+      if (!formId || isClosed || addQuestionLockRef.current) return false;
+      addQuestionLockRef.current = true;
+      setActionBusy(true);
+      setSaveState('saving');
+      setActionError(null);
+      try {
+        const defaultUploadSize = Math.min(5, entitlement.limits.maxUploadSizeMB);
+        await addFormQuestion(
+          formId,
+          type,
+          questionsRef.current.length,
+          defaultUploadSize,
+        );
+        const latestForm = formRef.current;
+        if (latestForm?.status === 'Published') {
+          await updateFormMetadata(formId, {
+            title: titleRef.current,
+            description: descriptionRef.current,
+            nextVersion: (latestForm.currentVersion ?? 1) + 1,
+          });
+        }
+        setSaveState('saved');
+        return true;
+      } catch (error) {
+        setSaveState('idle');
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : 'Gagal menambahkan pertanyaan baru.',
+        );
+        return false;
+      } finally {
+        addQuestionLockRef.current = false;
+        setActionBusy(false);
       }
-      setSaveState('saved');
-    } catch (error) {
-      setSaveState('idle');
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : 'Gagal menambahkan pertanyaan baru.',
-      );
-    } finally {
-      setActionBusy(false);
-    }
-  };
+    },
+    [entitlement.limits.maxUploadSizeMB, formId, isClosed],
+  );
 
   const handleDuplicateQuestion = async (question: FormQuestion, index: number) => {
     if (!formId || isClosed) return;
@@ -879,6 +928,185 @@ export function FormBuilderPage() {
     setActiveSettingModal('fee');
   };
 
+  const handleOpenScheduleModal = () => {
+    setScheduleOpenInput(toLocalDateTimeInput(form?.submissionOpenAt));
+    setScheduleCloseInput(toLocalDateTimeInput(form?.submissionCloseAt));
+    setScheduleError(null);
+    setActiveSettingModal('schedule');
+  };
+
+  const handleOpenApprovementModal = () => {
+    const enabled = Boolean(form?.approvementEnabled);
+    const roles =
+      form?.approvementRoles && form.approvementRoles.length > 0
+        ? form.approvementRoles
+        : (['owner', 'partner', 'client'] as ApprovementRole[]);
+    setApprovementEnabledDraft(enabled);
+    setApprovementRolesDraft(roles);
+    setApprovementError(null);
+    setActiveSettingModal('approvement');
+  };
+
+  const handleToggleApprovementRole = (role: ApprovementRole) => {
+    setApprovementError(null);
+    setApprovementRolesDraft((prev) =>
+      prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role],
+    );
+  };
+
+  const handleSaveApprovement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formId || isClosed || savingApprovement) return;
+    if (approvementEnabledDraft && approvementRolesDraft.length === 0) {
+      setApprovementError('Pilih minimal satu peran yang berhak melakukan Approvement.');
+      return;
+    }
+
+    setSavingApprovement(true);
+    setApprovementError(null);
+    setSaveState('saving');
+    setActionError(null);
+    try {
+      await updateFormApprovement(formId, {
+        approvementEnabled: approvementEnabledDraft,
+        approvementRoles: approvementRolesDraft,
+      });
+      setSaveState('saved');
+      setActiveSettingModal(null);
+    } catch (error) {
+      setSaveState('idle');
+      setApprovementError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal menyimpan pengaturan Approvement.',
+      );
+    } finally {
+      setSavingApprovement(false);
+    }
+  };
+
+  const handleOpenTargetModal = () => {
+    setTargetEnabledDraft(Boolean(form?.submissionTargetEnabled));
+    setTargetDescriptionDraft(form?.submissionTargetDescription ?? '');
+    setTargetDeadlineEnabledDraft(Boolean(form?.submissionTargetDeadlineEnabled));
+    setTargetDeadlineModeDraft(
+      form?.submissionTargetDeadlineMode === 'owner' ? 'owner' : 'respondent',
+    );
+    setTargetFixedDeadlineDraft(
+      toLocalDateTimeInput(form?.submissionTargetFixedDeadlineAt),
+    );
+    setTargetConfigError(null);
+    setActiveSettingModal('target');
+  };
+
+  const handleSaveTargetConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formId || isClosed || savingTargetConfig) return;
+
+    const effectiveDeadlineEnabled = targetEnabledDraft && targetDeadlineEnabledDraft;
+    const effectiveDeadlineMode: 'respondent' | 'owner' =
+      effectiveDeadlineEnabled && targetDeadlineModeDraft === 'owner'
+        ? 'owner'
+        : 'respondent';
+
+    let fixedDeadlineIso: string | null = null;
+    if (effectiveDeadlineEnabled && effectiveDeadlineMode === 'owner') {
+      if (!targetFixedDeadlineDraft.trim()) {
+        setTargetConfigError('Tentukan batas waktu (deadline) formulir.');
+        return;
+      }
+      const parsed = new Date(targetFixedDeadlineDraft);
+      if (Number.isNaN(parsed.getTime())) {
+        setTargetConfigError('Format deadline tidak valid.');
+        return;
+      }
+      fixedDeadlineIso = parsed.toISOString();
+    }
+
+    setSavingTargetConfig(true);
+    setTargetConfigError(null);
+    setSaveState('saving');
+    setActionError(null);
+    try {
+      await updateFormSubmissionTargetConfig(formId, {
+        submissionTargetEnabled: targetEnabledDraft,
+        submissionTargetDescription: targetDescriptionDraft,
+        submissionTargetDeadlineEnabled: effectiveDeadlineEnabled,
+        submissionTargetDeadlineMode: effectiveDeadlineMode,
+        submissionTargetFixedDeadlineAt: fixedDeadlineIso,
+      });
+      setSaveState('saved');
+      setActiveSettingModal(null);
+    } catch (error) {
+      setSaveState('idle');
+      setTargetConfigError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal menyimpan pengaturan Submission Target.',
+      );
+    } finally {
+      setSavingTargetConfig(false);
+    }
+  };
+
+  const handleSaveSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formId || isClosed || savingSchedule) return;
+
+    const openIso = scheduleOpenInput ? new Date(scheduleOpenInput).toISOString() : null;
+    const closeIso = scheduleCloseInput ? new Date(scheduleCloseInput).toISOString() : null;
+
+    if (openIso && closeIso && new Date(closeIso).getTime() <= new Date(openIso).getTime()) {
+      setScheduleError('Waktu selesai harus lebih lambat dari waktu mulai.');
+      return;
+    }
+
+    setSavingSchedule(true);
+    setScheduleError(null);
+    setSaveState('saving');
+    setActionError(null);
+    try {
+      await updateFormSchedule(formId, {
+        submissionOpenAt: openIso,
+        submissionCloseAt: closeIso,
+      });
+      setSaveState('saved');
+      setActiveSettingModal(null);
+    } catch (error) {
+      setSaveState('idle');
+      setScheduleError(
+        error instanceof Error ? error.message : 'Gagal menyimpan jadwal pengisian.',
+      );
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
+  const handleClearSchedule = async () => {
+    if (!formId || isClosed || savingSchedule) return;
+    setSavingSchedule(true);
+    setScheduleError(null);
+    setSaveState('saving');
+    setActionError(null);
+    try {
+      await updateFormSchedule(formId, {
+        submissionOpenAt: null,
+        submissionCloseAt: null,
+      });
+      setScheduleOpenInput('');
+      setScheduleCloseInput('');
+      setSaveState('saved');
+      setActiveSettingModal(null);
+    } catch (error) {
+      setSaveState('idle');
+      setScheduleError(
+        error instanceof Error ? error.message : 'Gagal menghapus jadwal pengisian.',
+      );
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
   const handleSaveFee = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formId || !profile || savingFee) return;
@@ -1142,6 +1370,12 @@ export function FormBuilderPage() {
               typeof form.responseLimit === 'number' && form.responseLimit >= 1;
             const hasItem = Boolean(form.takeItemListId);
             const hasFee = privateFee > 0;
+            const hasSchedule = Boolean(
+              form.submissionOpenAt || form.submissionCloseAt,
+            );
+            const scheduleChip = hasSchedule
+              ? formatScheduleChip(form.submissionOpenAt, form.submissionCloseAt)
+              : '';
 
             return (
               <>
@@ -1225,6 +1459,106 @@ export function FormBuilderPage() {
                     </span>
                   )}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenScheduleModal}
+                  aria-label="Jadwal pengisian"
+                  title={hasSchedule ? `Jadwal: ${scheduleChip}` : 'Jadwal pengisian'}
+                  className={
+                    hasSchedule
+                      ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer max-w-[280px]'
+                      : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-lg transition-colors cursor-pointer'
+                  }
+                >
+                  <Calendar
+                    className={`w-4 h-4 shrink-0 ${
+                      hasSchedule ? 'text-brand-600' : ''
+                    }`}
+                  />
+                  {hasSchedule && (
+                    <span className="truncate font-mono tabular-nums">
+                      {scheduleChip}
+                    </span>
+                  )}
+                </button>
+
+                {(() => {
+                  const hasApprovement = Boolean(form.approvementEnabled);
+                  const roleLabels = (form.approvementRoles ?? [])
+                    .map((r) => APPROVEMENT_ROLE_LABELS[r])
+                    .filter(Boolean)
+                    .join(', ');
+                  return (
+                    <button
+                      type="button"
+                      onClick={handleOpenApprovementModal}
+                      aria-label="Approvement"
+                      title={
+                        hasApprovement
+                          ? `Approvement: ${roleLabels || 'Aktif'}`
+                          : 'Approvement'
+                      }
+                      className={
+                        hasApprovement
+                          ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer max-w-[240px]'
+                          : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-lg transition-colors cursor-pointer'
+                      }
+                    >
+                      <ClipboardCheck
+                        className={`w-4 h-4 shrink-0 ${
+                          hasApprovement ? 'text-brand-600' : ''
+                        }`}
+                      />
+                      {hasApprovement && (
+                        <span className="truncate">{roleLabels || 'Approvement'}</span>
+                      )}
+                    </button>
+                  );
+                })()}
+
+                {(() => {
+                  const hasTarget = Boolean(form.submissionTargetEnabled);
+                  const hasDeadline = Boolean(form.submissionTargetDeadlineEnabled);
+                  const isOwnerDeadline =
+                    hasDeadline && form.submissionTargetDeadlineMode === 'owner';
+                  return (
+                    <button
+                      type="button"
+                      onClick={handleOpenTargetModal}
+                      aria-label="Submission Target"
+                      title={
+                        hasTarget
+                          ? hasDeadline
+                            ? isOwnerDeadline
+                              ? 'Submission Target aktif (deadline pemilik formulir)'
+                              : 'Submission Target aktif (deadline responden)'
+                            : 'Submission Target aktif'
+                          : 'Submission Target'
+                      }
+                      className={
+                        hasTarget
+                          ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer'
+                          : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-lg transition-colors cursor-pointer'
+                      }
+                    >
+                      <Target
+                        className={`w-4 h-4 shrink-0 ${
+                          hasTarget ? 'text-brand-600' : ''
+                        }`}
+                      />
+                      {hasTarget && (
+                        <span className="whitespace-nowrap">
+                          {hasDeadline
+                            ? isOwnerDeadline
+                              ? 'Target · Deadline Pemilik'
+                              : 'Target · Deadline'
+                            : 'Target'}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
               </>
             );
           })()}
@@ -1277,7 +1611,7 @@ export function FormBuilderPage() {
               Belum ada komponen pertanyaan
             </p>
             <p className="mt-1 text-sm text-slate-500">
-              Pilih salah satu jenis input di bawah untuk mulai menyusun formulir.
+              Pilih kategori komponen di toolbar bawah untuk mulai menyusun formulir.
             </p>
           </div>
         ) : (
@@ -1303,25 +1637,34 @@ export function FormBuilderPage() {
         )}
       </section>
 
-      {/* Add Input Bar */}
+      {/* Sticky Bottom Component Category Toolbar */}
       {!isClosed && (
-        <section className="bg-white border border-slate-200 rounded-xl p-4">
-          <p className="text-xs font-medium text-slate-500 mb-3">
-            Tambah Komponen Input
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {ADD_COMPONENT_OPTIONS.map((opt) => {
-              const Icon = opt.icon;
+        <section
+          aria-label="Tambah komponen formulir"
+          className="sticky bottom-4 z-30 flex justify-center pointer-events-none"
+        >
+          <div
+            role="toolbar"
+            aria-label="Kategori komponen formulir"
+            className="pointer-events-auto max-w-full overflow-x-auto bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/10 rounded-2xl p-1.5 flex items-center gap-1"
+          >
+            {COMPONENT_CATEGORIES.map((category) => {
+              const Icon = category.icon;
+              const isActive = activeComponentModal === category.id;
               return (
                 <button
-                  key={opt.type}
+                  key={category.id}
                   type="button"
                   disabled={actionBusy}
-                  onClick={() => void handleAddQuestion(opt.type)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-slate-50 hover:bg-brand-50 hover:text-brand-700 border border-slate-200 hover:border-brand-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  onClick={() => setActiveComponentModal(category.id)}
+                  className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
+                    isActive
+                      ? 'bg-brand-600 text-white shadow-xs'
+                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  {opt.label}
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{category.label}</span>
                 </button>
               );
             })}
@@ -1560,10 +1903,414 @@ export function FormBuilderPage() {
         </div>
       )}
 
+      {activeSettingModal === 'schedule' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+          <div
+            className="fixed inset-0"
+            onClick={() => setActiveSettingModal(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={(e) => void handleSaveSchedule(e)}
+            className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900">Jadwal Pengisian</h2>
+              <button
+                type="button"
+                onClick={() => setActiveSettingModal(null)}
+                aria-label="Tutup jadwal pengisian"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor="form-schedule-open-input"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Waktu Mulai
+                </label>
+                <input
+                  id="form-schedule-open-input"
+                  type="datetime-local"
+                  disabled={isClosed || savingSchedule}
+                  value={scheduleOpenInput}
+                  onChange={(e) => {
+                    setScheduleOpenInput(e.target.value);
+                    setScheduleError(null);
+                  }}
+                  className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 disabled:opacity-70"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="form-schedule-close-input"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Waktu Selesai
+                </label>
+                <input
+                  id="form-schedule-close-input"
+                  type="datetime-local"
+                  disabled={isClosed || savingSchedule}
+                  value={scheduleCloseInput}
+                  onChange={(e) => {
+                    setScheduleCloseInput(e.target.value);
+                    setScheduleError(null);
+                  }}
+                  className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 disabled:opacity-70"
+                />
+              </div>
+
+              {scheduleError && (
+                <p role="alert" className="text-xs text-red-600">
+                  {scheduleError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {(form.submissionOpenAt || form.submissionCloseAt) && !isClosed ? (
+                <button
+                  type="button"
+                  disabled={savingSchedule}
+                  onClick={() => void handleClearSchedule()}
+                  className="px-3 py-2 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg cursor-pointer"
+                >
+                  Hapus Jadwal
+                </button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveSettingModal(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  Batal
+                </button>
+                {!isClosed && (
+                  <button
+                    type="submit"
+                    disabled={savingSchedule}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg cursor-pointer"
+                  >
+                    {savingSchedule && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>Simpan</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {activeSettingModal === 'approvement' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+          <div
+            className="fixed inset-0"
+            onClick={() => setActiveSettingModal(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={(e) => void handleSaveApprovement(e)}
+            className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900">Approvement</h2>
+              <button
+                type="button"
+                onClick={() => setActiveSettingModal(null)}
+                aria-label="Tutup pengaturan approvement"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="flex items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
+                <span className="text-sm font-medium text-slate-900">
+                  Aktifkan Approvement
+                </span>
+                <input
+                  type="checkbox"
+                  disabled={isClosed || savingApprovement}
+                  checked={approvementEnabledDraft}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setApprovementEnabledDraft(checked);
+                    setApprovementError(null);
+                    if (checked && approvementRolesDraft.length === 0) {
+                      setApprovementRolesDraft(['owner', 'partner', 'client']);
+                    }
+                  }}
+                  className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
+                />
+              </label>
+
+              {approvementEnabledDraft && (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-slate-700">
+                    Peran yang boleh review
+                  </p>
+                  <div className="space-y-1.5">
+                    {(['owner', 'partner', 'client'] as ApprovementRole[]).map((role) => (
+                      <label
+                        key={role}
+                        className="flex items-center justify-between gap-2 px-3 py-2 bg-white border border-slate-200 rounded-lg cursor-pointer hover:bg-slate-50"
+                      >
+                        <span className="text-sm text-slate-800">
+                          {APPROVEMENT_ROLE_LABELS[role]}
+                        </span>
+                        <input
+                          type="checkbox"
+                          disabled={isClosed || savingApprovement}
+                          checked={approvementRolesDraft.includes(role)}
+                          onChange={() => handleToggleApprovementRole(role)}
+                          className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {approvementError && (
+                <p role="alert" className="text-xs text-red-600">
+                  {approvementError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setActiveSettingModal(null)}
+                className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Batal
+              </button>
+              {!isClosed && (
+                <button
+                  type="submit"
+                  disabled={savingApprovement}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg cursor-pointer"
+                >
+                  {savingApprovement && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Simpan</span>
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {activeSettingModal === 'target' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+          <div
+            className="fixed inset-0"
+            onClick={() => setActiveSettingModal(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={(e) => void handleSaveTargetConfig(e)}
+            className="relative z-10 bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900">Submission Target</h2>
+              <button
+                type="button"
+                onClick={() => setActiveSettingModal(null)}
+                aria-label="Tutup pengaturan submission target"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="flex items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
+                <div>
+                  <span className="block text-sm font-medium text-slate-900">
+                    Aktifkan Submission Target
+                  </span>
+                  <span className="block text-xs text-slate-500 mt-0.5">
+                    Responden menetapkan target jumlah pengisian mereka sendiri.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={isClosed || savingTargetConfig}
+                  checked={targetEnabledDraft}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setTargetEnabledDraft(checked);
+                    if (!checked) setTargetDeadlineEnabledDraft(false);
+                    setTargetConfigError(null);
+                  }}
+                  className="w-4 h-4 accent-brand-600 rounded cursor-pointer shrink-0"
+                />
+              </label>
+
+              {targetEnabledDraft && (
+                <>
+                  <label className="flex items-center justify-between gap-3 p-3 bg-white border border-slate-200 rounded-xl cursor-pointer">
+                    <div>
+                      <span className="block text-sm font-medium text-slate-900">
+                        Gunakan Deadline Sistem
+                      </span>
+                      <span className="block text-xs text-slate-500 mt-0.5">
+                        Atur batas waktu oleh pemilik formulir atau responden untuk pantauan keterlambatan.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={isClosed || savingTargetConfig}
+                      checked={targetDeadlineEnabledDraft}
+                      onChange={(e) => {
+                        setTargetDeadlineEnabledDraft(e.target.checked);
+                        setTargetConfigError(null);
+                      }}
+                      className="w-4 h-4 accent-brand-600 rounded cursor-pointer shrink-0"
+                    />
+                  </label>
+
+                  {targetDeadlineEnabledDraft && (
+                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
+                      <p className="text-xs font-medium text-slate-700">
+                        Penentu Deadline
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={isClosed || savingTargetConfig}
+                          onClick={() => {
+                            setTargetDeadlineModeDraft('respondent');
+                            setTargetConfigError(null);
+                          }}
+                          className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-60 ${
+                            targetDeadlineModeDraft === 'respondent'
+                              ? 'bg-white border-brand-600 text-brand-700'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          Ditentukan Responden
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isClosed || savingTargetConfig}
+                          onClick={() => {
+                            setTargetDeadlineModeDraft('owner');
+                            setTargetConfigError(null);
+                          }}
+                          className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-60 ${
+                            targetDeadlineModeDraft === 'owner'
+                              ? 'bg-white border-brand-600 text-brand-700'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          Ditentukan Pemilik
+                        </button>
+                      </div>
+
+                      {targetDeadlineModeDraft === 'owner' && (
+                        <div>
+                          <label
+                            htmlFor="form-target-fixed-deadline-input"
+                            className="block text-xs font-medium text-slate-700 mb-1"
+                          >
+                            Batas Waktu Formulir
+                          </label>
+                          <input
+                            id="form-target-fixed-deadline-input"
+                            type="datetime-local"
+                            required
+                            disabled={isClosed || savingTargetConfig}
+                            value={targetFixedDeadlineDraft}
+                            onChange={(e) => {
+                              setTargetFixedDeadlineDraft(e.target.value);
+                              setTargetConfigError(null);
+                            }}
+                            className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums disabled:opacity-70"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div>
+                    <label
+                      htmlFor="form-target-description-input"
+                      className="block text-xs font-medium text-slate-700 mb-1"
+                    >
+                      Panduan / Keterangan untuk Responden (Opsional)
+                    </label>
+                    <textarea
+                      id="form-target-description-input"
+                      rows={3}
+                      maxLength={1000}
+                      disabled={isClosed || savingTargetConfig}
+                      value={targetDescriptionDraft}
+                      onChange={(e) => {
+                        setTargetDescriptionDraft(e.target.value);
+                        setTargetConfigError(null);
+                      }}
+                      placeholder="Contoh: Tetapkan target sesuai jumlah item yang Anda ambil dan selesaikan sebelum pukul 20.00."
+                      className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 resize-none disabled:opacity-70"
+                    />
+                  </div>
+                </>
+              )}
+
+              {targetConfigError && (
+                <p role="alert" className="text-xs text-red-600">
+                  {targetConfigError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setActiveSettingModal(null)}
+                className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Batal
+              </button>
+              {!isClosed && (
+                <button
+                  type="submit"
+                  disabled={savingTargetConfig}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg cursor-pointer"
+                >
+                  {savingTargetConfig && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>Simpan</span>
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
       <FormBriefModal
         form={briefOpen ? form : null}
         ownerId={profile?.uid ?? ''}
         onClose={() => setBriefOpen(false)}
+      />
+
+      <ComponentPickerModal
+        activeCategory={isClosed ? null : activeComponentModal}
+        busy={actionBusy}
+        onClose={() => setActiveComponentModal(null)}
+        onConfirmAdd={handleAddQuestion}
       />
 
       <UpgradePassModal

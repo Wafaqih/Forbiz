@@ -12,7 +12,7 @@ import {
   notifyTopic,
 } from '@/src/utils/apiClient';
 
-export type LiveSheetAccessMode = 'public' | 'client';
+export type LiveSheetAccessMode = 'public' | 'client' | 'partner';
 
 export interface LiveSheetSecret {
   formId: string;
@@ -21,6 +21,8 @@ export interface LiveSheetSecret {
   active: boolean;
   clientShareToken?: string | null;
   clientActive?: boolean;
+  partnerShareToken?: string | null;
+  partnerActive?: boolean;
   accessMode?: LiveSheetAccessMode;
   updatedAt: Timestamp;
 }
@@ -37,7 +39,9 @@ export interface LiveSheetShare {
 }
 
 export function resolveShareAccessMode(mode?: string): LiveSheetAccessMode {
-  return mode === 'client' ? 'client' : 'public';
+  if (mode === 'client') return 'client';
+  if (mode === 'partner') return 'partner';
+  return 'public';
 }
 
 export function subscribeLiveSheetSecret(
@@ -279,4 +283,34 @@ export function subscribeSharedFormSubmissions(
     },
     { shareToken },
   );
+}
+
+export async function updateSharedSubmissionApproval(
+  shareToken: string,
+  submissionId: string,
+  input: {
+    decision: 'approved' | 'revision' | 'rejected';
+    note?: string;
+  },
+): Promise<SubmissionRecord> {
+  const res = await apiFetch<{ submission: SubmissionRecord }>(
+    `/api/shared-sheets/${encodeURIComponent(shareToken)}/submissions/${encodeURIComponent(submissionId)}/approval`,
+    {
+      method: 'PATCH',
+      authMode: 'optional',
+      body: {
+        decision: input.decision,
+        note: (input.note ?? '').trim().slice(0, 500),
+      },
+    },
+  );
+  const hydrated = hydrateTimestamps(res.submission);
+  notifyTopic(
+    `shared-submissions:${shareToken}:${hydrated.formId}`,
+    `submissions:form:${hydrated.formId}`,
+    'submissions:form',
+    'submissions:mine',
+    'forms:mine',
+  );
+  return hydrated;
 }

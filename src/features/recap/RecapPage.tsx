@@ -63,6 +63,7 @@ import {
 import { getPaymentInfo } from '@/src/services/teamService';
 import type { FormSummary } from '@/src/types/form';
 import type {
+  RecapApprovalFilter,
   RecapBasis,
   RecapFeeConfig,
   RecapPaymentStatus,
@@ -427,6 +428,25 @@ const SUMMARY_GROUP_OPTIONS = [
   { value: '__teamName__', label: 'Tim' },
 ] as const;
 
+const APPROVAL_GROUP_OPTION = {
+  value: '__approvalStatus__',
+  label: 'Status Approvement',
+} as const;
+
+const ALL_SUMMARY_GROUP_OPTIONS = [
+  ...SUMMARY_GROUP_OPTIONS,
+  APPROVAL_GROUP_OPTION,
+] as const;
+
+const RECAP_APPROVAL_FILTER_LABELS: Record<RecapApprovalFilter, string> = {
+  all: 'Semua Jawaban',
+  approved: 'Disetujui Saja',
+  not_rejected: 'Selain Ditolak',
+  pending: 'Menunggu Review',
+  revision: 'Perlu Revisi',
+  rejected: 'Ditolak',
+};
+
 interface RecapSummarySectionProps {
   recap: RecapRecord;
   shareRecord?: RecapShareRecord;
@@ -456,7 +476,7 @@ function buildInitialFeesByGroup(
     }
     return out;
   }
-  const legacyGroup = SUMMARY_GROUP_OPTIONS.some((o) => o.value === feeCfg.groupBy)
+  const legacyGroup = ALL_SUMMARY_GROUP_OPTIONS.some((o) => o.value === feeCfg.groupBy)
     ? (feeCfg.groupBy as string)
     : defaultGroupKey;
   const legacyFees = getFeesForGroupFromConfig(feeCfg, legacyGroup, defaultGroupKey);
@@ -499,6 +519,14 @@ function RecapSummarySection({
   const submissions = recap.summaryData.submissions ?? [];
   const isQuotaMode = !isRecipient && recap.summaryData.recapBasis === 'quota';
   const defaultGroupBy = isQuotaMode ? '__formTitle__' : '__userName__';
+  const hasApprovement = Boolean(recap.summaryData.hasApprovement);
+  const options = useMemo(
+    () =>
+      hasApprovement
+        ? [...SUMMARY_GROUP_OPTIONS, APPROVAL_GROUP_OPTION]
+        : [...SUMMARY_GROUP_OPTIONS],
+    [hasApprovement],
+  );
   const serverFeeConfig = isRecipient
     ? (shareRecord ? shareRecord.feeConfig : recap.feeConfig)
     : recap.feeConfig;
@@ -507,7 +535,7 @@ function RecapSummarySection({
     : (recap.paymentStatuses ?? {});
 
   const normalizeGroupBy = (val?: string) =>
-    SUMMARY_GROUP_OPTIONS.some((opt) => opt.value === val)
+    options.some((opt) => opt.value === val)
       ? (val as string)
       : defaultGroupBy;
 
@@ -861,8 +889,6 @@ function RecapSummarySection({
       );
     }
   };
-
-  const options = SUMMARY_GROUP_OPTIONS;
 
   const activeGroupBy = useMemo(() => {
     const exists = options.some((opt) => opt.value === groupBy);
@@ -2047,6 +2073,7 @@ export function RecapPage() {
 
   const [recapTitle, setRecapTitle] = useState('');
   const [recapBasis, setRecapBasis] = useState<RecapBasis>('responses');
+  const [approvalFilter, setApprovalFilter] = useState<RecapApprovalFilter>('all');
   const [formQuotaInputs, setFormQuotaInputs] = useState<Record<string, string>>({});
   const [userForms, setUserForms] = useState<FormSummary[]>([]);
   const [createBatchFilter, setCreateBatchFilter] = useState<string>('__all__');
@@ -2277,6 +2304,14 @@ export function RecapPage() {
     return availableCreateForms.filter((f) => f.batchGroupId === createBatchFilter);
   }, [availableCreateForms, createBatchFilter]);
 
+  const hasSelectedApprovementForm = useMemo(
+    () =>
+      selectedFormIds.some(
+        (id) => userForms.find((f) => f.id === id)?.approvementEnabled,
+      ),
+    [selectedFormIds, userForms],
+  );
+
   const activeRecap = useMemo(() => {
     if (!activeSelection) return null;
     if (!activeSelection.shareId) {
@@ -2395,6 +2430,7 @@ export function RecapPage() {
 
     setRecapTitle('Rekapitulasi ' + new Date().toLocaleDateString('id-ID'));
     setRecapBasis('responses');
+    setApprovalFilter('all');
     setFormQuotaInputs({});
     setCreateBatchFilter('__all__');
     setSelectedFormIds([]);
@@ -2558,6 +2594,7 @@ export function RecapPage() {
         selectedFormIds,
         recapBasis,
         formQuotas,
+        ...(hasSelectedApprovementForm ? { approvalFilter } : {}),
       });
       setCreateModalOpen(false);
     } catch (err) {
@@ -2736,6 +2773,11 @@ export function RecapPage() {
                 Dibuat pada {formatIndonesianDateTime(activeRecap.createdAt)}
                 {isRecipient && activeShareRecord
                   ? ` · Dibagikan oleh ${activeShareRecord.ownerName}`
+                  : ''}
+                {activeRecap.summaryData.hasApprovement &&
+                activeRecap.summaryData.approvalFilter &&
+                activeRecap.summaryData.approvalFilter !== 'all'
+                  ? ` · Filter: ${RECAP_APPROVAL_FILTER_LABELS[activeRecap.summaryData.approvalFilter]}`
                   : ''}
               </p>
             </div>
@@ -3154,218 +3196,289 @@ export function RecapPage() {
 
       {/* Create Recap Modal */}
       {createModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/40">
           <div
             className="fixed inset-0"
             onClick={() => setCreateModalOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 border border-slate-200 max-h-[90vh] flex flex-col">
-            <h2 className="text-lg font-bold text-slate-900 mb-1">
-              Buat Rekapitulasi Baru
-            </h2>
-            <p className="text-xs text-slate-500 mb-4">
-              Pilih formulir atau sheet berstatus Published atau Closed yang ingin digabungkan dan diringkas datanya.
-            </p>
+          <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-lg md:max-w-3xl lg:max-w-4xl w-full border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 shrink-0">
+              <h2 className="text-lg font-bold text-slate-900">
+                Buat Rekapitulasi Baru
+              </h2>
+            </div>
 
             <form
               onSubmit={handleCreateRecapSubmit}
-              className="space-y-4 flex-1 overflow-y-auto"
+              className="flex-1 min-h-0 flex flex-col overflow-hidden"
             >
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Judul Rekap
-                </label>
-                <input
-                  type="text"
-                  value={recapTitle}
-                  onChange={(e) => setRecapTitle(e.target.value)}
-                  maxLength={150}
-                  className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  placeholder="Contoh: Rekap Penjualan Sheet 1-3"
-                  required
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="recap-basis-select"
-                  className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1"
-                >
-                  Basis Rekap
-                </label>
-                <select
-                  id="recap-basis-select"
-                  value={recapBasis}
-                  onChange={(e) => {
-                    setRecapBasis(e.target.value as RecapBasis);
-                    setErrorMsg(null);
-                  }}
-                  className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-500 cursor-pointer"
-                >
-                  <option value="responses">Berdasarkan Jumlah Respons</option>
-                  <option value="quota">Berdasarkan Kuota Ditentukan</option>
-                </select>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-2">
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                    Pilih Formulir ({selectedFormIds.length}/{maxFormsPerRecap} dipilih)
-                  </label>
-                  {!loadingForms && filteredCreateForms.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleToggleAllVisibleForms}
-                      className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
+              <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-12 md:divide-x md:divide-slate-100">
+                {/* Left Column: Pengaturan Rekap */}
+                <div className="md:col-span-5 p-6 space-y-5 md:overflow-y-auto">
+                  <div>
+                    <label
+                      htmlFor="recap-title-input"
+                      className="block text-xs font-medium text-slate-700 mb-1.5"
                     >
-                      {filteredCreateForms.every((f) => selectedFormIds.includes(f.id))
-                        ? 'Kosongkan'
-                        : 'Pilih semua'}
-                    </button>
+                      Judul Rekap
+                    </label>
+                    <input
+                      id="recap-title-input"
+                      type="text"
+                      value={recapTitle}
+                      onChange={(e) => setRecapTitle(e.target.value)}
+                      maxLength={150}
+                      className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
+                      placeholder="Contoh: Rekap Penjualan Sheet 1-3"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <span className="block text-xs font-medium text-slate-700 mb-1.5">
+                      Basis Perhitungan
+                    </span>
+                    <div
+                      role="radiogroup"
+                      aria-label="Basis perhitungan rekap"
+                      className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg"
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={recapBasis === 'responses'}
+                        onClick={() => {
+                          setRecapBasis('responses');
+                          setErrorMsg(null);
+                        }}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          recapBasis === 'responses'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Jumlah Respons
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={recapBasis === 'quota'}
+                        onClick={() => {
+                          setRecapBasis('quota');
+                          setErrorMsg(null);
+                        }}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          recapBasis === 'quota'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Kuota Ditentukan
+                      </button>
+                    </div>
+                  </div>
+
+                  {hasSelectedApprovementForm && (
+                    <div>
+                      <label
+                        htmlFor="recap-approval-filter-select"
+                        className="block text-xs font-medium text-slate-700 mb-1.5"
+                      >
+                        Filter Status Approvement
+                      </label>
+                      <select
+                        id="recap-approval-filter-select"
+                        value={approvalFilter}
+                        onChange={(e) =>
+                          setApprovalFilter(e.target.value as RecapApprovalFilter)
+                        }
+                        className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer"
+                      >
+                        {(
+                          Object.entries(RECAP_APPROVAL_FILTER_LABELS) as Array<
+                            [RecapApprovalFilter, string]
+                          >
+                        ).map(([val, label]) => (
+                          <option key={val} value={val}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {!loadingForms && userForms.length > 0 && (
+                    <label className="flex items-start gap-2.5 pt-1 text-xs text-slate-700 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={includeAlreadyRecapped}
+                        onChange={(e) =>
+                          handleIncludeAlreadyRecappedChange(e.target.checked)
+                        }
+                        className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500 cursor-pointer"
+                      />
+                      <span>Sertakan formulir yang sudah pernah direkap</span>
+                    </label>
+                  )}
+
+                  {errorMsg && (
+                    <div className="p-3 bg-red-50 text-red-700 text-xs rounded-lg border border-red-200">
+                      {errorMsg}
+                    </div>
                   )}
                 </div>
 
-                {!loadingForms && userForms.length > 0 && (
-                  <div className="space-y-2 mb-2.5">
-                    <select
-                      value={includeAlreadyRecapped ? 'include' : 'exclude'}
-                      onChange={(e) =>
-                        handleIncludeAlreadyRecappedChange(e.target.value === 'include')
-                      }
-                      aria-label="Pengaturan opsi rekap"
-                      className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-500 cursor-pointer"
-                    >
-                      <option value="exclude">
-                        Opsi Rekap: Lewati formulir yang sudah direkap (Default)
-                      </option>
-                      <option value="include">
-                        Opsi Rekap: Tetap sertakan formulir yang sudah direkap
-                      </option>
-                    </select>
+                {/* Right Column: Pilih Formulir */}
+                <div className="md:col-span-7 p-6 pt-0 md:pt-6 flex flex-col min-h-[260px] md:min-h-0 md:overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0">
+                    <div className="flex items-center gap-2 text-xs">
+                      <span className="font-semibold text-slate-800">
+                        Pilih Formulir
+                      </span>
+                      <span className="text-slate-500 font-mono tabular-nums">
+                        {selectedFormIds.length}/{maxFormsPerRecap}
+                      </span>
+                    </div>
 
-                    {createBatchGroups.groups.length > 0 && (
-                      <select
-                        value={createBatchFilter}
-                        onChange={(e) => handleCreateBatchFilterChange(e.target.value)}
-                        aria-label="Filter formulir berdasarkan grup sheet"
-                        className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-500 cursor-pointer"
-                      >
-                        <option value="__all__">Semua Grup Sheet</option>
-                        {createBatchGroups.groups.map((group) => (
-                          <option key={group.groupId} value={group.groupId}>
-                            {group.title} ({group.count} sheet)
-                          </option>
-                        ))}
-                        {createBatchGroups.hasStandalone && (
-                          <option value="__no_batch__">Tanpa Grup Sheet</option>
-                        )}
-                      </select>
-                    )}
-                  </div>
-                )}
-
-                {loadingForms ? (
-                  <div className="flex justify-center py-8">
-                    <Loader2 className="w-5 h-5 text-brand-600 animate-spin" />
-                  </div>
-                ) : userForms.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4 text-center">
-                    Belum ada formulir berstatus Published atau Closed untuk direkap.
-                  </p>
-                ) : availableCreateForms.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4 text-center">
-                    Semua formulir Published dan Closed sudah pernah direkap. Ubah opsi rekap di atas jika ingin menyertakannya kembali.
-                  </p>
-                ) : filteredCreateForms.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4 text-center">
-                    Tidak ada formulir pada filter grup sheet ini.
-                  </p>
-                ) : (
-                  <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                    {filteredCreateForms.map((form) => {
-                      const isSelected = selectedFormIds.includes(form.id);
-                      const hasQuota =
-                        typeof form.responseLimit === 'number' &&
-                        form.responseLimit >= 1;
-                      return (
-                        <div
-                          key={form.id}
-                          onClick={() => handleToggleForm(form.id)}
-                          className={`flex items-center justify-between gap-3 p-3 rounded-xl border transition-colors cursor-pointer ${
-                            isSelected
-                              ? 'bg-brand-50 border-brand-200 text-brand-900'
-                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                          }`}
+                    <div className="flex items-center gap-2.5">
+                      {!loadingForms && createBatchGroups.groups.length > 0 && (
+                        <select
+                          value={createBatchFilter}
+                          onChange={(e) => handleCreateBatchFilterChange(e.target.value)}
+                          aria-label="Filter formulir berdasarkan grup sheet"
+                          className="max-w-[180px] px-2.5 py-1.5 text-xs text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer"
                         >
-                          <div className="flex items-center gap-3 min-w-0 flex-1">
-                            {isSelected ? (
-                              <CheckSquare className="w-5 h-5 text-brand-600 shrink-0" />
-                            ) : (
-                              <Square className="w-5 h-5 text-slate-400 shrink-0" />
-                            )}
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium truncate">
-                                {form.title}
-                              </p>
-                              <p className="text-xs text-slate-400">
-                                {form.status} · {form.responseCount}
-                                {hasQuota ? `/${form.responseLimit}` : ''} jawaban
-                                {form.batchNumber
-                                  ? ` · Sheet ${form.batchNumber}`
-                                  : ''}
-                              </p>
-                            </div>
-                          </div>
-
-                          {recapBasis === 'quota' && (
-                            <div
-                              onClick={(e) => e.stopPropagation()}
-                              className="shrink-0"
-                            >
-                              <input
-                                type="number"
-                                min={1}
-                                max={1000000}
-                                value={formQuotaInputs[form.id] ?? ''}
-                                onChange={(e) => {
-                                  setErrorMsg(null);
-                                  setFormQuotaInputs((prev) => ({
-                                    ...prev,
-                                    [form.id]: e.target.value,
-                                  }));
-                                }}
-                                placeholder="Kuota"
-                                aria-label={`Kuota untuk ${form.title}`}
-                                className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-right text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
-                              />
-                            </div>
+                          <option value="__all__">Semua Grup Sheet</option>
+                          {createBatchGroups.groups.map((group) => (
+                            <option key={group.groupId} value={group.groupId}>
+                              {group.title} ({group.count})
+                            </option>
+                          ))}
+                          {createBatchGroups.hasStandalone && (
+                            <option value="__no_batch__">Tanpa Grup Sheet</option>
                           )}
-                        </div>
-                      );
-                    })}
+                        </select>
+                      )}
+
+                      {!loadingForms && filteredCreateForms.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleToggleAllVisibleForms}
+                          className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {filteredCreateForms.every((f) =>
+                            selectedFormIds.includes(f.id),
+                          )
+                            ? 'Kosongkan'
+                            : 'Pilih semua'}
+                        </button>
+                      )}
+                    </div>
                   </div>
-                )}
+
+                  {loadingForms ? (
+                    <div className="flex-1 flex items-center justify-center py-10">
+                      <Loader2 className="w-5 h-5 text-brand-600 animate-spin" />
+                    </div>
+                  ) : userForms.length === 0 ? (
+                    <div className="flex-1 flex items-center justify-center border border-slate-200 rounded-xl p-6 text-center">
+                      <p className="text-xs text-slate-500">
+                        Belum ada formulir berstatus Published atau Closed untuk direkap.
+                      </p>
+                    </div>
+                  ) : availableCreateForms.length === 0 ? (
+                    <div className="flex-1 flex items-center justify-center border border-slate-200 rounded-xl p-6 text-center">
+                      <p className="text-xs text-slate-500">
+                        Semua formulir Published dan Closed sudah pernah direkap. Centang opsi di samping untuk menyertakannya kembali.
+                      </p>
+                    </div>
+                  ) : filteredCreateForms.length === 0 ? (
+                    <div className="flex-1 flex items-center justify-center border border-slate-200 rounded-xl p-6 text-center">
+                      <p className="text-xs text-slate-500">
+                        Tidak ada formulir pada filter grup sheet ini.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex-1 min-h-0 max-h-72 md:max-h-none overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+                      {filteredCreateForms.map((form) => {
+                        const isSelected = selectedFormIds.includes(form.id);
+                        const hasQuota =
+                          typeof form.responseLimit === 'number' &&
+                          form.responseLimit >= 1;
+                        return (
+                          <div
+                            key={form.id}
+                            onClick={() => handleToggleForm(form.id)}
+                            className={`flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-brand-50/70 text-brand-950'
+                                : 'bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              {isSelected ? (
+                                <CheckSquare className="w-4 h-4 text-brand-600 shrink-0" />
+                              ) : (
+                                <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                              )}
+                              <div className="min-w-0">
+                                <p className="text-xs sm:text-sm font-medium truncate">
+                                  {form.title}
+                                </p>
+                                <p className="text-[11px] sm:text-xs text-slate-500 tabular-nums">
+                                  {form.status} · {form.responseCount}
+                                  {hasQuota ? `/${form.responseLimit}` : ''} jawaban
+                                  {form.batchNumber
+                                    ? ` · Sheet ${form.batchNumber}`
+                                    : ''}
+                                </p>
+                              </div>
+                            </div>
+
+                            {recapBasis === 'quota' && (
+                              <div
+                                onClick={(e) => e.stopPropagation()}
+                                className="shrink-0"
+                              >
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={1000000}
+                                  value={formQuotaInputs[form.id] ?? ''}
+                                  onChange={(e) => {
+                                    setErrorMsg(null);
+                                    setFormQuotaInputs((prev) => ({
+                                      ...prev,
+                                      [form.id]: e.target.value,
+                                    }));
+                                  }}
+                                  placeholder="Kuota"
+                                  aria-label={`Kuota untuk ${form.title}`}
+                                  className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-right text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
+                                />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
 
-              {errorMsg && (
-                <div className="p-3 bg-red-50 text-red-700 text-xs rounded-lg border border-red-200">
-                  {errorMsg}
-                </div>
-              )}
-
-              <div className="pt-4 border-t border-slate-200 flex items-center justify-end gap-3">
+              <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-3 shrink-0">
                 <button
                   type="button"
                   onClick={() => setCreateModalOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200/70 rounded-lg cursor-pointer transition-colors"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
                   disabled={creating || selectedFormIds.length === 0}
-                  className="flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg disabled:opacity-50 cursor-pointer"
+                  className="flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg disabled:opacity-50 cursor-pointer transition-colors"
                 >
                   {creating && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>Buat Rekap</span>

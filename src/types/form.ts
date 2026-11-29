@@ -9,7 +9,10 @@ export type QuestionType =
   | 'choice'
   | 'upload_file'
   | 'choice_team'
-  | 'social_media';
+  | 'social_media'
+  | 'read_only_text'
+  | 'content_block'
+  | 'separator';
 
 export type UploadFileCategory =
   | 'any'
@@ -17,6 +20,38 @@ export type UploadFileCategory =
   | 'pdf'
   | 'document'
   | 'spreadsheet';
+
+export type TextDisplaySize = 'sm' | 'base' | 'lg' | 'xl';
+export type TextDisplayStyle = 'paragraph' | 'bullet' | 'numbered';
+
+export interface ReadOnlyTextSettings {
+  text: string;
+  html?: string;
+  fontSize: TextDisplaySize;
+  isBold: boolean;
+  isItalic: boolean;
+  displayStyle: TextDisplayStyle;
+}
+
+export type ContentBlockVariant = 'default' | 'info' | 'warning' | 'success';
+
+export interface ContentBlockStep {
+  id: string;
+  title: string;
+  html?: string;
+  text?: string;
+  imageUrl?: string;
+}
+
+export interface ContentBlockSettings {
+  title?: string;
+  html?: string;
+  text?: string;
+  variant: ContentBlockVariant;
+  imageUrl?: string;
+  stepsEnabled: boolean;
+  steps: ContentBlockStep[];
+}
 
 export interface ChoiceSettings {
   allowMultiple: boolean;
@@ -51,11 +86,16 @@ export interface FormQuestion {
   uploadSettings?: UploadSettings;
   teamChoiceSettings?: TeamChoiceSettings;
   socialMediaSettings?: SocialMediaQuestionSettings;
+  readOnlyTextSettings?: ReadOnlyTextSettings;
+  contentBlockSettings?: ContentBlockSettings;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
 
 export type TakeItemSelectionMode = 'single' | 'custom' | 'unlimited';
+
+export type ApprovementRole = 'owner' | 'partner' | 'client';
+export type ApprovalStatus = 'pending' | 'approved' | 'revision' | 'rejected';
 
 export interface FormSummary {
   id: string;
@@ -79,6 +119,59 @@ export interface FormSummary {
   takeItemMaxCount?: number;
   batchGroupId?: string | null;
   batchNumber?: number | null;
+  submissionOpenAt?: Timestamp | null;
+  submissionCloseAt?: Timestamp | null;
+  approvementEnabled?: boolean;
+  approvementRoles?: ApprovementRole[];
+  submissionTargetEnabled?: boolean;
+  submissionTargetDescription?: string;
+  submissionTargetDeadlineEnabled?: boolean;
+  submissionTargetDeadlineMode?: SubmissionTargetDeadlineMode;
+  submissionTargetFixedDeadlineAt?: Timestamp | null;
+}
+
+export type SubmissionTargetDeadlineMode = 'respondent' | 'owner';
+
+export type SubmissionTargetStatus =
+  | 'in_progress'
+  | 'completed'
+  | 'overdue'
+  | 'completed_late'
+  | 'cancelled';
+
+export interface SubmissionTargetHistoryEntry {
+  at: string;
+  action: 'created' | 'updated' | 'overdue' | 'completed' | 'completed_late' | 'cancelled';
+  targetQuantity?: number;
+  deadlineAt?: string | null;
+  note?: string;
+}
+
+export interface SubmissionTargetRecord {
+  id: string;
+  formId: string;
+  formTitle?: string;
+  formOwnerId?: string;
+  formOwnerName?: string;
+  formStatus?: FormStatus;
+  formIsArchived?: boolean;
+  submissionTargetDeadlineEnabled?: boolean;
+  submissionTargetDeadlineMode?: SubmissionTargetDeadlineMode;
+  submissionTargetFixedDeadlineAt?: Timestamp | null;
+  userId: string;
+  userName: string;
+  targetQuantity: number;
+  completedQuantity: number;
+  remainingQuantity: number;
+  progressPercent: number;
+  deadlineAt: Timestamp | null;
+  status: SubmissionTargetStatus;
+  wasEverOverdue: boolean;
+  history: SubmissionTargetHistoryEntry[];
+  completedAt: Timestamp | null;
+  cancelledAt: Timestamp | null;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
 }
 
 export interface BatchGroupItem {
@@ -134,6 +227,15 @@ export interface SubmissionSummary {
   userId: string;
   userName: string;
   submittedAt: Timestamp;
+  approvementEnabled?: boolean;
+  approvalStatus?: ApprovalStatus;
+  approvalNote?: string;
+  approvalByRole?: ApprovementRole | null;
+  approvalByUid?: string | null;
+  approvalByName?: string | null;
+  approvalUpdatedAt?: Timestamp | null;
+  revisionSubmittedAt?: Timestamp | null;
+  submissionTargetId?: string | null;
 }
 
 export type TakeItemStatus = 'available' | 'reserved' | 'claimed';

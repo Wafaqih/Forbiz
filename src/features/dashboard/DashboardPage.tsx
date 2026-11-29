@@ -13,6 +13,7 @@ import {
   Plus,
   Share2,
   Sparkles,
+  Target,
   Users,
   Wallet,
   X,
@@ -32,13 +33,23 @@ import {
 } from '@/src/services/formBuilderService';
 import { subscribeUserEarningsSummary } from '@/src/services/recapService';
 import { subscribeSocialAccounts } from '@/src/services/socialMediaService';
+import {
+  SUBMISSION_TARGET_STATUS_META,
+  subscribeMySubmissionTargets,
+} from '@/src/services/submissionTargetService';
 import { subscribeUserTakeItemLists } from '@/src/services/takeItemService';
 import { subscribeMyPaymentInfo } from '@/src/services/teamService';
-import type { FormSummary, SubmissionSummary, TakeItemList } from '@/src/types/form';
+import type {
+  FormSummary,
+  SubmissionSummary,
+  SubmissionTargetRecord,
+  SubmissionTargetStatus,
+  TakeItemList,
+} from '@/src/types/form';
 import type { EarningsLedgerItem } from '@/src/types/recap';
 import type { SocialAccount } from '@/src/types/socialMedia';
 import type { PaymentInfo, UserProfile } from '@/src/types/user';
-import { formatIndonesianDate } from '@/src/utils/date';
+import { formatIndonesianDate, formatIndonesianDateTime } from '@/src/utils/date';
 
 const RECENT_LIMIT = 5;
 
@@ -280,6 +291,7 @@ export function DashboardPage() {
   const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null>(null);
   const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
   const [takeItemLists, setTakeItemLists] = useState<TakeItemList[]>([]);
+  const [mySubmissionTargets, setMySubmissionTargets] = useState<SubmissionTargetRecord[]>([]);
   const [totalEarnings, setTotalEarnings] = useState<number>(0);
   const [earningsItems, setEarningsItems] = useState<EarningsLedgerItem[]>([]);
   const [earningsDetailOpen, setEarningsDetailOpen] = useState(false);
@@ -314,6 +326,7 @@ export function DashboardPage() {
       setPaymentInfo(null);
       setSocialAccounts([]);
       setTakeItemLists([]);
+      setMySubmissionTargets([]);
       setTotalEarnings(0);
       setEarningsItems([]);
       setFormsLoading(false);
@@ -353,6 +366,10 @@ export function DashboardPage() {
       setTakeItemLists(lists);
     });
 
+    const unsubTargets = subscribeMySubmissionTargets(profileUid, (targets) => {
+      setMySubmissionTargets(targets);
+    });
+
     const unsubEarnings = subscribeUserEarningsSummary(profileUid, (summary) => {
       setTotalEarnings(summary.totalEarnings);
       setEarningsItems(summary.items);
@@ -364,6 +381,7 @@ export function DashboardPage() {
       unsubPayment();
       unsubSocial();
       unsubTakeLists();
+      unsubTargets();
       unsubEarnings();
     };
   }, [profileUid]);
@@ -451,6 +469,30 @@ export function DashboardPage() {
   const isUpgradeNeeded = Boolean(profile) && !entitlement.isActivePass;
   const showSetupBanners =
     isPaymentMissing || isSocialMissing || isNotifPromptNeeded || isUpgradeNeeded;
+
+  const visibleSubmissionTargets = useMemo(() => {
+    const nonCancelled = mySubmissionTargets.filter((t) => t.status !== 'cancelled');
+    const active = nonCancelled
+      .filter((t) => t.status === 'overdue' || t.status === 'in_progress')
+      .sort((a, b) => (a.status === 'overdue' ? -1 : b.status === 'overdue' ? 1 : 0));
+    const finished = nonCancelled
+      .filter((t) => t.status === 'completed' || t.status === 'completed_late')
+      .slice(0, 3);
+    return [...active, ...finished];
+  }, [mySubmissionTargets]);
+
+  const getTargetBarClass = (status: SubmissionTargetStatus) => {
+    switch (status) {
+      case 'completed':
+        return 'bg-emerald-500';
+      case 'overdue':
+        return 'bg-red-500';
+      case 'completed_late':
+        return 'bg-amber-500';
+      default:
+        return 'bg-brand-600';
+    }
+  };
 
   return (
     <div className="space-y-8">
@@ -933,6 +975,84 @@ export function DashboardPage() {
         </section>
       </div>
 
+      {/* Target Pengisian Saya (Hanya tampil jika pengguna memiliki target) */}
+      {visibleSubmissionTargets.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-9 h-9 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+              <Target className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900">
+                Target Pengisian Saya
+              </h2>
+              <p className="text-xs text-slate-500">
+                Pantau target pengisian formulir yang sedang berjalan maupun selesai.
+              </p>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {visibleSubmissionTargets.map((target) => {
+              const statusMeta = SUBMISSION_TARGET_STATUS_META[target.status];
+              return (
+                <div key={target.id} className="py-4 first:pt-1 last:pb-1 space-y-2.5">
+                  <Link
+                    to={`/f/${target.formId}`}
+                    className="group flex items-center justify-between gap-2"
+                  >
+                    <span className="font-semibold text-sm text-slate-900 group-hover:text-brand-600 truncate transition-colors">
+                      {target.formTitle || 'Formulir'}
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-brand-600 shrink-0 transition-colors" />
+                  </Link>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums text-slate-600">
+                      <span className="font-semibold text-slate-900">
+                        {target.completedQuantity}/{target.targetQuantity}
+                      </span>
+                      {target.remainingQuantity > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-sans">
+                            Sisa {target.remainingQuantity}
+                          </span>
+                        </>
+                      )}
+                      <span aria-hidden="true">·</span>
+                      <span className={`font-sans font-medium ${statusMeta.textClass}`}>
+                        {statusMeta.label}
+                      </span>
+                    </div>
+
+                    {target.deadlineAt && (
+                      <span className="text-slate-500 font-mono tabular-nums">
+                        Deadline {formatIndonesianDateTime(target.deadlineAt)}
+                      </span>
+                    )}
+                  </div>
+
+                  <div
+                    role="progressbar"
+                    aria-label={`Progress target ${target.formTitle || 'formulir'}`}
+                    aria-valuenow={target.progressPercent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="h-2 w-full bg-slate-100 rounded-full overflow-hidden"
+                  >
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${getTargetBarClass(target.status)}`}
+                      style={{ width: `${target.progressPercent}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* NEW ADDITION: Riwayat Ambil Item & Badge Item yang Masih Dapat Diambil */}
       <section className="bg-white border border-slate-200 rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
@@ -971,7 +1091,9 @@ export function DashboardPage() {
                   </p>
                 </div>
                 <div className="mt-4 flex items-center justify-between pt-3 border-t border-slate-200/60 text-xs">
-                  <span className="text-slate-600">Durasi: {list.reservationDurationMinutes} mnt</span>
+                  <span className="text-slate-500 font-mono tabular-nums">
+                    Diubah {formatIndonesianDate(list.updatedAt ?? list.createdAt)}
+                  </span>
                   <Link
                     to={`/take-items/${list.id}/edit`}
                     className="font-medium text-brand-600 hover:text-brand-700"

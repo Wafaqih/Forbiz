@@ -692,6 +692,7 @@ export function MyFormsPage() {
     const hasLimit = typeof form.responseLimit === 'number' && form.responseLimit >= 1;
     const count = Math.max(0, form.responseCount ?? 0);
     const limit = form.responseLimit ?? 0;
+    const isQuotaMet = hasLimit && count >= limit;
 
     const isMenuOpen = openMenuFormId === form.id;
 
@@ -706,40 +707,48 @@ export function MyFormsPage() {
     return (
       <div
         key={form.id}
-        className="px-5 py-3.5 hover:bg-slate-50/60 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-3 text-sm"
+        className="px-3.5 py-3 hover:bg-slate-50/60 transition-colors flex items-center justify-between gap-2 text-xs"
       >
         {/* Left: Title + Status badge */}
-        <div className="flex items-center gap-3 min-w-[200px] flex-1">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <Link
             to={isArchiveView ? `/forms/${form.id}/sheet` : `/forms/${form.id}/edit`}
-            className="font-semibold text-slate-900 hover:text-brand-600 transition-colors truncate max-w-sm"
+            className="font-medium text-slate-900 hover:text-brand-600 transition-colors truncate"
           >
             {form.title}
           </Link>
 
           <span
-            className={`shrink-0 text-xs px-2.5 py-0.5 rounded-full font-medium ${statusBadgeClass}`}
+            className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded-full font-medium ${statusBadgeClass}`}
           >
             {form.status}
           </span>
         </div>
 
         {/* Center: Response Count + Date info */}
-        <div className="flex items-center gap-6 shrink-0 flex-wrap sm:flex-nowrap">
+        <div className="flex items-center gap-3 shrink-0">
           {/* Response text: numbers only, e.g. 2/10 */}
-          <div className="flex items-center gap-1.5 text-xs text-slate-600 font-mono font-medium tabular-nums min-w-[50px]">
-            <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <div
+            className={`flex items-center gap-1 text-[11px] font-mono font-medium tabular-nums ${
+              isQuotaMet ? 'text-emerald-600' : 'text-slate-600'
+            }`}
+          >
+            <User
+              className={`w-3 h-3 shrink-0 ${
+                isQuotaMet ? 'text-emerald-600' : 'text-slate-400'
+              }`}
+            />
             <span>
               {hasLimit ? `${count}/${limit}` : `${count}`}
             </span>
           </div>
 
           {/* Date info with Calendar icon */}
-          <div className="flex items-center gap-2 text-xs text-slate-500 min-w-[130px]">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-slate-500">
+            <Calendar className="w-3 h-3 text-slate-400 shrink-0" />
             <div>
-              <span className="text-[10px] text-slate-400 block leading-none">Terakhir diedit</span>
-              <span className="font-sans text-xs text-slate-700 font-medium leading-tight">
+              <span className="text-[9px] text-slate-400 block leading-none">Terakhir diedit</span>
+              <span className="font-sans text-[11px] text-slate-700 font-medium leading-tight">
                 {formatIndonesianDate(
                   isArchiveView && form.archivedAt ? form.archivedAt : form.updatedAt,
                 )}
@@ -1061,41 +1070,47 @@ export function MyFormsPage() {
       </div>
 
       {/* Top Summary Metrics Cards (3 Cards) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-3 gap-2 md:gap-4">
         {/* Total Formulir */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex items-center gap-4 relative overflow-hidden">
-          <div className="w-12 h-12 rounded-2xl bg-blue-50 text-brand-600 flex items-center justify-center shrink-0">
+        <div className="bg-white border border-slate-200/80 rounded-xl md:rounded-2xl px-3 py-2.5 md:p-5 shadow-xs flex items-center gap-4 min-w-0">
+          <div className="hidden md:flex w-12 h-12 rounded-2xl bg-blue-50 text-brand-600 items-center justify-center shrink-0">
             <FileText className="w-6 h-6" />
           </div>
-          <div>
-            <span className="text-xs font-medium text-slate-500">Total Formulir</span>
-            <div className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5 font-mono tabular-nums">
+          <div className="min-w-0">
+            <span className="block text-[11px] md:text-xs font-medium text-slate-500 truncate">
+              Total Formulir
+            </span>
+            <div className="text-base md:text-2xl font-bold tracking-tight text-slate-900 md:mt-0.5 font-mono tabular-nums">
               {totalFormsCount}
             </div>
           </div>
         </div>
 
         {/* Published */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex items-center gap-4 relative overflow-hidden">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+        <div className="bg-white border border-slate-200/80 rounded-xl md:rounded-2xl px-3 py-2.5 md:p-5 shadow-xs flex items-center gap-4 min-w-0">
+          <div className="hidden md:flex w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 items-center justify-center shrink-0">
             <CheckCircle2 className="w-6 h-6" />
           </div>
-          <div>
-            <span className="text-xs font-medium text-slate-500">Published</span>
-            <div className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5 font-mono tabular-nums">
+          <div className="min-w-0">
+            <span className="block text-[11px] md:text-xs font-medium text-slate-500 truncate">
+              Published
+            </span>
+            <div className="text-base md:text-2xl font-bold tracking-tight text-slate-900 md:mt-0.5 font-mono tabular-nums">
               {publishedFormsCount}
             </div>
           </div>
         </div>
 
         {/* Total Respons */}
-        <div className="bg-white border border-slate-200/80 rounded-2xl p-5 shadow-xs flex items-center gap-4 relative overflow-hidden">
-          <div className="w-12 h-12 rounded-2xl bg-purple-50 text-purple-600 flex items-center justify-center shrink-0">
+        <div className="bg-white border border-slate-200/80 rounded-xl md:rounded-2xl px-3 py-2.5 md:p-5 shadow-xs flex items-center gap-4 min-w-0">
+          <div className="hidden md:flex w-12 h-12 rounded-2xl bg-purple-50 text-purple-600 items-center justify-center shrink-0">
             <Users className="w-6 h-6" />
           </div>
-          <div>
-            <span className="text-xs font-medium text-slate-500">Total Respons</span>
-            <div className="text-2xl font-bold tracking-tight text-slate-900 mt-0.5 font-mono tabular-nums">
+          <div className="min-w-0">
+            <span className="block text-[11px] md:text-xs font-medium text-slate-500 truncate">
+              Total Respons
+            </span>
+            <div className="text-base md:text-2xl font-bold tracking-tight text-slate-900 md:mt-0.5 font-mono tabular-nums">
               {totalResponsesCount.toLocaleString('id-ID')}
             </div>
           </div>
@@ -1183,7 +1198,7 @@ export function MyFormsPage() {
 
       {/* Status Tabs and Archive Button */}
       <div className="flex items-center justify-between border-b border-slate-200 text-sm gap-4 overflow-x-auto">
-        <div className="flex items-center gap-6">
+        <div className="flex items-center gap-4">
           {(['semua', 'Draft', 'Published', 'Closed'] as const).map((tab) => {
             const isActive = viewTab === 'active' && statusFilter === tab;
             const label = tab === 'semua' ? 'Semua' : tab;
@@ -1286,7 +1301,7 @@ export function MyFormsPage() {
               return (
                 <div
                   key={segment.key}
-                  className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs"
+                  className="bg-white border border-slate-200 rounded-2xl shadow-xs"
                 >
                   {/* Groupsheet Header Bar */}
                   <div className="bg-blue-50/40 px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
@@ -1340,7 +1355,7 @@ export function MyFormsPage() {
                     </div>
 
                     {/* Right: Progress info, Quick Rekap, Accordion Chevron */}
-                    <div className="flex items-center gap-4 shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
                       {/* Progress with mini bar */}
                       <div className="flex items-center gap-2 font-mono text-xs tabular-nums text-slate-600">
                         <span>{progress.percent}% progres</span>
@@ -1449,7 +1464,7 @@ export function MyFormsPage() {
             return (
               <div
                 key={segment.key}
-                className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs divide-y divide-slate-100"
+                className="bg-white border border-slate-200 rounded-2xl shadow-xs divide-y divide-slate-100"
               >
                 {segment.forms.map((form) =>
                   renderModernFormRow(form, viewTab === 'archive'),

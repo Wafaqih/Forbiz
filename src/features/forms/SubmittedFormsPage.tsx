@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ClipboardCheck, Eye } from 'lucide-react';
+import { ClipboardCheck, Eye, Pencil } from 'lucide-react';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { subscribeUserSubmissions } from '@/src/services/dashboardService';
 import type { SubmissionSummary } from '@/src/types/form';
+import {
+  APPROVAL_STATUS_META,
+  normalizeApprovalStatus,
+} from '@/src/utils/approvement';
 import { formatIndonesianDateTime } from '@/src/utils/date';
 
 export function SubmittedFormsPage() {
@@ -28,6 +32,12 @@ export function SubmittedFormsPage() {
 
     return () => unsubscribe();
   }, [profileUid]);
+
+  const showStatusColumn = submissions.some(
+    (item) =>
+      Boolean(item.approvementEnabled) ||
+      (Boolean(item.approvalStatus) && item.approvalStatus !== 'pending'),
+  );
 
   return (
     <div className="space-y-6">
@@ -65,33 +75,67 @@ export function SubmittedFormsPage() {
                 <tr className="border-b border-slate-200 text-xs font-medium text-slate-500">
                   <th className="py-3 pr-4">Judul Formulir</th>
                   <th className="py-3 px-4">Pemilik</th>
+                  {showStatusColumn && <th className="py-3 px-4">Status</th>}
                   <th className="py-3 px-4 text-right">Tanggal Pengiriman</th>
                   <th className="py-3 pl-4 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {submissions.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-3.5 pr-4 font-medium text-slate-900">
-                      {item.formTitle}
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600">
-                      {item.formOwnerName}
-                    </td>
-                    <td className="py-3.5 px-4 text-right text-slate-500 whitespace-nowrap font-mono tabular-nums text-xs">
-                      {formatIndonesianDateTime(item.submittedAt)}
-                    </td>
-                    <td className="py-3.5 pl-4 text-right whitespace-nowrap">
-                      <Link
-                        to={`/submitted/${item.id}`}
-                        className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                        Lihat Jawaban
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                {submissions.map((item) => {
+                  const hasApprovement =
+                    Boolean(item.approvementEnabled) ||
+                    (Boolean(item.approvalStatus) &&
+                      item.approvalStatus !== 'pending');
+                  const status = normalizeApprovalStatus(item.approvalStatus);
+                  const statusMeta = APPROVAL_STATUS_META[status];
+                  const isRevision = status === 'revision';
+
+                  return (
+                    <tr key={item.id} className="hover:bg-slate-50 transition-colors">
+                      <td className="py-3.5 pr-4 font-medium text-slate-900">
+                        {item.formTitle}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600">
+                        {item.formOwnerName}
+                      </td>
+                      {showStatusColumn && (
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          {hasApprovement ? (
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-md border ${statusMeta.badgeClass}`}
+                            >
+                              {statusMeta.label}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-slate-400">-</span>
+                          )}
+                        </td>
+                      )}
+                      <td className="py-3.5 px-4 text-right text-slate-500 whitespace-nowrap font-mono tabular-nums text-xs">
+                        {formatIndonesianDateTime(item.submittedAt)}
+                      </td>
+                      <td className="py-3.5 pl-4 text-right whitespace-nowrap">
+                        {isRevision ? (
+                          <Link
+                            to={`/f/${item.formId}?revise=${item.id}`}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 hover:text-amber-800"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Edit Revisi
+                          </Link>
+                        ) : (
+                          <Link
+                            to={`/submitted/${item.id}`}
+                            className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Lihat Jawaban
+                          </Link>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

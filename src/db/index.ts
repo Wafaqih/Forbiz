@@ -66,16 +66,23 @@ function attachTransientPoolRetries(pool: Pool): void {
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const sqlHost = process.env.SQL_HOST;
+    const isUnixSocket = Boolean(sqlHost && sqlHost.startsWith('/'));
+
     global._postgresPool = new Pool({
-      host: process.env.SQL_HOST,
+      host: sqlHost,
       user: process.env.SQL_USER,
       password: process.env.SQL_PASSWORD,
       database: process.env.SQL_DB_NAME,
       max: 10,
-      idleTimeoutMillis: 5000,
-      connectionTimeoutMillis: 10000,
-      keepAlive: true,
-      keepAliveInitialDelayMillis: 5000,
+      idleTimeoutMillis: 20000,
+      connectionTimeoutMillis: 15000,
+      ...(isUnixSocket
+        ? {}
+        : {
+            keepAlive: true,
+            keepAliveInitialDelayMillis: 10000,
+          }),
     });
 
     // Prevent unhandled pool-level errors from crashing the application
@@ -83,9 +90,11 @@ export const createPool = () => {
       const msg = err?.message || '';
       const code = err?.code || '';
       const isExpectedIdleDisconnect =
-        msg.includes('Connection terminated unexpectedly') ||
         msg.includes('Connection terminated') ||
         msg.includes('Client has encountered a connection error') ||
+        msg.includes('server closed the connection unexpectedly') ||
+        msg.includes('timeout exceeded when trying to connect') ||
+        msg.includes('broken pipe') ||
         msg.includes('.s.PGSQL.') ||
         code === 'ENOENT' ||
         code === 'ECONNREFUSED' ||
@@ -93,10 +102,12 @@ export const createPool = () => {
         code === 'EPIPE' ||
         code === 'ETIMEDOUT' ||
         code === 'EAI_AGAIN' ||
+        code === 'ENOTFOUND' ||
         code === '53300' ||
         code === '57P01' ||
         code === '57P02' ||
         code === '57P03' ||
+        code === '57P04' ||
         code === '08000' ||
         code === '08001' ||
         code === '08003' ||

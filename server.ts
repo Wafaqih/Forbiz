@@ -26,6 +26,7 @@ import {
 } from './src/db/billing.ts';
 import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import { createAppRoutes } from './src/routes/appRoutes.ts';
+import { isTransientDbError } from './src/db/errors.ts';
 import { db } from './src/db/index.ts';
 import { takeItemLists, forms, liveSheetShares, teamInvites } from './src/db/schema.ts';
 import { eq, or } from 'drizzle-orm';
@@ -645,6 +646,17 @@ async function startServer(): Promise<void> {
 
       res.json(serializeEntitlement(sub, transactions));
     } catch (error) {
+      if (isTransientDbError(error)) {
+        console.warn(
+          'Transient DB error in GET /api/billing/me:',
+          error instanceof Error ? error.message : error,
+        );
+        res.status(503).json({
+          error: 'Koneksi database sedang disiapkan. Silakan coba sesaat lagi.',
+          code: 'DB_UNAVAILABLE',
+        });
+        return;
+      }
       console.error('Error in GET /api/billing/me:', error);
       res.status(500).json({
         error:
@@ -688,6 +700,17 @@ async function startServer(): Promise<void> {
 
         res.json(result);
       } catch (error) {
+        if (isTransientDbError(error)) {
+          console.warn(
+            'Transient DB error in POST /api/billing/forms/check-and-increment:',
+            error instanceof Error ? error.message : error,
+          );
+          res.status(503).json({
+            error: 'Koneksi database sedang disiapkan. Silakan coba sesaat lagi.',
+            code: 'DB_UNAVAILABLE',
+          });
+          return;
+        }
         console.error('Error in POST /api/billing/forms/check-and-increment:', error);
         res.status(500).json({
           error:
@@ -860,6 +883,17 @@ async function startServer(): Promise<void> {
 
         res.json(serializeTransaction(updated));
       } catch (error) {
+        if (isTransientDbError(error)) {
+          console.warn(
+            'Transient DB error in POST /api/billing/checkout:',
+            error instanceof Error ? error.message : error,
+          );
+          res.status(503).json({
+            error: 'Koneksi database sedang disiapkan. Silakan coba sesaat lagi.',
+            code: 'DB_UNAVAILABLE',
+          });
+          return;
+        }
         console.error('Error in POST /api/billing/checkout:', error);
         res.status(500).json({
           error:
@@ -925,6 +959,17 @@ async function startServer(): Promise<void> {
           entitlement: serializeEntitlement(sub, transactions),
         });
       } catch (error) {
+        if (isTransientDbError(error)) {
+          console.warn(
+            'Transient DB error in GET /api/billing/status/:id:',
+            error instanceof Error ? error.message : error,
+          );
+          res.status(503).json({
+            error: 'Koneksi database sedang disiapkan. Silakan coba sesaat lagi.',
+            code: 'DB_UNAVAILABLE',
+          });
+          return;
+        }
         console.error('Error in GET /api/billing/status/:id:', error);
         res.status(500).json({
           error:

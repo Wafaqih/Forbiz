@@ -5,7 +5,9 @@ import {
   isAppHttpError,
   isSafeId,
   isSafeToken,
+  logDbError,
   sanitizeExternalUrl,
+  withDbRetry,
 } from './errors.ts';
 import { db } from './index.ts';
 import { createNotificationDb } from './notifications.ts';
@@ -71,7 +73,7 @@ export async function getUserByUid(uid: string) {
     const rows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
     return rows[0] ? serializeUser(rows[0]) : null;
   } catch (error) {
-    console.error('Database query failed in getUserByUid:', error);
+    logDbError('getUserByUid', error);
     throw new Error('Gagal memuat profil pengguna.', { cause: error });
   }
 }
@@ -102,30 +104,32 @@ export async function createUserProfileDb(input: {
   const isPermAgency = isPermanentAgencyEmail(cleanEmail);
 
   try {
-    await db
-      .insert(users)
-      .values({
-        uid: input.uid,
-        name: cleanName,
-        email: cleanEmail,
-        photoUrl: cleanPhoto,
-        accountType: isPermAgency ? 'creator' : 'standard',
-        upgradedAt: isPermAgency ? now : null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoNothing({ target: users.uid });
+    const rows = await withDbRetry(async () => {
+      await db
+        .insert(users)
+        .values({
+          uid: input.uid,
+          name: cleanName,
+          email: cleanEmail,
+          photoUrl: cleanPhoto,
+          accountType: isPermAgency ? 'creator' : 'standard',
+          upgradedAt: isPermAgency ? now : null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing({ target: users.uid });
 
-    const rows = await db
-      .select()
-      .from(users)
-      .where(eq(users.uid, input.uid))
-      .limit(1);
+      return db
+        .select()
+        .from(users)
+        .where(eq(users.uid, input.uid))
+        .limit(1);
+    });
 
     return rows[0] ? serializeUser(rows[0]) : null;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in createUserProfileDb:', error);
+    logDbError('createUserProfileDb', error);
     throw new Error('Gagal membuat profil pengguna.', { cause: error });
   }
 }
@@ -174,7 +178,7 @@ export async function updateUserProfileNameDb(uid: string, rawName: string) {
     return serializeUser(updatedUser);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateUserProfileNameDb:', error);
+    logDbError('updateUserProfileNameDb', error);
     throw new Error('Gagal memperbarui nama tampilan.', { cause: error });
   }
 }
@@ -203,7 +207,7 @@ export async function updateUserAccountTypeDb(uid: string, rawType: unknown) {
     return serializeUser(updated[0]);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateUserAccountTypeDb:', error);
+    logDbError('updateUserAccountTypeDb', error);
     throw new Error('Gagal memperbarui tipe akun.', { cause: error });
   }
 }
@@ -304,7 +308,7 @@ export async function getPaymentInfoForViewerDb(viewerUid: string, targetUid: st
     return serialized;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getPaymentInfoForViewerDb:', error);
+    logDbError('getPaymentInfoForViewerDb', error);
     throw new Error('Gagal memuat informasi pembayaran.', { cause: error });
   }
 }
@@ -364,7 +368,7 @@ export async function listMyPaymentMethodsDb(uid: string) {
       .orderBy(asc(paymentMethods.createdAt));
     return rows.map(serializePaymentMethod);
   } catch (error) {
-    console.error('Database query failed in listMyPaymentMethodsDb:', error);
+    logDbError('listMyPaymentMethodsDb', error);
     throw new Error('Gagal memuat daftar metode pembayaran.', { cause: error });
   }
 }
@@ -636,7 +640,7 @@ export async function listSocialAccountsDb(uid: string) {
       .orderBy(desc(socialAccounts.createdAt));
     return rows.map(serializeSocialAccount);
   } catch (error) {
-    console.error('Database query failed in listSocialAccountsDb:', error);
+    logDbError('listSocialAccountsDb', error);
     throw new Error('Gagal memuat daftar akun media sosial.', { cause: error });
   }
 }
@@ -1241,7 +1245,7 @@ export async function listSentTeamInvitesDb(inviterId: string) {
       .orderBy(desc(teamInvites.createdAt));
     return rows.map(serializeTeamInvite);
   } catch (error) {
-    console.error('Database query failed in listSentTeamInvitesDb:', error);
+    logDbError('listSentTeamInvitesDb', error);
     throw new Error('Gagal memuat daftar undangan terkirim.', { cause: error });
   }
 }
@@ -1263,7 +1267,7 @@ export async function listIncomingTeamInvitesDb(email: string) {
       .orderBy(desc(teamInvites.createdAt));
     return rows.map(serializeTeamInvite);
   } catch (error) {
-    console.error('Database query failed in listIncomingTeamInvitesDb:', error);
+    logDbError('listIncomingTeamInvitesDb', error);
     throw new Error('Gagal memuat undangan masuk.', { cause: error });
   }
 }
@@ -1283,7 +1287,7 @@ export async function listMyTeamConnectionsDb(inviterId: string) {
       .map(serializeTeamConnection)
       .sort((a, b) => a.teamName.localeCompare(b.teamName, 'id'));
   } catch (error) {
-    console.error('Database query failed in listMyTeamConnectionsDb:', error);
+    logDbError('listMyTeamConnectionsDb', error);
     throw new Error('Gagal memuat daftar koneksi tim.', { cause: error });
   }
 }
@@ -1302,7 +1306,7 @@ export async function listJoinedTeamConnectionsDb(memberId: string) {
       .orderBy(desc(teamConnections.createdAt));
     return rows.map(serializeTeamConnection);
   } catch (error) {
-    console.error('Database query failed in listJoinedTeamConnectionsDb:', error);
+    logDbError('listJoinedTeamConnectionsDb', error);
     throw new Error('Gagal memuat daftar tim yang diikuti.', { cause: error });
   }
 }
