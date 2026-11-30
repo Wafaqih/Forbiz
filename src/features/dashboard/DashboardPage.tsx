@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowRight,
   Bell,
+  CheckCircle2,
   ChevronRight,
+  Circle,
   Clock,
-  CreditCard,
   ExternalLink,
   FileText,
   Layers,
   Loader2,
   Plus,
-  Share2,
   Sparkles,
   Target,
   Users,
@@ -22,6 +23,7 @@ import { AccountRoleBadge } from '@/src/components/AccountRoleBadge';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import { getNextUpgradeTier } from '@/src/config/plans';
 import { useAuth } from '@/src/features/auth/AuthContext';
+import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import { checkAndIncrementFormQuotaOnServer } from '@/src/services/billingService';
 import {
   subscribeUserForms,
@@ -289,7 +291,9 @@ export function DashboardPage() {
 
   // Additional data for new dashboard widgets
   const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null>(null);
+  const [paymentLoaded, setPaymentLoaded] = useState(false);
   const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
+  const [socialLoaded, setSocialLoaded] = useState(false);
   const [takeItemLists, setTakeItemLists] = useState<TakeItemList[]>([]);
   const [mySubmissionTargets, setMySubmissionTargets] = useState<SubmissionTargetRecord[]>([]);
   const [totalEarnings, setTotalEarnings] = useState<number>(0);
@@ -302,6 +306,49 @@ export function DashboardPage() {
   );
 
   const profileUid = profile?.uid ?? null;
+
+  const [completenessBannerDismissed, setCompletenessBannerDismissed] =
+    useState<boolean>(() => {
+      if (typeof window === 'undefined' || !profile?.uid) return false;
+      try {
+        return (
+          window.localStorage.getItem(
+            `forbiz:dismissed-account-completeness:${profile.uid}`,
+          ) === '1'
+        );
+      } catch {
+        return false;
+      }
+    });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !profileUid) {
+      setCompletenessBannerDismissed(false);
+      return;
+    }
+    try {
+      setCompletenessBannerDismissed(
+        window.localStorage.getItem(
+          `forbiz:dismissed-account-completeness:${profileUid}`,
+        ) === '1',
+      );
+    } catch {
+      setCompletenessBannerDismissed(false);
+    }
+  }, [profileUid]);
+
+  const handleDismissCompletenessBanner = () => {
+    setCompletenessBannerDismissed(true);
+    if (typeof window === 'undefined' || !profileUid) return;
+    try {
+      window.localStorage.setItem(
+        `forbiz:dismissed-account-completeness:${profileUid}`,
+        '1',
+      );
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const activeProgressEntries = useMemo(
     () => buildActiveProgressEntries(userForms),
@@ -324,7 +371,9 @@ export function DashboardPage() {
       setBatchGroupTitles({});
       setRecentSubmissions([]);
       setPaymentInfo(null);
+      setPaymentLoaded(false);
       setSocialAccounts([]);
+      setSocialLoaded(false);
       setTakeItemLists([]);
       setMySubmissionTargets([]);
       setTotalEarnings(0);
@@ -336,6 +385,8 @@ export function DashboardPage() {
 
     setFormsLoading(true);
     setSubmissionsLoading(true);
+    setPaymentLoaded(false);
+    setSocialLoaded(false);
 
     const unsubForms = subscribeUserForms(
       profileUid,
@@ -356,10 +407,12 @@ export function DashboardPage() {
 
     const unsubPayment = subscribeMyPaymentInfo(profileUid, (info) => {
       setPaymentInfo(info);
+      setPaymentLoaded(true);
     });
 
     const unsubSocial = subscribeSocialAccounts(profileUid, (accs) => {
       setSocialAccounts(accs);
+      setSocialLoaded(true);
     });
 
     const unsubTakeLists = subscribeUserTakeItemLists(profileUid, (lists) => {
@@ -387,7 +440,7 @@ export function DashboardPage() {
   }, [profileUid]);
 
   useEffect(() => {
-    if (!activeGroupIdsKey) return;
+    if (!profileUid || !activeGroupIdsKey) return;
     const groupIds = activeGroupIdsKey.split(',').filter(Boolean);
     const unsubs = groupIds.map((groupId) =>
       subscribeBatchGroup(groupId, (group) => {
@@ -403,7 +456,7 @@ export function DashboardPage() {
     return () => {
       unsubs.forEach((unsub) => unsub());
     };
-  }, [activeGroupIdsKey]);
+  }, [activeGroupIdsKey, profileUid]);
 
   const handleRequestNotification = async () => {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
@@ -462,13 +515,102 @@ export function DashboardPage() {
     await executeCreateForm(profile);
   };
 
-  const isPaymentMissing =
-    Boolean(profile) && (!paymentInfo || !paymentInfo.accountNumber?.trim());
-  const isSocialMissing = Boolean(profile) && socialAccounts.length === 0;
+  const isIdentityComplete = Boolean(
+    profile?.name?.trim() && profile?.username?.trim(),
+  );
+  const isSecurityComplete = Boolean(
+    profile?.hasPassword || profile?.hasGoogleLinked,
+  );
+  const isEmailComplete = Boolean(profile?.email?.trim());
+  const isPaymentComplete = Boolean(
+    paymentInfo && paymentInfo.accountNumber?.trim(),
+  );
+  const isSocialComplete = socialAccounts.length > 0;
+  const accountCompletenessLoading =
+    Boolean(profile) && (!paymentLoaded || !socialLoaded);
+
+  const completenessSteps = useMemo(() => {
+    if (!profile) return [];
+
+    const securityDetail =
+      profile.hasPassword && profile.hasGoogleLinked
+        ? 'Password & Google aktif'
+        : profile.hasGoogleLinked
+          ? 'Google terhubung'
+          : profile.hasPassword
+            ? 'Password aktif'
+            : 'Belum diamankan';
+
+    return [
+      {
+        key: 'identity',
+        label: 'Profil & Username',
+        detail: `@${profile.username}`,
+        completed: isIdentityComplete,
+        priorityWarning: false,
+      },
+      {
+        key: 'security',
+        label: 'Keamanan Akun',
+        detail: securityDetail,
+        completed: isSecurityComplete,
+        priorityWarning: !isSecurityComplete,
+      },
+      {
+        key: 'email',
+        label: 'Email Aktif',
+        detail: isEmailComplete ? profile.email : 'Belum diisi',
+        completed: isEmailComplete,
+        priorityWarning: false,
+      },
+      {
+        key: 'payment',
+        label: 'Pembayaran',
+        detail: isPaymentComplete
+          ? paymentInfo?.providerName || 'Rekening tersimpan'
+          : 'Belum diisi',
+        completed: isPaymentComplete,
+        priorityWarning: false,
+      },
+      {
+        key: 'social',
+        label: 'Media Sosial',
+        detail: isSocialComplete
+          ? `${socialAccounts.length} akun terhubung`
+          : 'Belum ditambahkan',
+        completed: isSocialComplete,
+        priorityWarning: false,
+      },
+    ];
+  }, [
+    isEmailComplete,
+    isIdentityComplete,
+    isPaymentComplete,
+    isSecurityComplete,
+    isSocialComplete,
+    paymentInfo?.providerName,
+    profile,
+    socialAccounts.length,
+  ]);
+
+  const completedStepsCount = completenessSteps.filter((s) => s.completed).length;
+  const totalStepsCount = completenessSteps.length;
+  const accountCompletionPercent =
+    totalStepsCount > 0
+      ? Math.round((completedStepsCount / totalStepsCount) * 100)
+      : 0;
+  const isAccountComplete =
+    totalStepsCount > 0 && completedStepsCount === totalStepsCount;
+
+  const nextIncompletePath = !isSecurityComplete
+    ? '/account#keamanan'
+    : !isEmailComplete || !isPaymentComplete
+      ? '/account'
+      : '/account#sosial';
+
   const isNotifPromptNeeded = Boolean(profile) && notifPermission === 'default';
   const isUpgradeNeeded = Boolean(profile) && !entitlement.isActivePass;
-  const showSetupBanners =
-    isPaymentMissing || isSocialMissing || isNotifPromptNeeded || isUpgradeNeeded;
+  const showSetupBanners = isNotifPromptNeeded || isUpgradeNeeded;
 
   const visibleSubmissionTargets = useMemo(() => {
     const nonCancelled = mySubmissionTargets.filter((t) => t.status !== 'cancelled');
@@ -494,6 +636,50 @@ export function DashboardPage() {
     }
   };
 
+  if (!profile) {
+    return (
+      <div className="py-4 sm:py-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-7 space-y-5">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 leading-tight">
+                Kelola formulir, tugas tim, dan rekap dalam satu tempat.
+              </h1>
+              <p className="mt-3 text-base text-slate-600 leading-relaxed">
+                Mulai buat formulir, pantau pengisian secara langsung, atur target tim, hingga hitung rekap pembayaran tanpa proses pendaftaran yang rumit.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <FileText className="w-4 h-4 text-brand-600 shrink-0" />
+                  <span>Formulir &amp; Live Sheet</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Bagikan tautan formulir dan pantau respons yang masuk secara real-time.
+                </p>
+              </div>
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <Wallet className="w-4 h-4 text-brand-600 shrink-0" />
+                  <span>Rekap &amp; Pembayaran</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Hitung fee anggota atau partner dan bagikan rekap keuangan dengan rapi.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-5">
+            <AuthFormCard />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-8">
       {/* Greeting & Single Primary Action */}
@@ -501,14 +687,12 @@ export function DashboardPage() {
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Halo, {profile ? profile.name : 'Tamu'}
+              Halo, {profile.name}
             </h1>
-            {profile && (
-              <AccountRoleBadge
-                accountType={profile.accountType}
-                planTier={entitlement.effectiveTier}
-              />
-            )}
+            <AccountRoleBadge
+              accountType={profile.accountType}
+              planTier={entitlement.effectiveTier}
+            />
           </div>
           <p className="mt-1 text-sm text-slate-600">
             Ringkasan aktivitas, formulir, tugas, dan rekap keuangan Anda.
@@ -563,101 +747,203 @@ export function DashboardPage() {
         </button>
       </div>
 
-      {/* Ajakan Setup / Peningkatan (Banners for Payment, Social, Notif, Upgrade) */}
+      {/* Status Kelengkapan Akun */}
+      {!completenessBannerDismissed &&
+        (accountCompletenessLoading ? (
+          <section
+            aria-label="Status Kelengkapan Akun"
+            className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-2">
+                <div className="h-5 w-48 bg-slate-100 rounded animate-pulse" />
+                <div className="h-4 w-72 bg-slate-100 rounded animate-pulse" />
+              </div>
+              <div className="h-9 w-32 bg-slate-100 rounded-lg animate-pulse shrink-0" />
+            </div>
+            <div className="h-2 w-full bg-slate-100 rounded-full animate-pulse" />
+          </section>
+        ) : isAccountComplete ? (
+          <section
+            aria-label="Status Kelengkapan Akun"
+            className="relative bg-white border border-slate-200 rounded-xl px-6 py-4 pr-12 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+          >
+            <button
+              type="button"
+              onClick={handleDismissCompletenessBanner}
+              aria-label="Tutup banner kelengkapan akun"
+              title="Tutup"
+              className="absolute top-3 right-3 p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-2.5">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+              <h2 className="text-sm sm:text-base font-semibold text-slate-900">
+                Status Kelengkapan Akun
+              </h2>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <span className="text-sm font-mono tabular-nums font-semibold text-emerald-700">
+                {completedStepsCount}/{totalStepsCount} ({accountCompletionPercent}%)
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600">
+              Profil, keamanan, email, pembayaran, dan media sosial sudah lengkap.
+            </p>
+          </section>
+        ) : (
+          <section
+            aria-label="Status Kelengkapan Akun"
+            className="relative bg-white border border-slate-200 rounded-xl p-6 space-y-5"
+          >
+            <button
+              type="button"
+              onClick={handleDismissCompletenessBanner}
+              aria-label="Tutup banner kelengkapan akun"
+              title="Tutup"
+              className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pr-9">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <h2 className="text-base font-semibold text-slate-900">
+                    Status Kelengkapan Akun
+                  </h2>
+                <span aria-hidden="true" className="text-slate-300">
+                  ·
+                </span>
+                <span className="text-sm font-mono tabular-nums font-semibold text-brand-700">
+                  {completedStepsCount}/{totalStepsCount} ({accountCompletionPercent}%)
+                </span>
+              </div>
+              <p className="mt-1 text-sm text-slate-600">
+                {!isSecurityComplete
+                  ? 'Tambahkan password atau kaitkan Google agar akun aman dan bisa dibuka di perangkat lain.'
+                  : 'Lengkapi data akun Anda agar undangan tim dan pencairan fee berjalan lancar.'}
+              </p>
+            </div>
+
+            <Link
+              to={nextIncompletePath}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              <span>Lengkapi Akun</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+
+          <div
+            role="progressbar"
+            aria-label="Persentase kelengkapan akun"
+            aria-valuenow={accountCompletionPercent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-2 w-full bg-slate-100 rounded-full overflow-hidden"
+          >
+            <div
+              className="h-full bg-brand-600 rounded-full transition-all duration-300"
+              style={{ width: `${accountCompletionPercent}%` }}
+            />
+          </div>
+
+          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-x-4 gap-y-3 pt-4 border-t border-slate-100">
+            {completenessSteps.map((step) => (
+              <li key={step.key} className="flex items-start gap-2.5 min-w-0">
+                {step.completed ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                ) : step.priorityWarning ? (
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                ) : (
+                  <Circle className="w-4 h-4 text-slate-300 shrink-0 mt-0.5" />
+                )}
+                <div className="min-w-0">
+                  <div
+                    className={`text-sm font-medium leading-snug ${
+                      step.completed || step.priorityWarning
+                        ? 'text-slate-900'
+                        : 'text-slate-700'
+                    }`}
+                  >
+                    {step.label}
+                  </div>
+                  <div
+                    className={`text-xs mt-0.5 truncate ${
+                      step.priorityWarning
+                        ? 'text-amber-700 font-medium'
+                        : step.completed
+                          ? 'text-slate-500'
+                          : 'text-slate-400'
+                    }`}
+                    title={step.detail}
+                  >
+                    {step.detail}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+        ))}
+
+      {/* Ajakan Setup / Peningkatan (Notif & Upgrade) */}
       {showSetupBanners && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Payment Prompt */}
-        {isPaymentMissing && (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col justify-between">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-amber-800 font-semibold text-sm">
-                <CreditCard className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>Informasi Pembayaran</span>
+        <div
+          className={`grid grid-cols-1 ${
+            isNotifPromptNeeded && isUpgradeNeeded ? 'md:grid-cols-2' : ''
+          } gap-4`}
+        >
+          {/* Notification Prompt */}
+          {isNotifPromptNeeded && (
+            <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-blue-900 font-semibold text-sm">
+                  <Bell className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>Aktifkan Notifikasi</span>
+                </div>
+                <p className="text-xs sm:text-sm text-blue-700">
+                  Jangan lewatkan tugas atau pembaruan rekap penting dari tim.
+                </p>
               </div>
-              <p className="text-xs text-amber-700">
-                Lengkapi rekening bank atau e-wallet Anda untuk pencairan fee rekap.
-              </p>
+              <button
+                type="button"
+                onClick={() => void handleRequestNotification()}
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-blue-900 hover:text-blue-950 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>Izinkan Notifikasi</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
-            <Link
-              to="/account"
-              className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900 hover:text-amber-950"
-            >
-              <span>Isi Sekarang</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-        )}
+          )}
 
-        {/* Social Media Prompt */}
-        {isSocialMissing && (
-          <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4 flex flex-col justify-between">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-indigo-900 font-semibold text-sm">
-                <Share2 className="w-4 h-4 text-indigo-600 shrink-0" />
-                <span>Akun Media Sosial</span>
+          {/* Upgrade Tier Prompt */}
+          {isUpgradeNeeded && (
+            <div className="bg-purple-50 border border-purple-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 text-purple-900 font-semibold text-sm">
+                  <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
+                  <span>Upgrade Tier Akun</span>
+                </div>
+                <p className="text-xs sm:text-sm text-purple-700">
+                  Nikmati kuota tak terbatas dan fitur premium dengan Upgrade Pass.
+                </p>
               </div>
-              <p className="text-xs text-indigo-700">
-                Tambahkan akun sosial media Anda untuk kemudahan kolaborasi tim.
-              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpgradeReason('Tingkatkan produktivitas dengan fitur premium lengkap.');
+                  setUpgradeModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-purple-900 hover:text-purple-950 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>Lihat Pilihan Pass</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
-            <Link
-              to="/account"
-              className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-900 hover:text-indigo-950"
-            >
-              <span>Tambah Sosial Media</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-        )}
-
-        {/* Notification Prompt */}
-        {isNotifPromptNeeded && (
-          <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex flex-col justify-between">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-blue-900 font-semibold text-sm">
-                <Bell className="w-4 h-4 text-blue-600 shrink-0" />
-                <span>Aktifkan Notifikasi</span>
-              </div>
-              <p className="text-xs text-blue-700">
-                Jangan lewatkan tugas atau pembaruan rekap penting dari tim.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleRequestNotification()}
-              className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-blue-900 hover:text-blue-950 text-left cursor-pointer"
-            >
-              <span>Izinkan Notifikasi</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Upgrade Tier Prompt */}
-        {isUpgradeNeeded && (
-          <div className="bg-purple-50 border border-purple-200 rounded-xl p-4 flex flex-col justify-between">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 text-purple-900 font-semibold text-sm">
-                <Sparkles className="w-4 h-4 text-purple-600 shrink-0" />
-                <span>Upgrade Tier Akun</span>
-              </div>
-              <p className="text-xs text-purple-700">
-                Nikmati kuota tak terbatas dan fitur premium dengan Upgrade Pass.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setUpgradeReason('Tingkatkan produktivitas dengan fitur premium lengkap.');
-                setUpgradeModalOpen(true);
-              }}
-              className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-purple-900 hover:text-purple-950 text-left cursor-pointer"
-            >
-              <span>Lihat Pilihan Pass</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+          )}
         </div>
       )}
 
@@ -922,7 +1208,7 @@ export function DashboardPage() {
         <section className="bg-white border border-slate-200 rounded-xl p-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-semibold text-slate-900">
-              Formulir Terakhir Diisi & Sematan Jawaban
+              Formulir Terakhir Diisi
             </h2>
             <Link
               to="/submitted"

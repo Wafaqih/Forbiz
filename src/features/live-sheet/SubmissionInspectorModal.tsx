@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { ExternalLink, X } from 'lucide-react';
+import { ExternalLink, Lock, X } from 'lucide-react';
 import { SocialAccountConfirmModal } from '@/src/components/SocialAccountConfirmModal';
 import {
+  isSensitiveFileAnswer,
   isSocialMediaAnswer,
   isTeamChoiceAnswer,
   isUploadedFileAnswer,
 } from '@/src/services/liveSheetService';
-import type { SubmissionRecord } from '@/src/types/form';
+import type { SubmissionRecord, UploadedFileAnswer } from '@/src/types/form';
 import { formatFollowersCount } from '@/src/types/socialMedia';
 import { maskAccountHolder, type PaymentInfo } from '@/src/types/user';
 import {
@@ -19,12 +20,18 @@ import { formatIndonesianDateTime } from '@/src/utils/date';
 interface SubmissionInspectorModalProps {
   submission: SubmissionRecord | null;
   paymentInfoMap?: Record<string, PaymentInfo | null>;
+  onOpenSensitiveFile?: (
+    submission: SubmissionRecord,
+    questionId: string,
+    file: UploadedFileAnswer,
+  ) => void;
   onClose: () => void;
 }
 
 export function SubmissionInspectorModal({
   submission,
   paymentInfoMap,
+  onOpenSensitiveFile,
   onClose,
 }: SubmissionInspectorModalProps) {
   const [confirmSocial, setConfirmSocial] = useState<{
@@ -122,15 +129,37 @@ export function SubmissionInspectorModal({
                     ) : Array.isArray(answer) ? (
                       <p className="text-sm text-slate-900">{answer.join(', ')}</p>
                     ) : isUploadedFileAnswer(answer) ? (
-                      <a
-                        href={answer.downloadURL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"
-                      >
-                        <span>{answer.fileName}</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
+                      isSensitiveFileAnswer(answer) ? (
+                        onOpenSensitiveFile ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenSensitiveFile(submission, q.id, answer)
+                            }
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer"
+                          >
+                            <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                            <span>{answer.fileName} · Buka File</span>
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600">
+                            <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span>
+                              {answer.fileName} · Sensitif Content (Hanya Owner)
+                            </span>
+                          </span>
+                        )
+                      ) : (
+                        <a
+                          href={answer.downloadURL}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"
+                        >
+                          <span>{answer.fileName}</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )
                     ) : isTeamChoiceAnswer(answer) ? (
                       <div className="space-y-1">
                         <p className="text-sm font-medium text-slate-900">

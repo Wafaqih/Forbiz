@@ -4,11 +4,13 @@ import {
   AlertCircle,
   ArrowLeft,
   Check,
+  CheckCircle2,
   Clock,
   Copy,
   Layers,
   Loader2,
   RotateCcw,
+  X,
 } from 'lucide-react';
 import { LinkifiedText } from '@/src/components/LinkifiedText';
 import { useAuth } from '@/src/features/auth/AuthContext';
@@ -40,6 +42,7 @@ export function TakeItemPublicPage() {
     rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//')
       ? rawReturnTo
       : null;
+  const linkedFormId = safeReturnTo?.match(/^\/f\/([a-zA-Z0-9_-]+)/)?.[1] ?? null;
 
   const [list, setList] = useState<TakeItemList | null>(null);
   const [listLoaded, setListLoaded] = useState(false);
@@ -49,6 +52,10 @@ export function TakeItemPublicPage() {
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [takeFeedback, setTakeFeedback] = useState<{
+    message: string;
+    formId?: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!listId) return;
@@ -95,14 +102,32 @@ export function TakeItemPublicPage() {
   const executeTake = async (item: TakeItem, taker: UserProfile) => {
     if (!listId || busyItemId) return;
     setActionError(null);
+    setTakeFeedback(null);
     setBusyItemId(item.id);
     try {
-      await takeItemFromList({
+      const updatedTargets = await takeItemFromList({
         listId,
         itemId: item.id,
         userId: taker.uid,
         userName: taker.name,
+        formId: linkedFormId,
       });
+      if (updatedTargets.length > 0) {
+        const primary =
+          (linkedFormId
+            ? updatedTargets.find((t) => t.formId === linkedFormId)
+            : undefined) ?? updatedTargets[0];
+        const feedbackMessage =
+          primary.action === 'created'
+            ? `Item "${item.label}" berhasil diambil · Target pengisian "${primary.formTitle}" dibuat (${primary.targetQuantity}).`
+            : primary.action === 'incremented'
+              ? `Item "${item.label}" berhasil diambil · Target pengisian "${primary.formTitle}" bertambah menjadi ${primary.targetQuantity}.`
+              : `Item "${item.label}" berhasil diambil · Target pengisian "${primary.formTitle}" disesuaikan menjadi ${primary.targetQuantity}.`;
+        setTakeFeedback({
+          message: feedbackMessage,
+          formId: primary.formId,
+        });
+      }
     } catch (error) {
       setActionError(
         error instanceof Error
@@ -131,13 +156,27 @@ export function TakeItemPublicPage() {
   const handleRelease = async (item: TakeItem) => {
     if (!listId || !profile || busyItemId) return;
     setActionError(null);
+    setTakeFeedback(null);
     setBusyItemId(item.id);
     try {
-      await releaseTakeItem({
+      const updatedTargets = await releaseTakeItem({
         listId,
         itemId: item.id,
         userId: profile.uid,
       });
+      if (updatedTargets.length > 0) {
+        const primary =
+          (linkedFormId
+            ? updatedTargets.find((t) => t.formId === linkedFormId)
+            : undefined) ?? updatedTargets[0];
+        setTakeFeedback({
+          message:
+            primary.action === 'cancelled'
+              ? `Item "${item.label}" dilepas · Target pengisian "${primary.formTitle}" dibatalkan karena tidak ada item tersisa.`
+              : `Item "${item.label}" dilepas · Target pengisian "${primary.formTitle}" disesuaikan menjadi ${primary.targetQuantity}.`,
+          formId: primary.formId,
+        });
+      }
     } catch (error) {
       setActionError(
         error instanceof Error ? error.message : 'Gagal melepas item.',
@@ -254,6 +293,36 @@ export function TakeItemPublicPage() {
                 </span>
               </div>
             </div>
+
+            {takeFeedback && (
+              <div
+                role="status"
+                className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-900"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <CheckCircle2 className="w-4 h-4 mt-0.5 text-emerald-600 shrink-0" />
+                  <div className="space-y-1">
+                    <p>{takeFeedback.message}</p>
+                    {(safeReturnTo || takeFeedback.formId) && (
+                      <Link
+                        to={safeReturnTo ?? `/f/${takeFeedback.formId}`}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 underline underline-offset-2"
+                      >
+                        Lanjut Isi Formulir &rarr;
+                      </Link>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTakeFeedback(null)}
+                  aria-label="Tutup notifikasi"
+                  className="p-1 text-emerald-700 hover:text-emerald-900 rounded-md cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {actionError && (
               <div

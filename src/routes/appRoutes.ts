@@ -1,6 +1,11 @@
 import { Router, type Response } from 'express';
+import {
+  requireAuth,
+  resolveOptionalAuthUserFromRequest,
+  type AuthRequest,
+} from '../middleware/auth.ts';
+import { clearSessionCookie, setSessionCookie } from '../lib/authSession.ts';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { isAppHttpError, isTransientDbError } from '../db/errors.ts';
 import {
   importLegacyFirestoreDataDb,
@@ -8,8 +13,10 @@ import {
 } from '../db/legacyImport.ts';
 import {
   acceptTeamInviteDb,
+  activateTeamInviteLinkDb,
   addMyPaymentMethodDb,
   addSocialAccountDb,
+  authenticateWithIdentifierPasswordDb,
   createTeamInviteDb,
   createUserProfileDb,
   declineTeamInviteDb,
@@ -17,24 +24,37 @@ import {
   deleteMyPaymentMethodDb,
   deleteSocialAccountDb,
   deleteTeamInviteDb,
+  disableTeamInviteLinkDb,
   downgradePartnerToMemberDb,
   getPaymentInfoForViewerDb,
+  getPublicUserProfileDb,
   getTeamInviteByTokenDb,
   getUserByUid,
+  instantRegisterUserDb,
+  linkGoogleToAccountDb,
   listIncomingTeamInvitesDb,
   listJoinedTeamConnectionsDb,
   listMyPaymentMethodsDb,
   listMyTeamConnectionsDb,
   listSentTeamInvitesDb,
   listSocialAccountsDb,
+  loginOrRegisterWithGoogleDb,
+  promoteConnectionToPartnerDb,
+  regenerateTeamInviteLinkDb,
   removeTeamConnectionDb,
   revokeTeamInviteDb,
   saveMyPaymentInfoDb,
   selectDisplayedPaymentMethodDb,
+  setAccountPasswordDb,
   syncJoinedTeamConnectionsNameDb,
+  updateAccountEmailDb,
   updateMyPaymentMethodDb,
   updateSocialAccountDb,
   updateUserAccountTypeDb,
+  updateUserContactDb,
+  updateUserThemePreferenceDb,
+  updateUserVisibilityDb,
+  updateUsernameDb,
   updateUserProfileNameDb,
 } from '../db/usersAndTeams.ts';
 import {
@@ -49,18 +69,24 @@ import {
   getBatchGroupDb,
   getFormByIdDb,
   getFormPrivateFeeDb,
+  getFormSensitiveVaultMetaDb,
   getSubmissionByIdDb,
+  getSubmissionSensitiveFileForOwnerDb,
   getUserRevisionSubmissionForFormDb,
   listFormQuestionsDb,
   listFormSubmissionsDb,
+  listSensitiveFileAccessLogsDb,
   listUserFormsDb,
   listUserSubmissionsDb,
   publishFormDb,
+  recordSensitiveFileAccessLogDb,
   reorderFormQuestionsDb,
+  resetFormSensitiveVaultPasswordDb,
   resubmitRevisionDb,
   saveFormQuestionDb,
   setBatchGroupArchivedDb,
   setFormArchivedDb,
+  setFormSensitiveVaultPasswordDb,
   submitFormResponseDb,
   updateFormApprovementDb,
   updateFormMetadataDb,
@@ -70,6 +96,7 @@ import {
   updateFormTakeItemConfigDb,
   updateBatchGroupTitleDb,
   updateSubmissionApprovalDb,
+  verifyFormSensitiveVaultPasswordDb,
 } from '../db/formsAndSubmissions.ts';
 import {
   addTakeItemsDb,
@@ -135,9 +162,25 @@ import {
 import {
   checkStorageAndNotifyIfNeeded,
   collectStorageStatusSnapshot,
+  deleteCloudinaryAssetsForForm,
   deleteCloudinaryAssetsForSubmission,
   isStorageAlertRecipientEmail,
 } from '../lib/storageMonitor.ts';
+import {
+  checkUnlockRateLimit,
+  clearUnlockRateLimit,
+  createVaultUnlockToken,
+  deleteSensitiveFilesForForm,
+  deleteSensitiveFilesForSubmission,
+  readAndDecryptSensitiveFile,
+  recordUnlockFailure,
+  verifyVaultUnlockToken,
+} from '../lib/sensitiveVault.ts';
+import {
+  getMaintenanceStateDb,
+  isMaintenanceAdminEmail,
+  updateMaintenanceStateDb,
+} from '../db/maintenance.ts';
 import { broadcastTopics, registerSseClient } from '../realtime/sseHub.ts';
 
 function handleRouteError(res: Response, error: unknown, fallbackMessage: string) {
@@ -165,23 +208,7 @@ function handleRouteError(res: Response, error: unknown, fallbackMessage: string
 async function resolveOptionalAuthUser(
   req: AuthRequest,
 ): Promise<{ uid: string; email: string; name?: string } | null> {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return null;
-  }
-  const token = authHeader.slice('Bearer '.length).trim();
-  if (!token) return null;
-  try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    if (decoded.email_verified !== true) return null;
-    return {
-      uid: decoded.uid,
-      email: decoded.email ?? '',
-      name: typeof decoded.name === 'string' ? decoded.name : undefined,
-    };
-  } catch {
-    return null;
-  }
+  return resolveOptionalAuthUserFromRequest(req);
 }
 
 async function resolveOptionalAuthUid(req: AuthRequest): Promise<string | undefined> {
@@ -191,6 +218,105 @@ async function resolveOptionalAuthUid(req: AuthRequest): Promise<string | undefi
 
 export function createAppRoutes(): Router {
   const router = Router();
+
+  // ==========================================================================
+  // Auth & Session
+  // ==========================================================================
+  router.get('/auth/session', async (req: AuthRequest, res: Response) => {
+    try {
+      const authUser = await resolveOptionalAuthUser(req);
+      if (!authUser) {
+        res.json({ authenticated: false, profile: null });
+        return;
+      }
+      const profile = await getUserByUid(authUser.uid);
+      res.json({
+        authenticated: Boolean(profile),
+        profile: profile ?? null,
+      });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal memeriksa sesi akun.');
+    }
+  });
+
+  router.post('/auth/instant-register', async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await instantRegisterUserDb(
+        String(req.body?.name ?? req.body?.displayName ?? ''),
+      );
+      const sessionToken = setSessionCookie(
+        res,
+        req,
+        result.profile.uid,
+        result.tokenVersion,
+      );
+      res.json({ profile: result.profile, sessionToken });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal membuat akun baru.');
+    }
+  });
+
+  router.post('/auth/login', async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await authenticateWithIdentifierPasswordDb(
+        String(req.body?.identifier ?? ''),
+        String(req.body?.password ?? ''),
+      );
+      const sessionToken = setSessionCookie(
+        res,
+        req,
+        result.profile.uid,
+        result.tokenVersion,
+      );
+      res.json({ profile: result.profile, sessionToken });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal masuk ke akun.');
+    }
+  });
+
+  router.post('/auth/google', async (req: AuthRequest, res: Response) => {
+    try {
+      const idToken =
+        typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+      if (!idToken) {
+        res.status(400).json({ error: 'Token Google wajib disertakan.' });
+        return;
+      }
+
+      let decoded;
+      try {
+        decoded = await adminAuth.verifyIdToken(idToken);
+      } catch {
+        res.status(401).json({ error: 'Verifikasi akun Google gagal atau sesi telah kedaluwarsa.' });
+        return;
+      }
+
+      const result = await loginOrRegisterWithGoogleDb({
+        googleUid: decoded.uid,
+        email: decoded.email ?? '',
+        emailVerified: Boolean(decoded.email_verified),
+        name:
+          (typeof req.body?.displayName === 'string' && req.body.displayName.trim()) ||
+          (typeof decoded.name === 'string' ? decoded.name : ''),
+        photoURL: typeof decoded.picture === 'string' ? decoded.picture : '',
+      });
+
+      const sessionToken = setSessionCookie(
+        res,
+        req,
+        result.profile.uid,
+        result.tokenVersion,
+      );
+      res.json({ profile: result.profile, isNewUser: result.isNewUser, sessionToken });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal masuk dengan akun Google.');
+    }
+  });
+
+  router.post('/auth/logout', (req: AuthRequest, res: Response) => {
+    clearSessionCookie(res, req);
+    res.json({ ok: true });
+  });
 
   // ==========================================================================
   // Users
@@ -230,6 +356,74 @@ export function createAppRoutes(): Router {
     }
   });
 
+  router.patch('/users/me/username', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const profile = await updateUsernameDb(
+        req.user!.uid,
+        String(req.body?.username ?? ''),
+      );
+      res.json({ profile });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal memperbarui username.');
+    }
+  });
+
+  router.patch('/users/me/email', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const profile = await updateAccountEmailDb(
+        req.user!.uid,
+        String(req.body?.email ?? ''),
+      );
+      res.json({ profile });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal memperbarui alamat email.');
+    }
+  });
+
+  router.put('/users/me/password', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const result = await setAccountPasswordDb(req.user!.uid, req.body ?? {});
+      const sessionToken = setSessionCookie(
+        res,
+        req,
+        result.profile.uid,
+        result.tokenVersion,
+      );
+      res.json({ profile: result.profile, sessionToken });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal menyimpan password akun.');
+    }
+  });
+
+  router.post('/users/me/link-google', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const idToken =
+        typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+      if (!idToken) {
+        res.status(400).json({ error: 'Token Google wajib disertakan.' });
+        return;
+      }
+
+      let decoded;
+      try {
+        decoded = await adminAuth.verifyIdToken(idToken);
+      } catch {
+        res.status(401).json({ error: 'Verifikasi akun Google gagal atau sesi telah kedaluwarsa.' });
+        return;
+      }
+
+      const profile = await linkGoogleToAccountDb(req.user!.uid, {
+        googleUid: decoded.uid,
+        email: decoded.email ?? '',
+        emailVerified: Boolean(decoded.email_verified),
+        photoURL: typeof decoded.picture === 'string' ? decoded.picture : '',
+      });
+      res.json({ profile });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal mengaitkan akun Google.');
+    }
+  });
+
   router.patch(
     '/users/me/account-type',
     requireAuth,
@@ -242,6 +436,84 @@ export function createAppRoutes(): Router {
         res.json({ profile });
       } catch (error) {
         handleRouteError(res, error, 'Gagal memperbarui tipe akun.');
+      }
+    },
+  );
+
+  router.patch(
+    '/users/me/theme',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const profile = await updateUserThemePreferenceDb(
+          req.user!.uid,
+          req.body?.themePreference,
+        );
+        res.json({ profile });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menyimpan preferensi tema tampilan.');
+      }
+    },
+  );
+
+  router.patch(
+    '/users/me/contact',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const profile = await updateUserContactDb(req.user!.uid, {
+          whatsapp: req.body?.whatsapp,
+          telegram: req.body?.telegram,
+        });
+        res.json({ profile });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui informasi kontak.');
+      }
+    },
+  );
+
+  router.patch(
+    '/users/me/visibility',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const profile = await updateUserVisibilityDb(req.user!.uid, {
+          contactVisibility: req.body?.contactVisibility,
+          paymentVisibility: req.body?.paymentVisibility,
+        });
+        res.json({ profile });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui pengaturan visibilitas.');
+      }
+    },
+  );
+
+  router.get(
+    '/users/by-username/:username/public-profile',
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const viewerUid = await resolveOptionalAuthUid(req);
+        const profile = await getPublicUserProfileDb(viewerUid ?? null, {
+          username: String(req.params.username || ''),
+        });
+        res.json({ profile });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat profil pengguna.');
+      }
+    },
+  );
+
+  router.get(
+    '/users/:uid/public-profile',
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const viewerUid = await resolveOptionalAuthUid(req);
+        const profile = await getPublicUserProfileDb(viewerUid ?? null, {
+          uid: String(req.params.uid || ''),
+        });
+        res.json({ profile });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat profil pengguna.');
       }
     },
   );
@@ -276,11 +548,11 @@ export function createAppRoutes(): Router {
   // ==========================================================================
   router.get(
     '/payment-info/:uid',
-    requireAuth,
     async (req: AuthRequest, res: Response) => {
       try {
+        const viewerUid = await resolveOptionalAuthUid(req);
         const info = await getPaymentInfoForViewerDb(
-          req.user!.uid,
+          viewerUid ?? null,
           String(req.params.uid || ''),
         );
         res.json({ info });
@@ -471,12 +743,65 @@ export function createAppRoutes(): Router {
         teamLabel: req.body?.teamLabel,
         inviteMode: req.body?.inviteMode,
         targetEmail: req.body?.targetEmail,
+        targetIdentifier: req.body?.targetIdentifier,
       });
       res.json({ invite });
     } catch (error) {
       handleRouteError(res, error, 'Gagal membuat undangan tim.');
     }
   });
+
+  router.post(
+    '/team-invites/link/activate',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const invite = await activateTeamInviteLinkDb({
+          inviterId: req.user!.uid,
+          inviterName: String(req.body?.inviterName ?? req.user!.name ?? 'Kreator'),
+          inviterEmail: String(req.user!.email ?? ''),
+          relationType: req.body?.relationType,
+        });
+        res.json({ invite });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mengaktifkan tautan undangan.');
+      }
+    },
+  );
+
+  router.post(
+    '/team-invites/link/disable',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const invite = await disableTeamInviteLinkDb(
+          req.user!.uid,
+          req.body?.relationType,
+        );
+        res.json({ invite });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menonaktifkan tautan undangan.');
+      }
+    },
+  );
+
+  router.post(
+    '/team-invites/link/regenerate',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const invite = await regenerateTeamInviteLinkDb({
+          inviterId: req.user!.uid,
+          inviterName: String(req.body?.inviterName ?? req.user!.name ?? 'Kreator'),
+          inviterEmail: String(req.user!.email ?? ''),
+          relationType: req.body?.relationType,
+        });
+        res.json({ invite });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui tautan undangan.');
+      }
+    },
+  );
 
   router.get(
     '/team-invites/sent',
@@ -496,7 +821,10 @@ export function createAppRoutes(): Router {
     requireAuth,
     async (req: AuthRequest, res: Response) => {
       try {
-        const invites = await listIncomingTeamInvitesDb(String(req.user!.email ?? ''));
+        const invites = await listIncomingTeamInvitesDb(
+          String(req.user!.email ?? ''),
+          req.user!.uid,
+        );
         res.json({ invites });
       } catch (error) {
         handleRouteError(res, error, 'Gagal memuat undangan masuk.');
@@ -555,6 +883,7 @@ export function createAppRoutes(): Router {
         await declineTeamInviteDb(
           String(req.params.inviteId || ''),
           String(req.user!.email ?? ''),
+          req.user!.uid,
         );
         res.json({ ok: true });
       } catch (error) {
@@ -572,6 +901,7 @@ export function createAppRoutes(): Router {
           String(req.params.inviteId || ''),
           req.user!.uid,
           String(req.user!.email ?? ''),
+          typeof req.body?.inviteToken === 'string' ? req.body.inviteToken : undefined,
         );
         res.json({ ok: true });
       } catch (error) {
@@ -619,6 +949,23 @@ export function createAppRoutes(): Router {
         res.json({ ok: true });
       } catch (error) {
         handleRouteError(res, error, 'Gagal menyinkronkan nama tim.');
+      }
+    },
+  );
+
+  router.post(
+    '/team-connections/:connectionId/promote',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const invite = await promoteConnectionToPartnerDb(
+          String(req.params.connectionId || ''),
+          req.user!.uid,
+          String(req.user!.email ?? ''),
+        );
+        res.json({ invite });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mengirim konfirmasi Partner/Tim.');
       }
     },
   );
@@ -821,7 +1168,12 @@ export function createAppRoutes(): Router {
               ? req.body.takeItemListTitle
               : null,
         });
-        broadcastTopics(`form:${formId}`, `forms:mine:${req.user!.uid}`);
+        broadcastTopics(
+          `form:${formId}`,
+          `forms:mine:${req.user!.uid}`,
+          `submission-targets:form:${formId}`,
+          `shared-submission-targets:${formId}`,
+        );
         res.json({ ok: true });
       } catch (error) {
         handleRouteError(res, error, 'Gagal memperbarui daftar item formulir.');
@@ -869,7 +1221,12 @@ export function createAppRoutes(): Router {
       try {
         const formId = String(req.params.formId || '');
         const batchGroupId = await publishFormDb(formId, req.user!.uid);
-        const topics = [`form:${formId}`, `forms:mine:${req.user!.uid}`];
+        const topics = [
+          `form:${formId}`,
+          `forms:mine:${req.user!.uid}`,
+          `submission-targets:form:${formId}`,
+          `shared-submission-targets:${formId}`,
+        ];
         if (batchGroupId) {
           topics.push(`batch-group:${batchGroupId}`);
         }
@@ -932,9 +1289,231 @@ export function createAppRoutes(): Router {
           `batch-group:${formId}`,
           `forms:mine:${req.user!.uid}`,
         );
+        void deleteCloudinaryAssetsForForm(formId);
+        void deleteSensitiveFilesForForm(formId);
         res.json({ ok: true });
       } catch (error) {
         handleRouteError(res, error, 'Gagal menghapus formulir.');
+      }
+    },
+  );
+
+  // ==========================================================================
+  // Sensitif File Vault (Owner-Only)
+  // ==========================================================================
+  router.put(
+    '/forms/:formId/sensitive-vault/password',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const ipAddress =
+          req.ip || req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || '';
+        const userAgent = req.headers['user-agent']?.toString() || '';
+        const result = await setFormSensitiveVaultPasswordDb(
+          formId,
+          req.user!.uid,
+          String(req.body?.newPassword ?? ''),
+          typeof req.body?.currentPassword === 'string'
+            ? req.body.currentPassword
+            : undefined,
+          {
+            email: req.user!.email ?? '',
+            ipAddress,
+            userAgent,
+          },
+        );
+        const topics = [`form:${formId}`, `forms:mine:${req.user!.uid}`];
+        if (result.batchGroupId) {
+          topics.push(`batch-group:${result.batchGroupId}`);
+        }
+        broadcastTopics(...topics);
+        res.json({
+          hasSensitiveVaultPassword: result.hasSensitiveVaultPassword,
+          sensitiveVaultUpdatedAt: result.sensitiveVaultUpdatedAt,
+        });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menyimpan password brankas.');
+      }
+    },
+  );
+
+  router.post(
+    '/forms/:formId/sensitive-vault/reset',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const ipAddress =
+          req.ip || req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || '';
+        const userAgent = req.headers['user-agent']?.toString() || '';
+        const result = await resetFormSensitiveVaultPasswordDb(
+          formId,
+          req.user!.uid,
+          String(req.body?.newPassword ?? ''),
+          String(req.body?.confirmEmail ?? ''),
+          req.user!.email ?? '',
+          { ipAddress, userAgent },
+        );
+        clearUnlockRateLimit(req.user!.uid, formId);
+        const topics = [`form:${formId}`, `forms:mine:${req.user!.uid}`];
+        if (result.batchGroupId) {
+          topics.push(`batch-group:${result.batchGroupId}`);
+        }
+        broadcastTopics(...topics);
+        res.json({
+          hasSensitiveVaultPassword: result.hasSensitiveVaultPassword,
+          sensitiveVaultUpdatedAt: result.sensitiveVaultUpdatedAt,
+        });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mereset password brankas.');
+      }
+    },
+  );
+
+  router.post(
+    '/forms/:formId/sensitive-vault/unlock',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const ownerId = req.user!.uid;
+        const rate = checkUnlockRateLimit(ownerId, formId);
+        if (!rate.allowed) {
+          const minutes = Math.ceil(rate.retryAfterSeconds / 60);
+          res.status(429).json({
+            error: `Terlalu banyak percobaan salah. Coba lagi dalam ${minutes} menit.`,
+            retryAfterSeconds: rate.retryAfterSeconds,
+          });
+          return;
+        }
+
+        const check = await verifyFormSensitiveVaultPasswordDb(
+          formId,
+          ownerId,
+          String(req.body?.password ?? ''),
+        );
+        const ipAddress =
+          req.ip || req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || '';
+        const userAgent = req.headers['user-agent']?.toString() || '';
+
+        if (!check.valid) {
+          const failure = recordUnlockFailure(ownerId, formId);
+          void recordSensitiveFileAccessLogDb({
+            formId,
+            actorUid: ownerId,
+            actorEmail: req.user!.email ?? '',
+            action: 'unlock_failed',
+            ipAddress,
+            userAgent,
+          });
+          res.status(failure.lockedUntil ? 429 : 403).json({
+            error: failure.lockedUntil
+              ? 'Terlalu banyak percobaan salah. Brankas dikunci sementara selama 15 menit.'
+              : `Password brankas salah. Sisa percobaan: ${failure.remainingAttempts}.`,
+            remainingAttempts: failure.remainingAttempts,
+          });
+          return;
+        }
+
+        clearUnlockRateLimit(ownerId, formId);
+        const { token, expiresAt } = createVaultUnlockToken({
+          formId,
+          ownerId,
+          vaultVersion: check.vaultVersion,
+        });
+        res.json({
+          unlockToken: token,
+          expiresAt,
+          expiresInSeconds: 900,
+        });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal membuka brankas sensitif.');
+      }
+    },
+  );
+
+  router.get(
+    '/forms/:formId/sensitive-vault/logs',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const logs = await listSensitiveFileAccessLogsDb(formId, req.user!.uid, 50);
+        res.json({ logs });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat log akses brankas.');
+      }
+    },
+  );
+
+  router.post(
+    '/forms/:formId/sensitive-files/access',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const ownerId = req.user!.uid;
+        const unlockToken = String(req.headers['x-vault-unlock-token'] ?? '').trim();
+        const meta = await getFormSensitiveVaultMetaDb(formId, ownerId);
+        if (!meta.hasPassword) {
+          res.status(400).json({ error: 'Password brankas belum diatur.' });
+          return;
+        }
+
+        const verified = verifyVaultUnlockToken(unlockToken, {
+          formId,
+          ownerId,
+          vaultVersion: meta.vaultVersion,
+        });
+        if (!verified.valid) {
+          res.status(401).json({
+            error: verified.reason || 'Sesi brankas telah berakhir. Masukkan password kembali.',
+            code: 'VAULT_LOCKED',
+          });
+          return;
+        }
+
+        const submissionId = String(req.body?.submissionId ?? '');
+        const questionId = String(req.body?.questionId ?? '');
+        const mode = req.body?.mode === 'download' ? 'download' : 'view';
+
+        const fileMeta = await getSubmissionSensitiveFileForOwnerDb(
+          formId,
+          submissionId,
+          questionId,
+          ownerId,
+        );
+        const plaintext = await readAndDecryptSensitiveFile(fileMeta.storagePath);
+
+        const ipAddress =
+          req.ip || req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || '';
+        const userAgent = req.headers['user-agent']?.toString() || '';
+
+        void recordSensitiveFileAccessLogDb({
+          formId,
+          submissionId,
+          questionId,
+          fileName: fileMeta.fileName,
+          actorUid: ownerId,
+          actorEmail: req.user!.email ?? '',
+          action: mode,
+          ipAddress,
+          userAgent,
+        });
+
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('X-File-Name', encodeURIComponent(fileMeta.fileName));
+        res.setHeader('Content-Type', fileMeta.contentType || 'application/octet-stream');
+        res.setHeader(
+          'Content-Disposition',
+          `${mode === 'download' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(fileMeta.fileName)}`,
+        );
+        res.send(plaintext);
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal membuka sensitif content.');
       }
     },
   );
@@ -1324,6 +1903,11 @@ export function createAppRoutes(): Router {
             submissionId,
             deleted.storagePaths,
           );
+          void deleteSensitiveFilesForSubmission(
+            deleted.formId,
+            submissionId,
+            deleted.storagePaths,
+          );
         }
         res.json({ ok: true });
       } catch (error) {
@@ -1589,13 +2173,24 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const listId = String(req.params.listId || '');
-        await deleteTakeItemDb(
+        const result = await deleteTakeItemDb(
           listId,
           req.user!.uid,
           String(req.params.itemId || ''),
         );
-        broadcastTopics(`take-item:${listId}:items`);
-        res.json({ ok: true });
+        const targetTopics =
+          result.updatedTargets.length > 0 && result.affectedUserId
+            ? [
+                ...result.updatedTargets.flatMap((t) => [
+                  `submission-targets:form:${t.formId}`,
+                  `shared-submission-targets:${t.formId}`,
+                  `my-submission-target:${t.formId}:${result.affectedUserId}`,
+                ]),
+                `submission-targets:mine:${result.affectedUserId}`,
+              ]
+            : [];
+        broadcastTopics(`take-item:${listId}:items`, ...targetTopics);
+        res.json({ ok: true, updatedTargets: result.updatedTargets });
       } catch (error) {
         handleRouteError(res, error, 'Gagal menghapus item.');
       }
@@ -1608,13 +2203,24 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const listId = String(req.params.listId || '');
-        await ownerReleaseTakeItemDb(
+        const result = await ownerReleaseTakeItemDb(
           listId,
           req.user!.uid,
           String(req.params.itemId || ''),
         );
-        broadcastTopics(`take-item:${listId}:items`);
-        res.json({ ok: true });
+        const targetTopics =
+          result.updatedTargets.length > 0 && result.releasedUserId
+            ? [
+                ...result.updatedTargets.flatMap((t) => [
+                  `submission-targets:form:${t.formId}`,
+                  `shared-submission-targets:${t.formId}`,
+                  `my-submission-target:${t.formId}:${result.releasedUserId}`,
+                ]),
+                `submission-targets:mine:${result.releasedUserId}`,
+              ]
+            : [];
+        broadcastTopics(`take-item:${listId}:items`, ...targetTopics);
+        res.json({ ok: true, updatedTargets: result.updatedTargets });
       } catch (error) {
         handleRouteError(res, error, 'Gagal melepas item.');
       }
@@ -1627,14 +2233,27 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const listId = String(req.params.listId || '');
-        await takeItemFromListDb({
+        const formId =
+          typeof req.body?.formId === 'string' && req.body.formId.trim()
+            ? req.body.formId.trim()
+            : null;
+        const result = await takeItemFromListDb({
           listId,
           itemId: String(req.params.itemId || ''),
           userId: req.user!.uid,
           userName: String(req.body?.userName ?? req.user!.name ?? 'Pengguna'),
+          formId,
         });
-        broadcastTopics(`take-item:${listId}:items`);
-        res.json({ ok: true });
+        const targetTopics = result.updatedTargets.flatMap((t) => [
+          `submission-targets:form:${t.formId}`,
+          `shared-submission-targets:${t.formId}`,
+          `my-submission-target:${t.formId}:${req.user!.uid}`,
+        ]);
+        if (result.updatedTargets.length > 0) {
+          targetTopics.push(`submission-targets:mine:${req.user!.uid}`);
+        }
+        broadcastTopics(`take-item:${listId}:items`, ...targetTopics);
+        res.json({ ok: true, updatedTargets: result.updatedTargets });
       } catch (error) {
         handleRouteError(res, error, 'Gagal mengambil item.');
       }
@@ -1647,13 +2266,21 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const listId = String(req.params.listId || '');
-        await releaseTakeItemDb({
+        const result = await releaseTakeItemDb({
           listId,
           itemId: String(req.params.itemId || ''),
           userId: req.user!.uid,
         });
-        broadcastTopics(`take-item:${listId}:items`);
-        res.json({ ok: true });
+        const targetTopics = result.updatedTargets.flatMap((t) => [
+          `submission-targets:form:${t.formId}`,
+          `shared-submission-targets:${t.formId}`,
+          `my-submission-target:${t.formId}:${req.user!.uid}`,
+        ]);
+        if (result.updatedTargets.length > 0) {
+          targetTopics.push(`submission-targets:mine:${req.user!.uid}`);
+        }
+        broadcastTopics(`take-item:${listId}:items`, ...targetTopics);
+        res.json({ ok: true, updatedTargets: result.updatedTargets });
       } catch (error) {
         handleRouteError(res, error, 'Gagal melepas item.');
       }
@@ -2292,6 +2919,43 @@ export function createAppRoutes(): Router {
         });
       } catch (error) {
         handleRouteError(res, error, 'Gagal menjalankan pemeriksaan penyimpanan.');
+      }
+    },
+  );
+
+  // ==========================================================================
+  // System Maintenance Mode (Public Status + Admin Control)
+  // ==========================================================================
+  router.get('/maintenance/status', async (_req: AuthRequest, res: Response) => {
+    try {
+      const status = await getMaintenanceStateDb();
+      res.json({ status });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal memeriksa status pemeliharaan.');
+    }
+  });
+
+  router.post(
+    '/admin/maintenance',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        if (!isMaintenanceAdminEmail(req.user?.email)) {
+          res.status(403).json({
+            error: 'Hanya akun admin yang dapat mengatur mode pemeliharaan.',
+          });
+          return;
+        }
+        const status = await updateMaintenanceStateDb({
+          action: req.body?.action,
+          actorEmail: String(req.user?.email ?? ''),
+          durationMinutes: req.body?.durationMinutes ?? 15,
+          message: req.body?.message,
+        });
+        broadcastTopics('system:maintenance');
+        res.json({ status });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui mode pemeliharaan.');
       }
     },
   );

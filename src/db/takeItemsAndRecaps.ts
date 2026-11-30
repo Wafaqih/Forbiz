@@ -10,6 +10,8 @@ import {
 } from './errors.ts';
 import {
   enrichBatchGroupWithStatuses,
+  getSensitiveQuestionIdsForFormDb,
+  maskSensitiveAnswersMap,
   serializeFormQuestion,
   serializeFormSummary,
   serializeSubmission,
@@ -20,6 +22,13 @@ import {
   createNotificationDb,
   createNotificationsBatchDb,
 } from './notifications.ts';
+import {
+  incrementOrCreateSubmissionTargetFromTakeItemTx,
+  notifySubmissionTargetOutcome,
+  syncTakeItemUserTargetsOnListChangeTx,
+  type TakeItemTargetUpdateSummary,
+  type TargetProgressOutcome,
+} from './submissionTargets.ts';
 import {
   batchGroups,
   earningsLedger,
@@ -331,15 +340,68 @@ export async function deleteTakeItemDb(
   listId: string,
   ownerId: string,
   itemId: string,
-) {
+): Promise<{
+  affectedUserId: string | null;
+  updatedTargets: TakeItemTargetUpdateSummary[];
+}> {
   if (!isSafeId(itemId)) {
     throw new AppHttpError(400, 'ID item tidak valid.');
   }
   try {
     await assertTakeItemListOwner(listId, ownerId);
-    await db
-      .delete(takeItems)
-      .where(and(eq(takeItems.id, itemId), eq(takeItems.listId, listId)));
+
+    const txResult = await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select()
+        .from(takeItems)
+        .where(and(eq(takeItems.id, itemId), eq(takeItems.listId, listId)))
+        .for('update');
+      const existingItem = existingRows[0];
+      if (!existingItem) {
+        return {
+          affectedUserId: null,
+          updatedTargets: [] as TakeItemTargetUpdateSummary[],
+          outcomes: [] as TargetProgressOutcome[],
+        };
+      }
+
+      await tx
+        .delete(takeItems)
+        .where(and(eq(takeItems.id, itemId), eq(takeItems.listId, listId)));
+
+      if (
+        existingItem.takenBy &&
+        (existingItem.status === 'reserved' || existingItem.status === 'claimed')
+      ) {
+        const synced = await syncTakeItemUserTargetsOnListChangeTx(tx, {
+          listId,
+          itemLabel: existingItem.label,
+          userId: existingItem.takenBy,
+          userName: existingItem.takenByName,
+          changeType: 'delete',
+        });
+        return {
+          affectedUserId: existingItem.takenBy,
+          updatedTargets: synced.updatedTargets,
+          outcomes: synced.outcomes,
+        };
+      }
+
+      return {
+        affectedUserId: null,
+        updatedTargets: [] as TakeItemTargetUpdateSummary[],
+        outcomes: [] as TargetProgressOutcome[],
+      };
+    });
+
+    await Promise.all(
+      txResult.outcomes.map((outcome) => notifySubmissionTargetOutcome(outcome)),
+    );
+
+    return {
+      affectedUserId: txResult.affectedUserId,
+      updatedTargets: txResult.updatedTargets,
+    };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     console.error('Database query failed in deleteTakeItemDb:', error);
@@ -351,30 +413,74 @@ export async function ownerReleaseTakeItemDb(
   listId: string,
   ownerId: string,
   itemId: string,
-) {
+): Promise<{
+  releasedUserId: string | null;
+  updatedTargets: TakeItemTargetUpdateSummary[];
+}> {
   if (!isSafeId(itemId)) {
     throw new AppHttpError(400, 'ID item tidak valid.');
   }
   try {
     const list = await assertTakeItemListOwner(listId, ownerId);
-    const existingRows = await db
-      .select()
-      .from(takeItems)
-      .where(and(eq(takeItems.id, itemId), eq(takeItems.listId, listId)))
-      .limit(1);
 
-    const existingItem = existingRows[0];
-    await db
-      .update(takeItems)
-      .set({
-        status: 'available',
-        takenBy: null,
-        takenByName: null,
-        takenUntil: null,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(takeItems.id, itemId), eq(takeItems.listId, listId)));
+    const txResult = await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select()
+        .from(takeItems)
+        .where(and(eq(takeItems.id, itemId), eq(takeItems.listId, listId)))
+        .for('update');
+      const existingItem = existingRows[0];
+      if (!existingItem) {
+        return {
+          existingItem: null,
+          updatedTargets: [] as TakeItemTargetUpdateSummary[],
+          outcomes: [] as TargetProgressOutcome[],
+        };
+      }
 
+      const now = new Date();
+      await tx
+        .update(takeItems)
+        .set({
+          status: 'available',
+          takenBy: null,
+          takenByName: null,
+          takenUntil: null,
+          updatedAt: now,
+        })
+        .where(and(eq(takeItems.id, itemId), eq(takeItems.listId, listId)));
+
+      if (
+        existingItem.takenBy &&
+        (existingItem.status === 'reserved' || existingItem.status === 'claimed')
+      ) {
+        const synced = await syncTakeItemUserTargetsOnListChangeTx(tx, {
+          listId,
+          itemLabel: existingItem.label,
+          userId: existingItem.takenBy,
+          userName: existingItem.takenByName,
+          changeType: 'owner_release',
+          now,
+        });
+        return {
+          existingItem,
+          updatedTargets: synced.updatedTargets,
+          outcomes: synced.outcomes,
+        };
+      }
+
+      return {
+        existingItem,
+        updatedTargets: [] as TakeItemTargetUpdateSummary[],
+        outcomes: [] as TargetProgressOutcome[],
+      };
+    });
+
+    await Promise.all(
+      txResult.outcomes.map((outcome) => notifySubmissionTargetOutcome(outcome)),
+    );
+
+    const existingItem = txResult.existingItem;
     if (
       existingItem &&
       existingItem.takenBy &&
@@ -389,6 +495,11 @@ export async function ownerReleaseTakeItemDb(
         link: `/take/${listId}`,
       });
     }
+
+    return {
+      releasedUserId: existingItem?.takenBy ?? null,
+      updatedTargets: txResult.updatedTargets,
+    };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     console.error('Database query failed in ownerReleaseTakeItemDb:', error);
@@ -401,7 +512,8 @@ export async function takeItemFromListDb(input: {
   itemId: string;
   userId: string;
   userName: string;
-}) {
+  formId?: string | null;
+}): Promise<{ updatedTargets: TakeItemTargetUpdateSummary[] }> {
   if (!isSafeId(input.listId) || !isSafeId(input.itemId)) {
     throw new AppHttpError(400, 'ID daftar atau item tidak valid.');
   }
@@ -477,6 +589,16 @@ export async function takeItemFromListDb(input: {
         })
         .where(and(eq(takeItems.id, input.itemId), eq(takeItems.listId, input.listId)));
 
+      const { updatedTargets, outcomes } =
+        await incrementOrCreateSubmissionTargetFromTakeItemTx(tx, {
+          listId: input.listId,
+          itemLabel: itemData.label,
+          userId: input.userId,
+          userName: cleanUserName,
+          preferredFormId: input.formId,
+          now,
+        });
+
       const allListItems = await tx
         .select({
           id: takeItems.id,
@@ -503,8 +625,16 @@ export async function takeItemFromListDb(input: {
         ownerId: listData.ownerId,
         listTitle: listData.title,
         allTaken: allListItems.length > 0 && !hasAvailable,
+        updatedTargets,
+        outcomes,
       };
     });
+
+    if (takeMeta?.outcomes?.length) {
+      await Promise.all(
+        takeMeta.outcomes.map((outcome) => notifySubmissionTargetOutcome(outcome)),
+      );
+    }
 
     if (takeMeta && takeMeta.allTaken && takeMeta.ownerId !== input.userId) {
       await createNotificationDb({
@@ -515,6 +645,10 @@ export async function takeItemFromListDb(input: {
         link: `/take-items/${input.listId}/edit`,
       });
     }
+
+    return {
+      updatedTargets: takeMeta?.updatedTargets ?? [],
+    };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     console.error('Database query failed in takeItemFromListDb:', error);
@@ -526,13 +660,13 @@ export async function releaseTakeItemDb(input: {
   listId: string;
   itemId: string;
   userId: string;
-}) {
+}): Promise<{ updatedTargets: TakeItemTargetUpdateSummary[] }> {
   if (!isSafeId(input.listId) || !isSafeId(input.itemId)) {
-    return;
+    return { updatedTargets: [] };
   }
 
   try {
-    await db.transaction(async (tx) => {
+    const txResult = await db.transaction(async (tx) => {
       const itemRows = await tx
         .select()
         .from(takeItems)
@@ -540,9 +674,15 @@ export async function releaseTakeItemDb(input: {
         .for('update');
 
       const data = itemRows[0];
-      if (!data) return;
+      if (!data) {
+        return {
+          updatedTargets: [] as TakeItemTargetUpdateSummary[],
+          outcomes: [] as TargetProgressOutcome[],
+        };
+      }
 
       if (data.status === 'reserved' && data.takenBy === input.userId) {
+        const now = new Date();
         await tx
           .update(takeItems)
           .set({
@@ -550,11 +690,33 @@ export async function releaseTakeItemDb(input: {
             takenBy: null,
             takenByName: null,
             takenUntil: null,
-            updatedAt: new Date(),
+            updatedAt: now,
           })
           .where(and(eq(takeItems.id, input.itemId), eq(takeItems.listId, input.listId)));
+
+        return syncTakeItemUserTargetsOnListChangeTx(tx, {
+          listId: input.listId,
+          itemLabel: data.label,
+          userId: input.userId,
+          userName: data.takenByName,
+          changeType: 'release',
+          now,
+        });
       }
+
+      return {
+        updatedTargets: [] as TakeItemTargetUpdateSummary[],
+        outcomes: [] as TargetProgressOutcome[],
+      };
     });
+
+    await Promise.all(
+      txResult.outcomes.map((outcome) => notifySubmissionTargetOutcome(outcome)),
+    );
+
+    return {
+      updatedTargets: txResult.updatedTargets,
+    };
   } catch (error) {
     console.error('Database query failed in releaseTakeItemDb:', error);
     throw new Error('Gagal melepas item.', { cause: error });
@@ -1130,11 +1292,14 @@ export async function getSharedFormSubmissionsDb(
       return [];
     }
     const approvementEnabled = Boolean(formRows[0].approvementEnabled);
-    const rows = await db
-      .select()
-      .from(submissions)
-      .where(eq(submissions.formId, formId))
-      .orderBy(desc(submissions.submittedAt));
+    const [rows, sensitiveQuestionIds] = await Promise.all([
+      db
+        .select()
+        .from(submissions)
+        .where(eq(submissions.formId, formId))
+        .orderBy(desc(submissions.submittedAt)),
+      getSensitiveQuestionIdsForFormDb(formId),
+    ]);
 
     if (accessMode !== 'client') {
       return rows.map((r) => {
@@ -1144,6 +1309,7 @@ export async function getSharedFormSubmissionsDb(
           : [];
         return {
           ...serialized,
+          answers: maskSensitiveAnswersMap(serialized.answers, sensitiveQuestionIds),
           questionSnapshots: rawSnapshots.filter(
             (snap) =>
               snap?.type !== 'read_only_text' &&
@@ -1200,7 +1366,7 @@ export async function getSharedFormSubmissionsDb(
       }
       return {
         ...serialized,
-        answers: nextAnswers,
+        answers: maskSensitiveAnswersMap(nextAnswers, sensitiveQuestionIds),
         questionSnapshots: rawSnapshots.filter(
           (snap) =>
             snap?.type !== 'choice_team' &&
@@ -3614,6 +3780,11 @@ export async function authorizeRealtimeTopicsDb(
     };
 
     try {
+      if (topic === 'system:maintenance') {
+        addReg('system:maintenance');
+        continue;
+      }
+
       if (topic === 'take-items:mine' || topic.startsWith('take-items:mine:')) {
         if (!viewerUid) continue;
         addReg(`take-items:mine:${viewerUid}`);

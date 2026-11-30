@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import {
   AlertCircle,
@@ -7,6 +8,7 @@ import {
   Loader2,
   QrCode,
   RefreshCw,
+  ShieldAlert,
   X,
 } from 'lucide-react';
 import { TierBadgeIcon } from '@/src/components/TierBadgeIcon';
@@ -22,7 +24,6 @@ import {
   createQrisCheckout,
   type BillingTransaction,
 } from '@/src/services/billingService';
-import { formatIndonesianDate } from '@/src/utils/date';
 
 interface UpgradePassModalProps {
   open: boolean;
@@ -39,8 +40,16 @@ export function UpgradePassModal({
   initialTier,
   onClose,
 }: UpgradePassModalProps) {
-  const { profile, entitlement, applyEntitlementUpdate, refreshEntitlement } =
-    useAuth();
+  const {
+    profile,
+    entitlement,
+    authBusy,
+    applyEntitlementUpdate,
+    refreshEntitlement,
+    linkGoogleAccount,
+  } = useAuth();
+  const navigate = useNavigate();
+  const isAccountSecured = Boolean(profile?.hasPassword || profile?.hasGoogleLinked);
 
   const [step, setStep] = useState<'select' | 'qris' | 'paid'>('select');
   const [selectedTier, setSelectedTier] = useState<PaidPlanTier>(
@@ -138,8 +147,21 @@ export function UpgradePassModal({
 
   if (!open) return null;
 
+  const handleLinkGoogleFromModal = async () => {
+    setErrorMsg(null);
+    try {
+      await linkGoogleAccount();
+    } catch (error) {
+      setErrorMsg(
+        error instanceof Error
+          ? error.message
+          : 'Gagal mengaitkan akun Google.',
+      );
+    }
+  };
+
   const handleStartCheckout = async (tier: PaidPlanTier) => {
-    if (creatingTx) return;
+    if (creatingTx || !isAccountSecured) return;
     setSelectedTier(tier);
     setErrorMsg(null);
     setCreatingTx(true);
@@ -249,7 +271,43 @@ export function UpgradePassModal({
               </button>
             </div>
           ) : step === 'select' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <>
+              {!isAccountSecured && (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3">
+                  <div className="flex items-start gap-2.5 text-sm text-amber-950">
+                    <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                    <div>
+                      <p className="font-semibold">Amankan akun sebelum berlangganan</p>
+                      <p className="mt-0.5 text-xs text-amber-800">
+                        Buat password atau kaitkan akun Google terlebih dahulu agar masa aktif Pass Anda tidak hilang saat berganti perangkat.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={authBusy}
+                      onClick={() => void handleLinkGoogleFromModal()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-amber-300 rounded-lg cursor-pointer disabled:opacity-60"
+                    >
+                      {authBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      Kaitkan Akun Google
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        navigate('/account#keamanan');
+                      }}
+                      className="px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 rounded-lg cursor-pointer"
+                    >
+                      Buat Password di Menu Akun
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {PAID_PLANS.map((tier) => {
                 const def = PLAN_DEFINITIONS[tier];
                 const isCurrentActive =
@@ -314,9 +372,9 @@ export function UpgradePassModal({
 
                     <button
                       type="button"
-                      disabled={creatingTx}
+                      disabled={creatingTx || !isAccountSecured}
                       onClick={() => void handleStartCheckout(tier)}
-                      className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-60 ${
+                      className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                         tier === 'creator'
                           ? 'bg-brand-600 hover:bg-brand-700 text-white'
                           : tier === 'pic'
@@ -334,7 +392,8 @@ export function UpgradePassModal({
                   </div>
                 );
               })}
-            </div>
+              </div>
+            </>
           )}
 
           {step === 'qris' && transaction && (

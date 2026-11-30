@@ -13,17 +13,25 @@ import { createNotificationDb } from './notifications.ts';
 import {
   notifySubmissionTargetOutcome,
   reconcileSubmissionTargetProgressTx,
+  syncAllTakeItemSubmissionTargetsForFormTx,
+  type TargetProgressOutcome,
 } from './submissionTargets.ts';
 import {
   batchGroups,
   formQuestions,
   forms,
   liveSheetShares,
+  sensitiveFileAccessLogs,
   submissionTargets,
   submissions,
   takeItems,
   users,
 } from './schema.ts';
+import {
+  hashVaultPassword,
+  isSensitiveStoragePath,
+  verifyVaultPassword,
+} from '../lib/sensitiveVault.ts';
 import type {
   ApprovalStatus,
   ApprovementRole,
@@ -145,6 +153,11 @@ export function serializeFormSummary(row: typeof forms.$inferSelect) {
       ? row.submissionTargetFixedDeadlineAt.toISOString()
       : null,
     ...(row.publishedAt ? { publishedAt: row.publishedAt.toISOString() } : {}),
+    hasSensitiveVaultPassword: Boolean(row.sensitiveVaultPasswordHash),
+    sensitiveVaultUpdatedAt: row.sensitiveVaultUpdatedAt
+      ? row.sensitiveVaultUpdatedAt.toISOString()
+      : null,
+    bannerUrl: row.bannerUrl ?? '',
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -254,6 +267,7 @@ export function sanitizeUploadSettings(us?: Partial<UploadSettings>): UploadSett
   return {
     acceptedTypes: filtered.length > 0 ? filtered : ['any'],
     maxSizeMB: clampedSize,
+    isSensitive: Boolean(us?.isSensitive),
   };
 }
 
@@ -580,7 +594,7 @@ export async function listFormQuestionsDb(formId: string) {
 export async function updateFormMetadataDb(
   formId: string,
   ownerId: string,
-  input: { title?: unknown; description?: unknown; nextVersion?: unknown },
+  input: { title?: unknown; description?: unknown; bannerUrl?: unknown; nextVersion?: unknown },
 ) {
   try {
     await assertFormEditable(formId, ownerId);
@@ -598,6 +612,13 @@ export async function updateFormMetadataDb(
       description: cleanDescription,
       updatedAt: new Date(),
     };
+
+    if (typeof input.bannerUrl === 'string') {
+      const trimmed = input.bannerUrl.trim();
+      if (isValidContentBlockImageUrl(trimmed) || trimmed === '') {
+        setValues.bannerUrl = trimmed;
+      }
+    }
 
     if (
       typeof input.nextVersion === 'number' &&
@@ -758,14 +779,48 @@ export async function updateFormTakeItemConfigDb(
       ? config.takeItemListTitle.trim().slice(0, 200)
       : null;
 
-    await db
-      .update(forms)
-      .set({
-        takeItemListId: cleanListId,
-        takeItemListTitle: cleanListId ? cleanTitle : null,
-        updatedAt: new Date(),
-      })
-      .where(eq(forms.id, formId));
+    const outcomes: TargetProgressOutcome[] = [];
+    await db.transaction(async (tx) => {
+      const formRows = await tx
+        .select()
+        .from(forms)
+        .where(eq(forms.id, formId))
+        .for('update');
+      const form = formRows[0];
+      if (!form) {
+        throw new AppHttpError(404, 'Formulir tidak ditemukan.');
+      }
+
+      const now = new Date();
+      await tx
+        .update(forms)
+        .set({
+          takeItemListId: cleanListId,
+          takeItemListTitle: cleanListId ? cleanTitle : null,
+          updatedAt: now,
+        })
+        .where(eq(forms.id, formId));
+
+      if (
+        cleanListId &&
+        form.status === 'Published' &&
+        !form.isArchived &&
+        form.submissionTargetEnabled
+      ) {
+        const syncOutcomes = await syncAllTakeItemSubmissionTargetsForFormTx(
+          tx,
+          {
+            ...form,
+            takeItemListId: cleanListId,
+            takeItemListTitle: cleanTitle,
+          },
+          now,
+        );
+        outcomes.push(...syncOutcomes);
+      }
+    });
+
+    await Promise.all(outcomes.map((outcome) => notifySubmissionTargetOutcome(outcome)));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     console.error('Database query failed in updateFormTakeItemConfigDb:', error);
@@ -814,16 +869,67 @@ export async function updateFormPrivateFeeDb(
 export async function publishFormDb(formId: string, ownerId: string) {
   try {
     const ownedForm = await assertFormEditable(formId, ownerId);
-    const now = new Date();
-    await db
-      .update(forms)
-      .set({
-        status: 'Published',
-        publishedAt: ownedForm.publishedAt ?? now,
-        updatedAt: now,
+    const qRows = await db
+      .select({
+        type: formQuestions.type,
+        uploadSettings: formQuestions.uploadSettings,
       })
-      .where(eq(forms.id, formId));
-    return ownedForm.batchGroupId ?? null;
+      .from(formQuestions)
+      .where(eq(formQuestions.formId, formId));
+
+    const hasSensitiveQuestion = qRows.some(
+      (q) =>
+        q.type === 'upload_file' &&
+        Boolean((q.uploadSettings as UploadSettings | null)?.isSensitive),
+    );
+    if (hasSensitiveQuestion && !ownedForm.sensitiveVaultPasswordHash) {
+      throw new AppHttpError(
+        400,
+        'Formulir memiliki komponen Sensitif Content. Atur Password Brankas terlebih dahulu sebelum menerbitkan.',
+      );
+    }
+
+    const outcomes: TargetProgressOutcome[] = [];
+    const batchGroupId = await db.transaction(async (tx) => {
+      const formRows = await tx
+        .select()
+        .from(forms)
+        .where(eq(forms.id, formId))
+        .for('update');
+      const form = formRows[0];
+      if (!form) {
+        throw new AppHttpError(404, 'Formulir tidak ditemukan.');
+      }
+
+      const now = new Date();
+      const publishedAt = form.publishedAt ?? now;
+      await tx
+        .update(forms)
+        .set({
+          status: 'Published',
+          publishedAt,
+          updatedAt: now,
+        })
+        .where(eq(forms.id, formId));
+
+      if (!form.isArchived && form.submissionTargetEnabled && form.takeItemListId) {
+        const syncOutcomes = await syncAllTakeItemSubmissionTargetsForFormTx(
+          tx,
+          {
+            ...form,
+            status: 'Published',
+            publishedAt,
+          },
+          now,
+        );
+        outcomes.push(...syncOutcomes);
+      }
+
+      return form.batchGroupId ?? null;
+    });
+
+    await Promise.all(outcomes.map((outcome) => notifySubmissionTargetOutcome(outcome)));
+    return batchGroupId;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     console.error('Database query failed in publishFormDb:', error);
@@ -1086,6 +1192,9 @@ export async function createFormBatchDb(
           sourceForm.submissionTargetDeadlineMode === 'owner' ? 'owner' : 'respondent',
         submissionTargetFixedDeadlineAt:
           sourceForm.submissionTargetFixedDeadlineAt ?? null,
+        sensitiveVaultPasswordHash: sourceForm.sensitiveVaultPasswordHash ?? null,
+        sensitiveVaultVersion: sourceForm.sensitiveVaultVersion ?? 1,
+        sensitiveVaultUpdatedAt: sourceForm.sensitiveVaultUpdatedAt ?? null,
         createdAt: now,
         updatedAt: now,
       });
@@ -1520,7 +1629,88 @@ export async function reorderFormQuestionsDb(
 // Submissions
 // ============================================================================
 
-function sanitizeAnswersPayload(raw: unknown): Record<string, unknown> {
+export async function getSensitiveQuestionIdsForFormDb(formId: string): Promise<Set<string>> {
+  if (!isSafeId(formId)) return new Set();
+  const rows = await db
+    .select({
+      id: formQuestions.id,
+      type: formQuestions.type,
+      uploadSettings: formQuestions.uploadSettings,
+    })
+    .from(formQuestions)
+    .where(eq(formQuestions.formId, formId));
+
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (
+      row.type === 'upload_file' &&
+      Boolean((row.uploadSettings as UploadSettings | null)?.isSensitive)
+    ) {
+      ids.add(row.id);
+    }
+  }
+  return ids;
+}
+
+export function maskSensitiveAnswersMap(
+  answers: Record<string, unknown>,
+  sensitiveQuestionIds?: Set<string>,
+): Record<string, unknown> {
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
+    return {};
+  }
+  const masked: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(answers)) {
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const obj = val as Record<string, unknown>;
+      const isFileLike =
+        'downloadURL' in obj || 'isSensitive' in obj || 'storagePath' in obj;
+      const isSensitive =
+        isSensitiveStoragePath(obj.storagePath) ||
+        obj.isSensitive === true ||
+        (Boolean(sensitiveQuestionIds?.has(key)) && isFileLike);
+      if (isSensitive) {
+        masked[key] = {
+          fileName: String(obj.fileName ?? 'file-sensitif').slice(0, 200),
+          fileSize: Math.max(0, Math.round(Number(obj.fileSize) || 0)),
+          contentType: String(obj.contentType ?? 'application/octet-stream').slice(0, 120),
+          storagePath: '',
+          downloadURL: '',
+          isSensitive: true,
+          locked: true,
+          ...(obj.storageProvider === 'r2' || obj.storageProvider === 'vault'
+            ? { storageProvider: obj.storageProvider }
+            : {}),
+        };
+        continue;
+      }
+    }
+    masked[key] = val;
+  }
+  return masked;
+}
+
+function serializeSubmissionMasked(
+  row: typeof submissions.$inferSelect,
+  approvementEnabled: boolean | undefined,
+  sensitiveQuestionIds?: Set<string>,
+) {
+  const base = serializeSubmission(row, approvementEnabled);
+  return {
+    ...base,
+    answers: maskSensitiveAnswersMap(base.answers, sensitiveQuestionIds),
+  };
+}
+
+function sanitizeAnswersPayload(
+  raw: unknown,
+  ctx?: {
+    formId: string;
+    submissionId: string;
+    sensitiveQuestionIds: Set<string>;
+    existingAnswers?: Record<string, unknown>;
+  },
+): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {};
   }
@@ -1531,16 +1721,62 @@ function sanitizeAnswersPayload(raw: unknown): Record<string, unknown> {
       value &&
       typeof value === 'object' &&
       !Array.isArray(value) &&
-      'downloadURL' in value
+      ('downloadURL' in value || 'isSensitive' in value)
     ) {
       const fileAns = value as Record<string, unknown>;
-      clean[key] = {
-        fileName: String(fileAns.fileName ?? 'file').slice(0, 200),
-        fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
-        contentType: String(fileAns.contentType ?? 'application/octet-stream').slice(0, 120),
-        storagePath: String(fileAns.storagePath ?? '').slice(0, 300),
-        downloadURL: sanitizeHttpOnlyUrl(fileAns.downloadURL),
-      };
+      const rawStoragePath = String(fileAns.storagePath ?? '').trim().slice(0, 300);
+      const isSensitiveQuestion = Boolean(ctx?.sensitiveQuestionIds.has(key));
+      const isSensitivePayload =
+        isSensitiveQuestion ||
+        fileAns.isSensitive === true ||
+        isSensitiveStoragePath(rawStoragePath);
+
+      if (isSensitivePayload) {
+        if (!rawStoragePath && ctx?.existingAnswers) {
+          const existingVal = ctx.existingAnswers[key];
+          if (
+            existingVal &&
+            typeof existingVal === 'object' &&
+            !Array.isArray(existingVal) &&
+            isSensitiveStoragePath((existingVal as Record<string, unknown>).storagePath)
+          ) {
+            clean[key] = existingVal;
+            continue;
+          }
+        }
+
+        if (!rawStoragePath) {
+          continue;
+        }
+
+        const expectedPrefix = ctx
+          ? `sensitive:sensitive/forms/${ctx.formId}/${ctx.submissionId}/`
+          : 'sensitive:sensitive/forms/';
+        if (
+          !isSensitiveStoragePath(rawStoragePath) ||
+          !rawStoragePath.startsWith(expectedPrefix)
+        ) {
+          throw new AppHttpError(400, 'Referensi sensitif content tidak valid.');
+        }
+
+        clean[key] = {
+          fileName: String(fileAns.fileName ?? 'file-sensitif').slice(0, 200),
+          fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
+          contentType: String(fileAns.contentType ?? 'application/octet-stream').slice(0, 120),
+          storagePath: rawStoragePath,
+          downloadURL: '',
+          isSensitive: true,
+          storageProvider: fileAns.storageProvider === 'r2' ? 'r2' : 'vault',
+        };
+      } else {
+        clean[key] = {
+          fileName: String(fileAns.fileName ?? 'file').slice(0, 200),
+          fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
+          contentType: String(fileAns.contentType ?? 'application/octet-stream').slice(0, 120),
+          storagePath: rawStoragePath,
+          downloadURL: sanitizeHttpOnlyUrl(fileAns.downloadURL),
+        };
+      }
     } else if (
       value &&
       typeof value === 'object' &&
@@ -1649,7 +1885,6 @@ export async function submitFormResponseDb(input: {
     ? input.submissionId
     : generateId();
   const cleanUserName = (input.userName.trim() || 'Pengguna').slice(0, 80);
-  const cleanAnswers = sanitizeAnswersPayload(input.answers);
 
   try {
     const txResult = await db.transaction(async (tx) => {
@@ -1703,16 +1938,34 @@ export async function submitFormResponseDb(input: {
         );
       }
 
-      const nonInputRows = await tx
-        .select({ id: formQuestions.id })
+      const formQRows = await tx
+        .select({
+          id: formQuestions.id,
+          type: formQuestions.type,
+          uploadSettings: formQuestions.uploadSettings,
+        })
         .from(formQuestions)
-        .where(
-          and(
-            eq(formQuestions.formId, liveForm.id),
-            inArray(formQuestions.type, ['read_only_text', 'content_block', 'separator']),
-          ),
-        );
-      const nonInputIds = new Set(nonInputRows.map((r) => r.id));
+        .where(eq(formQuestions.formId, liveForm.id));
+
+      const nonInputIds = new Set<string>();
+      const sensitiveQuestionIds = new Set<string>();
+      for (const r of formQRows) {
+        if (isNonInputQuestionType(r.type)) {
+          nonInputIds.add(r.id);
+        }
+        if (
+          r.type === 'upload_file' &&
+          Boolean((r.uploadSettings as UploadSettings | null)?.isSensitive)
+        ) {
+          sensitiveQuestionIds.add(r.id);
+        }
+      }
+
+      const cleanAnswers = sanitizeAnswersPayload(input.answers, {
+        formId: liveForm.id,
+        submissionId,
+        sensitiveQuestionIds,
+      });
       const filteredAnswers = { ...cleanAnswers };
       for (const qId of nonInputIds) {
         delete filteredAnswers[qId];
@@ -1827,7 +2080,12 @@ export async function getSubmissionByIdDb(submissionId: string, viewerUid: strin
       .where(eq(forms.id, sub.formId))
       .limit(1);
 
-    return serializeSubmission(sub, Boolean(formRows[0]?.approvementEnabled));
+    const sensitiveQuestionIds = await getSensitiveQuestionIdsForFormDb(sub.formId);
+    return serializeSubmissionMasked(
+      sub,
+      Boolean(formRows[0]?.approvementEnabled),
+      sensitiveQuestionIds,
+    );
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     console.error('Database query failed in getSubmissionByIdDb:', error);
@@ -1850,18 +2108,47 @@ export async function listUserSubmissionsDb(userId: string, limitCount?: number)
 
     const formIds = Array.from(new Set(rows.map((r) => r.formId).filter(isSafeId)));
     const approvementMap = new Map<string, boolean>();
+    const sensitiveByForm = new Map<string, Set<string>>();
     if (formIds.length > 0) {
-      const formRows = await db
-        .select({ id: forms.id, approvementEnabled: forms.approvementEnabled })
-        .from(forms)
-        .where(inArray(forms.id, formIds));
+      const [formRows, sensitiveQuestionRows] = await Promise.all([
+        db
+          .select({ id: forms.id, approvementEnabled: forms.approvementEnabled })
+          .from(forms)
+          .where(inArray(forms.id, formIds)),
+        db
+          .select({
+            id: formQuestions.id,
+            formId: formQuestions.formId,
+            type: formQuestions.type,
+            uploadSettings: formQuestions.uploadSettings,
+          })
+          .from(formQuestions)
+          .where(inArray(formQuestions.formId, formIds)),
+      ]);
       for (const f of formRows) {
         approvementMap.set(f.id, Boolean(f.approvementEnabled));
+      }
+      for (const q of sensitiveQuestionRows) {
+        if (
+          q.type === 'upload_file' &&
+          Boolean((q.uploadSettings as UploadSettings | null)?.isSensitive)
+        ) {
+          let set = sensitiveByForm.get(q.formId);
+          if (!set) {
+            set = new Set();
+            sensitiveByForm.set(q.formId, set);
+          }
+          set.add(q.id);
+        }
       }
     }
 
     return rows.map((row) =>
-      serializeSubmission(row, approvementMap.get(row.formId) ?? false),
+      serializeSubmissionMasked(
+        row,
+        approvementMap.get(row.formId) ?? false,
+        sensitiveByForm.get(row.formId),
+      ),
     );
   } catch (error) {
     console.error('Database query failed in listUserSubmissionsDb:', error);
@@ -1891,13 +2178,20 @@ export async function getUserRevisionSubmissionForFormDb(
     const sub = rows[0];
     if (!sub) return null;
 
-    const formRows = await db
-      .select({ approvementEnabled: forms.approvementEnabled })
-      .from(forms)
-      .where(eq(forms.id, formId))
-      .limit(1);
+    const [formRows, sensitiveQuestionIds] = await Promise.all([
+      db
+        .select({ approvementEnabled: forms.approvementEnabled })
+        .from(forms)
+        .where(eq(forms.id, formId))
+        .limit(1),
+      getSensitiveQuestionIdsForFormDb(formId),
+    ]);
 
-    return serializeSubmission(sub, Boolean(formRows[0]?.approvementEnabled));
+    return serializeSubmissionMasked(
+      sub,
+      Boolean(formRows[0]?.approvementEnabled),
+      sensitiveQuestionIds,
+    );
   } catch (error) {
     console.error('Database query failed in getUserRevisionSubmissionForFormDb:', error);
     throw new Error('Gagal memeriksa status revisi pengisian.', { cause: error });
@@ -1916,7 +2210,6 @@ export async function resubmitRevisionDb(input: {
   }
 
   const cleanUserName = (input.userName.trim() || 'Pengguna').slice(0, 80);
-  const cleanAnswers = sanitizeAnswersPayload(input.answers);
 
   try {
     const txResult = await db.transaction(async (tx) => {
@@ -1957,16 +2250,35 @@ export async function resubmitRevisionDb(input: {
         );
       }
 
-      const nonInputRows = await tx
-        .select({ id: formQuestions.id })
+      const formQRows = await tx
+        .select({
+          id: formQuestions.id,
+          type: formQuestions.type,
+          uploadSettings: formQuestions.uploadSettings,
+        })
         .from(formQuestions)
-        .where(
-          and(
-            eq(formQuestions.formId, form.id),
-            inArray(formQuestions.type, ['read_only_text', 'content_block', 'separator']),
-          ),
-        );
-      const nonInputIds = new Set(nonInputRows.map((r) => r.id));
+        .where(eq(formQuestions.formId, form.id));
+
+      const nonInputIds = new Set<string>();
+      const sensitiveQuestionIds = new Set<string>();
+      for (const r of formQRows) {
+        if (isNonInputQuestionType(r.type)) {
+          nonInputIds.add(r.id);
+        }
+        if (
+          r.type === 'upload_file' &&
+          Boolean((r.uploadSettings as UploadSettings | null)?.isSensitive)
+        ) {
+          sensitiveQuestionIds.add(r.id);
+        }
+      }
+
+      const cleanAnswers = sanitizeAnswersPayload(input.answers, {
+        formId: form.id,
+        submissionId: sub.id,
+        sensitiveQuestionIds,
+        existingAnswers: (sub.answers as Record<string, unknown>) ?? {},
+      });
       const filteredAnswers = { ...cleanAnswers };
       for (const qId of nonInputIds) {
         delete filteredAnswers[qId];
@@ -2195,7 +2507,11 @@ export async function updateSubmissionApprovalDb(input: {
         : null;
 
       return {
-        submission: serializeSubmission(updatedRows[0], true),
+        submission: serializeSubmissionMasked(
+          updatedRows[0],
+          true,
+          await getSensitiveQuestionIdsForFormDb(form.id),
+        ),
         formId: form.id,
         formTitle: form.title,
         formOwnerId: form.ownerId,
@@ -2281,16 +2597,21 @@ export async function listFormSubmissionsDb(formId: string, ownerId: string) {
       throw new AppHttpError(403, 'Anda tidak memiliki akses ke respons formulir ini.');
     }
 
-    const rows = await db
-      .select()
-      .from(submissions)
-      .where(
-        and(eq(submissions.formId, formId), eq(submissions.formOwnerId, ownerId)),
-      )
-      .orderBy(desc(submissions.submittedAt));
+    const [rows, sensitiveQuestionIds] = await Promise.all([
+      db
+        .select()
+        .from(submissions)
+        .where(
+          and(eq(submissions.formId, formId), eq(submissions.formOwnerId, ownerId)),
+        )
+        .orderBy(desc(submissions.submittedAt)),
+      getSensitiveQuestionIdsForFormDb(formId),
+    ]);
 
     const approvementEnabled = Boolean(formRows[0]?.approvementEnabled);
-    return rows.map((row) => serializeSubmission(row, approvementEnabled));
+    return rows.map((row) =>
+      serializeSubmissionMasked(row, approvementEnabled, sensitiveQuestionIds),
+    );
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     console.error('Database query failed in listFormSubmissionsDb:', error);
@@ -2405,4 +2726,334 @@ export async function deleteFormSubmissionDb(submissionId: string, ownerId: stri
     console.error('Database query failed in deleteFormSubmissionDb:', error);
     throw new Error('Gagal menghapus respons formulir.', { cause: error });
   }
+}
+
+// ============================================================================
+// Sensitif File Vault & Access Audit
+// ============================================================================
+
+export async function getUploadQuestionForFormUploadDb(
+  formId: string,
+  questionId: string,
+  callerUid: string,
+): Promise<{ uploadSettings: UploadSettings }> {
+  if (!isSafeId(formId) || !isSafeId(questionId)) {
+    throw new AppHttpError(400, 'ID formulir atau pertanyaan tidak valid.');
+  }
+  try {
+    const formRows = await db
+      .select()
+      .from(forms)
+      .where(eq(forms.id, formId))
+      .limit(1);
+
+    const form = formRows[0];
+    if (!form || form.isArchived) {
+      throw new AppHttpError(404, 'Formulir tidak ditemukan atau tidak aktif.');
+    }
+
+    let canUpload = form.status === 'Published';
+    if (!canUpload && form.status === 'Closed') {
+      const revisionRows = await db
+        .select({ id: submissions.id })
+        .from(submissions)
+        .where(
+          and(
+            eq(submissions.formId, formId),
+            eq(submissions.userId, callerUid),
+            eq(submissions.approvalStatus, 'revision'),
+          ),
+        )
+        .limit(1);
+      canUpload = Boolean(revisionRows[0]);
+    }
+    if (!canUpload) {
+      throw new AppHttpError(400, 'Formulir belum dibuka atau tidak menerima unggahan.');
+    }
+
+    const qRows = await db
+      .select()
+      .from(formQuestions)
+      .where(
+        and(eq(formQuestions.id, questionId), eq(formQuestions.formId, formId)),
+      )
+      .limit(1);
+
+    const q = qRows[0];
+    if (!q || q.type !== 'upload_file') {
+      throw new AppHttpError(400, 'Komponen unggah file tidak ditemukan.');
+    }
+    const settings = sanitizeUploadSettings(
+      (q.uploadSettings as Partial<UploadSettings> | null) ?? undefined,
+    );
+    if (!settings.isSensitive) {
+      throw new AppHttpError(400, 'Komponen ini bukan berstatus Sensitif Content.');
+    }
+
+    return { uploadSettings: settings };
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    console.error('Database query failed in getUploadQuestionForFormUploadDb:', error);
+    throw new Error('Gagal memverifikasi komponen unggah sensitif.', { cause: error });
+  }
+}
+
+export async function recordSensitiveFileAccessLogDb(input: {
+  formId: string;
+  submissionId?: string | null;
+  questionId?: string | null;
+  fileName?: string;
+  actorUid: string;
+  actorEmail?: string;
+  action: 'view' | 'download' | 'unlock_failed' | 'password_set' | 'password_reset';
+  ipAddress?: string;
+  userAgent?: string;
+}): Promise<void> {
+  if (!isSafeId(input.formId) || !isSafeId(input.actorUid)) return;
+  try {
+    await db.insert(sensitiveFileAccessLogs).values({
+      id: generateId(),
+      formId: input.formId,
+      submissionId: input.submissionId && isSafeId(input.submissionId) ? input.submissionId : '',
+      questionId: input.questionId && isSafeId(input.questionId) ? input.questionId : '',
+      fileName: String(input.fileName ?? '').slice(0, 200),
+      actorUid: input.actorUid,
+      actorEmail: String(input.actorEmail ?? '').slice(0, 150),
+      action: input.action,
+      ipAddress: String(input.ipAddress ?? '').slice(0, 80),
+      userAgent: String(input.userAgent ?? '').slice(0, 250),
+      createdAt: new Date(),
+    });
+  } catch (error) {
+    console.warn('Best-effort sensitive audit log insert failed:', error);
+  }
+}
+
+export async function listSensitiveFileAccessLogsDb(
+  formId: string,
+  ownerId: string,
+  limitCount = 50,
+) {
+  await assertFormOwner(formId, ownerId);
+  const safeLimit = Math.min(200, Math.max(1, Math.floor(limitCount)));
+  const rows = await db
+    .select()
+    .from(sensitiveFileAccessLogs)
+    .where(eq(sensitiveFileAccessLogs.formId, formId))
+    .orderBy(desc(sensitiveFileAccessLogs.createdAt))
+    .limit(safeLimit);
+
+  const sorted = [...rows].sort(
+    (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+  );
+
+  return sorted.slice(0, safeLimit).map((row) => ({
+    id: row.id,
+    formId: row.formId,
+    submissionId: row.submissionId || null,
+    questionId: row.questionId || null,
+    fileName: row.fileName ?? '',
+    actorUid: row.actorUid,
+    actorEmail: row.actorEmail ?? '',
+    action: row.action,
+    ipAddress: row.ipAddress ?? '',
+    createdAt: row.createdAt.toISOString(),
+  }));
+}
+
+export async function setFormSensitiveVaultPasswordDb(
+  formId: string,
+  ownerId: string,
+  newPassword: string,
+  currentPassword?: string,
+  actorMeta?: { email?: string; ipAddress?: string; userAgent?: string },
+) {
+  const cleanNew = typeof newPassword === 'string' ? newPassword : '';
+  if (cleanNew.length < 8 || cleanNew.length > 128) {
+    throw new AppHttpError(400, 'Password brankas harus antara 8 hingga 128 karakter.');
+  }
+
+  const ownedForm = await assertFormOwner(formId, ownerId);
+  if (ownedForm.sensitiveVaultPasswordHash) {
+    const cur = typeof currentPassword === 'string' ? currentPassword : '';
+    if (!cur || !verifyVaultPassword(cur, ownedForm.sensitiveVaultPasswordHash)) {
+      throw new AppHttpError(403, 'Password brankas saat ini tidak sesuai.');
+    }
+  }
+
+  const nextHash = hashVaultPassword(cleanNew);
+  const nextVersion = (ownedForm.sensitiveVaultVersion ?? 1) + 1;
+  const now = new Date();
+
+  await db
+    .update(forms)
+    .set({
+      sensitiveVaultPasswordHash: nextHash,
+      sensitiveVaultVersion: nextVersion,
+      sensitiveVaultUpdatedAt: now,
+      updatedAt: now,
+    })
+    .where(eq(forms.id, formId));
+
+  void recordSensitiveFileAccessLogDb({
+    formId,
+    actorUid: ownerId,
+    actorEmail: actorMeta?.email ?? '',
+    action: 'password_set',
+    ipAddress: actorMeta?.ipAddress,
+    userAgent: actorMeta?.userAgent,
+  });
+
+  return {
+    hasSensitiveVaultPassword: true,
+    sensitiveVaultUpdatedAt: now.toISOString(),
+    batchGroupId: ownedForm.batchGroupId ?? null,
+  };
+}
+
+export async function resetFormSensitiveVaultPasswordDb(
+  formId: string,
+  ownerId: string,
+  newPassword: string,
+  confirmEmail: string,
+  callerEmail?: string,
+  actorMeta?: { ipAddress?: string; userAgent?: string },
+) {
+  const cleanNew = typeof newPassword === 'string' ? newPassword : '';
+  if (cleanNew.length < 8 || cleanNew.length > 128) {
+    throw new AppHttpError(400, 'Password baru brankas harus antara 8 hingga 128 karakter.');
+  }
+
+  const ownedForm = await assertFormOwner(formId, ownerId);
+  const userRows = await db
+    .select({ email: users.email })
+    .from(users)
+    .where(eq(users.uid, ownerId))
+    .limit(1);
+
+  const expectedEmail = (userRows[0]?.email || callerEmail || '').trim().toLowerCase();
+  const providedEmail = (typeof confirmEmail === 'string' ? confirmEmail : '').trim().toLowerCase();
+
+  if (!expectedEmail) {
+    throw new AppHttpError(
+      400,
+      'Akun Anda belum memiliki email. Tambahkan email atau kaitkan akun Google di menu Akun terlebih dahulu untuk mereset password brankas.',
+    );
+  }
+
+  if (!providedEmail || expectedEmail !== providedEmail) {
+    throw new AppHttpError(
+      403,
+      'Email konfirmasi tidak cocok dengan email pemilik akun.',
+    );
+  }
+
+  const nextHash = hashVaultPassword(cleanNew);
+  const nextVersion = (ownedForm.sensitiveVaultVersion ?? 1) + 1;
+  const now = new Date();
+
+  await db
+    .update(forms)
+    .set({
+      sensitiveVaultPasswordHash: nextHash,
+      sensitiveVaultVersion: nextVersion,
+      sensitiveVaultUpdatedAt: now,
+      updatedAt: now,
+    })
+    .where(eq(forms.id, formId));
+
+  void recordSensitiveFileAccessLogDb({
+    formId,
+    actorUid: ownerId,
+    actorEmail: expectedEmail,
+    action: 'password_reset',
+    ipAddress: actorMeta?.ipAddress,
+    userAgent: actorMeta?.userAgent,
+  });
+
+  return {
+    hasSensitiveVaultPassword: true,
+    sensitiveVaultUpdatedAt: now.toISOString(),
+    batchGroupId: ownedForm.batchGroupId ?? null,
+  };
+}
+
+export async function verifyFormSensitiveVaultPasswordDb(
+  formId: string,
+  ownerId: string,
+  password: string,
+): Promise<{
+  valid: boolean;
+  vaultVersion: number;
+  formOwnerId: string;
+}> {
+  const ownedForm = await assertFormOwner(formId, ownerId);
+  if (!ownedForm.sensitiveVaultPasswordHash) {
+    throw new AppHttpError(400, 'Password brankas formulir belum diatur.');
+  }
+  const cleanPassword = typeof password === 'string' ? password : '';
+  const valid = verifyVaultPassword(cleanPassword, ownedForm.sensitiveVaultPasswordHash);
+  return {
+    valid,
+    vaultVersion: ownedForm.sensitiveVaultVersion ?? 1,
+    formOwnerId: ownedForm.ownerId,
+  };
+}
+
+export async function getFormSensitiveVaultMetaDb(
+  formId: string,
+  ownerId: string,
+): Promise<{ hasPassword: boolean; vaultVersion: number }> {
+  const ownedForm = await assertFormOwner(formId, ownerId);
+  return {
+    hasPassword: Boolean(ownedForm.sensitiveVaultPasswordHash),
+    vaultVersion: ownedForm.sensitiveVaultVersion ?? 1,
+  };
+}
+
+export async function getSubmissionSensitiveFileForOwnerDb(
+  formId: string,
+  submissionId: string,
+  questionId: string,
+  ownerId: string,
+): Promise<{
+  fileName: string;
+  contentType: string;
+  fileSize: number;
+  storagePath: string;
+}> {
+  if (!isSafeId(formId) || !isSafeId(submissionId) || !isSafeId(questionId)) {
+    throw new AppHttpError(400, 'Parameter sensitif content tidak valid.');
+  }
+  await assertFormOwner(formId, ownerId);
+
+  const subRows = await db
+    .select()
+    .from(submissions)
+    .where(eq(submissions.id, submissionId))
+    .limit(1);
+
+  const sub = subRows[0];
+  if (!sub || sub.formId !== formId || sub.formOwnerId !== ownerId) {
+    throw new AppHttpError(404, 'Respons atau sensitif content tidak ditemukan.');
+  }
+
+  const answersObj = (sub.answers as Record<string, unknown>) ?? {};
+  const rawAns = answersObj[questionId];
+  if (!rawAns || typeof rawAns !== 'object' || Array.isArray(rawAns)) {
+    throw new AppHttpError(404, 'Lampiran sensitif content tidak ditemukan.');
+  }
+
+  const fileAns = rawAns as Record<string, unknown>;
+  const storagePath = String(fileAns.storagePath ?? '').trim();
+  if (!isSensitiveStoragePath(storagePath)) {
+    throw new AppHttpError(400, 'Lampiran ini bukan file terenkripsi brankas.');
+  }
+
+  return {
+    fileName: String(fileAns.fileName ?? 'file-sensitif').slice(0, 200),
+    contentType: String(fileAns.contentType ?? 'application/octet-stream').slice(0, 120),
+    fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
+    storagePath,
+  };
 }

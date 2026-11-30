@@ -62,6 +62,7 @@ export interface ChoiceSettings {
 export interface UploadSettings {
   acceptedTypes: UploadFileCategory[];
   maxSizeMB: number;
+  isSensitive?: boolean;
 }
 
 export interface TeamChoiceOption {
@@ -128,6 +129,9 @@ export interface FormSummary {
   submissionTargetDeadlineEnabled?: boolean;
   submissionTargetDeadlineMode?: SubmissionTargetDeadlineMode;
   submissionTargetFixedDeadlineAt?: Timestamp | null;
+  hasSensitiveVaultPassword?: boolean;
+  sensitiveVaultUpdatedAt?: Timestamp | null;
+  bannerUrl?: string;
 }
 
 export type SubmissionTargetDeadlineMode = 'respondent' | 'owner';
@@ -195,6 +199,9 @@ export interface UploadedFileAnswer {
   contentType: string;
   storagePath: string;
   downloadURL: string;
+  isSensitive?: boolean;
+  locked?: boolean;
+  storageProvider?: 'cloudinary' | 'r2' | 'vault';
 }
 
 export interface TeamChoiceAnswer {

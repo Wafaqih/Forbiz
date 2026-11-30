@@ -29,6 +29,7 @@ import {
   exportBatchGroupToExcel,
   exportSubmissionsToCsv,
   formatAnswerAsText,
+  isSensitiveFileAnswer,
   isSocialMediaAnswer,
   isTeamChoiceAnswer,
   isUploadedFileAnswer,
@@ -833,15 +834,22 @@ export function SharedLiveSheetPage() {
                                           {val.join(', ')}
                                         </span>
                                       ) : isUploadedFileAnswer(val) ? (
-                                        <a
-                                          href={val.downloadURL}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center gap-1 text-brand-600 hover:text-brand-700 font-medium truncate max-w-[200px]"
-                                        >
-                                          <span className="truncate">{val.fileName}</span>
-                                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                                        </a>
+                                        isSensitiveFileAnswer(val) ? (
+                                          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
+                                            <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                            <span>Sensitif Content · Hanya Owner</span>
+                                          </span>
+                                        ) : (
+                                          <a
+                                            href={val.downloadURL}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 text-brand-600 hover:text-brand-700 font-medium truncate max-w-[200px]"
+                                          >
+                                            <span className="truncate">{val.fileName}</span>
+                                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                          </a>
+                                        )
                                       ) : isTeamChoiceAnswer(val) ? (
                                         <span className="line-clamp-2">
                                           {val.teamName}

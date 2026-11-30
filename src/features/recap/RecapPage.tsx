@@ -1898,7 +1898,7 @@ function RecapSummarySection({
       <div
         ref={printReportRef}
         aria-hidden="true"
-        className="absolute -left-[9999px] top-0 w-[794px] bg-white p-10 font-sans text-slate-900"
+        className="theme-light absolute -left-[9999px] top-0 w-[794px] bg-white p-10 font-sans text-slate-900"
         style={{ colorScheme: 'light' }}
       >
         <div className="flex items-center gap-3 mb-4">

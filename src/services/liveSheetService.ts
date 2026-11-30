@@ -4,6 +4,7 @@ import type {
   QuestionAnswerValue,
   SubmissionRecord,
   TeamChoiceAnswer,
+  UploadedFileAnswer,
 } from '@/src/types/form';
 import type { SocialMediaAnswer } from '@/src/types/socialMedia';
 import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
@@ -109,7 +110,11 @@ export function buildSheetSummary(
         totalMatches += 1;
       }
     } else if (isUploadedFileAnswer(val)) {
-      addEntry(val.fileName || 'File terlampir');
+      addEntry(
+        isSensitiveFileAnswer(val)
+          ? 'Sensitif Content (Terkunci)'
+          : val.fileName || 'File terlampir',
+      );
       totalMatches += 1;
     } else if (isTeamChoiceAnswer(val)) {
       addEntry(val.teamName || 'Tim dipilih');
@@ -256,18 +261,22 @@ export function buildDynamicSheetColumns(
 
 export function isUploadedFileAnswer(
   val: QuestionAnswerValue | undefined,
-): val is {
-  fileName: string;
-  fileSize: number;
-  contentType: string;
-  storagePath: string;
-  downloadURL: string;
-} {
+): val is UploadedFileAnswer {
   return (
     typeof val === 'object' &&
     val !== null &&
     !Array.isArray(val) &&
-    'downloadURL' in val
+    'fileName' in val &&
+    ('downloadURL' in val || 'isSensitive' in val)
+  );
+}
+
+export function isSensitiveFileAnswer(
+  val: QuestionAnswerValue | undefined,
+): boolean {
+  return (
+    isUploadedFileAnswer(val) &&
+    (Boolean(val.isSensitive) || Boolean(val.locked) || !val.downloadURL)
   );
 }
 
@@ -314,7 +323,11 @@ export function formatSocialMediaAnswerAsText(
 export function formatAnswerAsText(val: QuestionAnswerValue | undefined): string {
   if (val === undefined || val === '') return '';
   if (Array.isArray(val)) return val.join(', ');
-  if (isUploadedFileAnswer(val)) return val.downloadURL;
+  if (isUploadedFileAnswer(val)) {
+    return isSensitiveFileAnswer(val)
+      ? '[SENSITIF CONTENT - DILINDUNGI PASSWORD]'
+      : val.downloadURL;
+  }
   if (isTeamChoiceAnswer(val)) return val.teamName;
   if (isSocialMediaAnswer(val)) return formatSocialMediaAnswerAsText(val);
   return String(val);

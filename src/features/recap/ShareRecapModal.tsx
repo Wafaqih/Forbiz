@@ -79,7 +79,7 @@ export function ShareRecapModal({
         map.set(conn.memberId, {
           partnerId: conn.memberId,
           partnerName: conn.memberName || conn.teamName || 'Partner',
-          partnerEmail: conn.memberEmail || '',
+          partnerEmail: conn.memberUsername ? `@${conn.memberUsername}` : '',
           connectionId: conn.connectionId,
         });
       }

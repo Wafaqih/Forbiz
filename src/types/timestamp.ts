@@ -19,6 +19,12 @@ const TIMESTAMP_KEYS = new Set([
   'recapCreatedAt',
   'submissionOpenAt',
   'submissionCloseAt',
+  'submissionTargetFixedDeadlineAt',
+  'deadlineAt',
+  'completedAt',
+  'cancelledAt',
+  'archivedAt',
+  'sensitiveVaultUpdatedAt',
   'approvalUpdatedAt',
   'revisionSubmittedAt',
 ]);
@@ -95,7 +101,9 @@ export function hydrateTimestamps<T>(input: T): T {
 
     const out: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(input as Record<string, unknown>)) {
-      if (TIMESTAMP_KEYS.has(key)) {
+      if (key === 'history' && Array.isArray(val)) {
+        out[key] = val;
+      } else if (TIMESTAMP_KEYS.has(key)) {
         out[key] = val === null ? null : toCompatTimestamp(val);
       } else if (val !== null && typeof val === 'object') {
         out[key] = hydrateTimestamps(val);

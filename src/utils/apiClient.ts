@@ -1,5 +1,87 @@
-import { auth } from '@/src/config/firebase';
 import type { Unsubscribe } from '@/src/types/timestamp';
+
+const SESSION_TOKEN_STORAGE_KEY = 'forbiz_session_token';
+let inMemorySessionToken: string | null = null;
+let activeSessionIdentity: string | null = null;
+const sessionListeners = new Set<() => void>();
+const unauthorizedListeners = new Set<() => void>();
+
+export function setClientSessionToken(token: string | null): void {
+  const normalized = token?.trim() || null;
+  inMemorySessionToken = normalized;
+  if (typeof window === 'undefined') return;
+  try {
+    if (normalized) {
+      window.localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, normalized);
+    } else {
+      window.localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted iframe modes; inMemorySessionToken stays active
+  }
+}
+
+export function getClientSessionToken(): string | null {
+  if (inMemorySessionToken) return inMemorySessionToken;
+  if (typeof window === 'undefined') return null;
+  try {
+    const stored = window.localStorage.getItem(SESSION_TOKEN_STORAGE_KEY)?.trim() || null;
+    if (stored) {
+      inMemorySessionToken = stored;
+    }
+    return stored;
+  } catch {
+    return inMemorySessionToken;
+  }
+}
+
+export function buildSessionHeaders(
+  extra?: Record<string, string>,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+    ...(extra ?? {}),
+  };
+  const token = getClientSessionToken();
+  if (token && !headers.Authorization) {
+    headers.Authorization = `Bearer fbz:${token}`;
+  }
+  return headers;
+}
+
+export function subscribeUnauthorizedSession(listener: () => void): Unsubscribe {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+export function notifyUnauthorizedSession(): void {
+  setClientSessionToken(null);
+  for (const listener of Array.from(unauthorizedListeners)) {
+    listener();
+  }
+}
+
+export function setActiveSessionIdentity(uid: string | null): void {
+  const normalized = uid?.trim() || null;
+  if (activeSessionIdentity === normalized) return;
+  activeSessionIdentity = normalized;
+  for (const listener of Array.from(sessionListeners)) {
+    listener();
+  }
+}
+
+export function getActiveSessionIdentity(): string | null {
+  return activeSessionIdentity;
+}
+
+export function subscribeAuthSessionChange(listener: () => void): Unsubscribe {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
 
 export class ApiError extends Error {
   status: number;
@@ -46,26 +128,9 @@ export async function apiFetch<T>(
     status === 0 || status === 408 || status === 502 || status === 503;
 
   const executeOnce = async (): Promise<T> => {
-    const headers: Record<string, string> = {};
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json';
-    }
-
-    if (authMode !== 'none') {
-      const currentUser = auth.currentUser;
-      if (!currentUser) {
-        if (authMode === 'required') {
-          throw new ApiError(
-            401,
-            'Sesi login tidak ditemukan. Silakan masuk kembali.',
-            'UNAUTHENTICATED',
-          );
-        }
-      } else {
-        const token = await currentUser.getIdToken();
-        headers.Authorization = `Bearer ${token}`;
-      }
-    }
+    const headers = buildSessionHeaders(
+      body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+    );
 
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -75,6 +140,7 @@ export async function apiFetch<T>(
       response = await fetch(url, {
         method,
         headers,
+        credentials: 'include',
         body: body !== undefined ? JSON.stringify(body) : undefined,
         cache: 'no-store',
         signal: controller.signal,
@@ -127,6 +193,9 @@ export async function apiFetch<T>(
               : response.status === 404
                 ? 'NOT_FOUND'
                 : 'API_ERROR';
+      if (response.status === 401 && authMode === 'required') {
+        notifyUnauthorizedSession();
+      }
       throw new ApiError(response.status, message, code);
     }
 
@@ -240,6 +309,11 @@ export function createPollingSubscription<T>(
           if (!transient || consecutiveErrors > retryDelaysMs.length) {
             onError(error);
           }
+        } else if (
+          error instanceof ApiError &&
+          error.status === 401
+        ) {
+          return;
         } else if (!transient) {
           console.error('Polling subscription error:', error);
         } else if (consecutiveErrors === retryDelaysMs.length + 1) {
@@ -445,16 +519,13 @@ async function connectSharedSseStream(): Promise<void> {
   }
 
   const subscriptions = buildDesiredSseSubs();
-  const hasPublicToken = subscriptions.some(
-    (s) => Boolean(s.shareToken) || Boolean(s.allowGuest),
-  );
-  const currentUser = auth.currentUser;
-  if (!currentUser && !hasPublicToken) {
+  const sessionUid = getActiveSessionIdentity();
+  const hasGuestTopic = subscriptions.some((s) => s.allowGuest);
+  if (!sessionUid && !hasGuestTopic) {
     stopActiveSseStream();
     return;
   }
-
-  const authIdentity = currentUser?.uid ?? 'anon';
+  const authIdentity = sessionUid ?? 'guest';
   const desiredKey = `${authIdentity}|${subscriptions
     .map((s) => getSseEntryKey(s.topic, s.shareToken))
     .join(',')}`;
@@ -469,20 +540,16 @@ async function connectSharedSseStream(): Promise<void> {
   sseActiveKey = desiredKey;
 
   try {
-    const headers: Record<string, string> = {
+    const headers = buildSessionHeaders({
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
-    };
-    if (currentUser) {
-      const token = await currentUser.getIdToken(sseForceTokenRefresh);
-      sseForceTokenRefresh = false;
-      if (controller.signal.aborted) return;
-      headers.Authorization = `Bearer ${token}`;
-    }
+    });
+    sseForceTokenRefresh = false;
 
     const response = await fetch('/api/realtime/stream', {
       method: 'POST',
       headers,
+      credentials: 'include',
       body: JSON.stringify({
         subscriptions: subscriptions.map((s) => ({
           topic: s.topic,
@@ -565,7 +632,7 @@ function ensureGlobalSseListeners(): void {
   if (sseListenersInstalled || typeof window === 'undefined') return;
   sseListenersInstalled = true;
 
-  auth.onAuthStateChanged(() => {
+  subscribeAuthSessionChange(() => {
     if (sseEntries.size > 0) {
       sseNeedsCatchupRefresh = true;
       scheduleSseSync();
@@ -673,6 +740,11 @@ export function createRealtimeSubscription<T>(
           if (!transient || consecutiveErrors > retryDelaysMs.length) {
             onError(error);
           }
+        } else if (
+          error instanceof ApiError &&
+          error.status === 401
+        ) {
+          return;
         } else if (!transient) {
           console.error('Realtime subscription error:', error);
         } else if (consecutiveErrors === retryDelaysMs.length + 1) {

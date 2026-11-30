@@ -38,6 +38,7 @@ export async function getPaymentInfo(uid: string): Promise<PaymentInfo | null> {
   try {
     const res = await apiFetch<{ info: PaymentInfo | null }>(
       `/api/payment-info/${encodeURIComponent(uid)}`,
+      { authMode: 'optional' },
     );
     return res.info ? hydrateTimestamps(res.info) : null;
   } catch (error) {
@@ -207,22 +208,50 @@ export async function createTeamInvite(input: {
   inviterId: string;
   inviterName: string;
   inviterEmail: string;
+  inviterUsername?: string;
   relationType: TeamRelationType;
   teamLabel?: string;
   inviteMode: TeamInviteMode;
   targetEmail?: string;
+  targetIdentifier?: string;
 }): Promise<TeamInvite> {
-  const normalizedEmail =
+  const rawTarget =
     input.inviteMode === 'email'
-      ? (input.targetEmail ?? '').trim().toLowerCase()
+      ? (input.targetIdentifier ?? input.targetEmail ?? '').trim()
+      : '';
+  const isEmailTarget = rawTarget.includes('@') && !rawTarget.startsWith('@');
+  const normalizedEmail = isEmailTarget ? rawTarget.toLowerCase() : '';
+  const cleanUsername =
+    input.inviteMode === 'email' && !isEmailTarget
+      ? rawTarget.replace(/^@+/, '').toLowerCase()
       : '';
 
   if (input.inviteMode === 'email') {
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      throw new Error('Masukkan alamat email Google yang valid.');
+    if (!rawTarget) {
+      throw new Error('Masukkan email atau username tujuan.');
     }
-    if (normalizedEmail === input.inviterEmail.trim().toLowerCase()) {
-      throw new Error('Anda tidak dapat mengundang email Anda sendiri.');
+    if (isEmailTarget) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        throw new Error('Masukkan alamat email yang valid.');
+      }
+      if (
+        input.inviterEmail.trim() &&
+        normalizedEmail === input.inviterEmail.trim().toLowerCase()
+      ) {
+        throw new Error('Anda tidak dapat mengundang email Anda sendiri.');
+      }
+    } else {
+      if (!/^[a-z0-9_]{3,30}$/.test(cleanUsername) || !/[a-z0-9]/.test(cleanUsername)) {
+        throw new Error(
+          'Username harus 3–30 karakter (huruf kecil, angka, atau garis bawah).',
+        );
+      }
+      if (
+        input.inviterUsername &&
+        cleanUsername === input.inviterUsername.trim().toLowerCase()
+      ) {
+        throw new Error('Anda tidak dapat mengundang username Anda sendiri.');
+      }
     }
   }
 
@@ -235,10 +264,60 @@ export async function createTeamInvite(input: {
       teamLabel: cleanLabel,
       inviteMode: input.inviteMode,
       targetEmail: normalizedEmail,
+      targetIdentifier: rawTarget,
     },
   });
 
-  notifyTopic(`team-invites:sent:${input.inviterId}`);
+  notifyTopic(`team-invites:sent:${input.inviterId}`, 'team-invites:sent');
+  return hydrateTimestamps(res.invite);
+}
+
+export async function activateTeamInviteLink(input: {
+  inviterId: string;
+  inviterName: string;
+  relationType: TeamRelationType;
+}): Promise<TeamInvite> {
+  const res = await apiFetch<{ invite: TeamInvite }>('/api/team-invites/link/activate', {
+    method: 'POST',
+    body: {
+      inviterName: (input.inviterName.trim() || 'Kreator').slice(0, 80),
+      relationType: input.relationType,
+    },
+  });
+  notifyTopic(`team-invites:sent:${input.inviterId}`, 'team-invites:sent');
+  return hydrateTimestamps(res.invite);
+}
+
+export async function disableTeamInviteLink(input: {
+  inviterId: string;
+  relationType: TeamRelationType;
+}): Promise<TeamInvite> {
+  const res = await apiFetch<{ invite: TeamInvite }>('/api/team-invites/link/disable', {
+    method: 'POST',
+    body: {
+      relationType: input.relationType,
+    },
+  });
+  notifyTopic(`team-invites:sent:${input.inviterId}`, 'team-invites:sent');
+  return hydrateTimestamps(res.invite);
+}
+
+export async function regenerateTeamInviteLink(input: {
+  inviterId: string;
+  inviterName: string;
+  relationType: TeamRelationType;
+}): Promise<TeamInvite> {
+  const res = await apiFetch<{ invite: TeamInvite }>(
+    '/api/team-invites/link/regenerate',
+    {
+      method: 'POST',
+      body: {
+        inviterName: (input.inviterName.trim() || 'Kreator').slice(0, 80),
+        relationType: input.relationType,
+      },
+    },
+  );
+  notifyTopic(`team-invites:sent:${input.inviterId}`, 'team-invites:sent');
   return hydrateTimestamps(res.invite);
 }
 
@@ -306,7 +385,10 @@ export async function acceptTeamInvite(
 
   await apiFetch<{ ok: true }>(
     `/api/team-invites/${encodeURIComponent(invite.id)}/accept`,
-    { method: 'POST' },
+    {
+      method: 'POST',
+      body: { inviteToken: invite.inviteToken },
+    },
   );
 
   notifyTopic(
@@ -420,6 +502,17 @@ export async function syncJoinedTeamConnectionsName(
     body: { displayName: cleanName, accountType },
   });
   notifyTopic(`team-connections:joined:${uid}`, 'team-connections:joined');
+}
+
+export async function promoteConnectionToPartner(
+  connectionId: string,
+): Promise<TeamInvite> {
+  const res = await apiFetch<{ invite: TeamInvite }>(
+    `/api/team-connections/${encodeURIComponent(connectionId)}/promote`,
+    { method: 'POST' },
+  );
+  notifyTopic('team-invites:sent', 'team-connections:owned');
+  return hydrateTimestamps(res.invite);
 }
 
 export async function downgradePartnerToMember(

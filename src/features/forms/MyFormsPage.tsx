@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronUp,
   CopyPlus,
+  ExternalLink,
   Eye,
   FileText,
   Filter,
@@ -254,7 +255,9 @@ export function MyFormsPage() {
   };
 
   useEffect(() => {
+    if (!profileUid) return;
     const groupIds = Array.from(new Set(forms.map((f) => f.batchGroupId).filter(Boolean))) as string[];
+    if (groupIds.length === 0) return;
     const unsubs = groupIds.map((groupId) =>
       subscribeBatchGroup(groupId, (group) => {
         if (group?.title) {
@@ -265,7 +268,7 @@ export function MyFormsPage() {
     return () => {
       unsubs.forEach((unsub) => unsub());
     };
-  }, [forms]);
+  }, [forms, profileUid]);
 
   useEffect(() => {
     setIncludeAlreadyRecapped(getRecapIncludeAlreadyRecapped(profileUid));
@@ -914,6 +917,16 @@ export function MyFormsPage() {
                           <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span>Preview</span>
                         </Link>
+                        {!isArchiveView && form.status === 'Published' && (
+                          <Link
+                            to={`/f/${form.id}`}
+                            onClick={() => setOpenMenuFormId(null)}
+                            className="flex items-center gap-2.5 px-3 py-1.5 text-slate-700 hover:bg-slate-50 hover:text-brand-600 transition-colors"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                            <span>Isi Formulir</span>
+                          </Link>
+                        )}
                         <Link
                           to={`/forms/${form.id}/sheet`}
                           onClick={() => setOpenMenuFormId(null)}

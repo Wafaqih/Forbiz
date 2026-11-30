@@ -8,32 +8,50 @@ import {
   type ReactNode,
 } from 'react';
 import type { User } from 'firebase/auth';
-import type { Unsubscribe } from '@/src/types/timestamp';
+import { fromMillis, type Unsubscribe } from '@/src/types/timestamp';
 import {
-  logoutFirebase,
+  fetchAuthSession,
+  instantRegisterAccount,
+  linkGoogleAccountPopup,
+  loginWithIdentifierPassword,
+  logoutAuthSession,
   signInWithGooglePopup,
-  subscribeAuthState,
 } from '@/src/services/authService';
+import { syncLegacyFirestoreDataForUser } from '@/src/services/legacyMigrationService';
 import {
-  createUserProfile,
-  getUserProfile,
   subscribeUserProfile,
   updateUserAccountType,
+  updateUserContact,
+  updateUserEmail,
   updateUserProfileName,
+  updateUserThemePreference,
+  updateUserUsername,
+  updateUserVisibility,
+  saveUserPassword,
 } from '@/src/services/userService';
 import {
   DEFAULT_STARTER_ENTITLEMENT,
   fetchMyEntitlement,
   type UserEntitlement,
 } from '@/src/services/billingService';
+import type {
+  AccountType,
+  AuthStatus,
+  ThemeMode,
+  UserProfile,
+  VisibilityScope,
+} from '@/src/types/user';
 import {
-  hasAttemptedLegacyMigration,
-  syncLegacyFirestoreDataForUser,
-} from '@/src/services/legacyMigrationService';
-import type { AccountType, AuthStatus, UserProfile } from '@/src/types/user';
-import { ApiError } from '@/src/utils/apiClient';
-import { getFriendlyAuthErrorMessage, validateDisplayName } from '@/src/utils/validation';
+  ApiError,
+  setActiveSessionIdentity,
+  subscribeUnauthorizedSession,
+} from '@/src/utils/apiClient';
+import {
+  getFriendlyAuthErrorMessage,
+  validateDisplayName,
+} from '@/src/utils/validation';
 import { AuthPromptModal } from '@/src/components/AuthPromptModal';
+import { clearAllInMemoryVaultUnlockSessions } from '@/src/services/sensitiveFileService';
 
 type PendingAuthCallback = (profile: UserProfile) => void | Promise<void>;
 
@@ -53,11 +71,21 @@ interface AuthContextValue {
   clearAuthError: () => void;
   openAuthPrompt: (reason?: string, onAuthenticated?: PendingAuthCallback) => void;
   closeAuthPrompt: () => void;
-  loginWithGoogle: () => Promise<void>;
-  registerWithGoogle: (displayName: string) => Promise<void>;
-  completeProfileSetup: (displayName: string) => Promise<void>;
-  updateProfileName: (newName: string) => Promise<void>;
+  instantRegister: (displayName: string) => Promise<UserProfile | null>;
+  loginWithPassword: (identifier: string, password: string) => Promise<UserProfile | null>;
+  loginWithGoogle: () => Promise<UserProfile | null>;
+  linkGoogleAccount: () => Promise<UserProfile | null>;
+  updateProfileName: (newName: string) => Promise<UserProfile | null>;
+  updateUsername: (newUsername: string) => Promise<UserProfile | null>;
+  updateEmail: (newEmail: string) => Promise<UserProfile | null>;
+  updateContactInfo: (whatsapp: string, telegram: string) => Promise<UserProfile | null>;
+  updateVisibilitySettings: (input: {
+    contactVisibility?: VisibilityScope;
+    paymentVisibility?: VisibilityScope;
+  }) => Promise<UserProfile | null>;
+  setAccountPassword: (newPassword: string, currentPassword?: string) => Promise<UserProfile | null>;
   updateAccountType: (accountType: AccountType) => Promise<void>;
+  updateThemePreference: (themePreference: ThemeMode) => Promise<UserProfile | null>;
   logout: () => Promise<void>;
 }
 
@@ -78,19 +106,90 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [authPromptReason, setAuthPromptReason] = useState<string | null>(null);
 
   const profileUnsubRef = useRef<Unsubscribe | null>(null);
-  const firebaseUserRef = useRef<User | null>(null);
   const profileRef = useRef<UserProfile | null>(null);
-  const isManualAuthFlowRef = useRef(false);
   const lastSyncedRoleRef = useRef<string | null>(null);
   const pendingAuthCallbackRef = useRef<PendingAuthCallback | null>(null);
 
   useEffect(() => {
-    firebaseUserRef.current = firebaseUser;
-  }, [firebaseUser]);
-
-  useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+
+  const detachProfileListener = useCallback(() => {
+    if (profileUnsubRef.current) {
+      profileUnsubRef.current();
+      profileUnsubRef.current = null;
+    }
+  }, []);
+
+  const attachProfileListener = useCallback(
+    (uid: string) => {
+      detachProfileListener();
+      profileUnsubRef.current = subscribeUserProfile(
+        uid,
+        (nextProfile) => {
+          if (nextProfile) {
+            setProfile(nextProfile);
+            setAuthStatus('authenticated');
+            setActiveSessionIdentity(nextProfile.uid);
+          } else {
+            setProfile(null);
+            setAuthStatus('unauthenticated');
+            setActiveSessionIdentity(null);
+          }
+        },
+        (error) => {
+          if (error instanceof ApiError && error.status === 401) {
+            setProfile(null);
+            setAuthStatus('unauthenticated');
+            setActiveSessionIdentity(null);
+          }
+        },
+      );
+    },
+    [detachProfileListener],
+  );
+
+  // Restore server cookie session on initial load
+  useEffect(() => {
+    let active = true;
+    setAuthStatus('loading');
+    void fetchAuthSession()
+      .then((res) => {
+        if (!active) return;
+        if (res.authenticated && res.profile) {
+          setProfile(res.profile);
+          setAuthStatus('authenticated');
+          setActiveSessionIdentity(res.profile.uid);
+          attachProfileListener(res.profile.uid);
+        } else {
+          setProfile(null);
+          setAuthStatus('unauthenticated');
+          setActiveSessionIdentity(null);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setProfile(null);
+        setAuthStatus('unauthenticated');
+        setActiveSessionIdentity(null);
+      });
+
+    const unsubUnauthorized = subscribeUnauthorizedSession(() => {
+      if (!active) return;
+      detachProfileListener();
+      setFirebaseUser(null);
+      setProfile(null);
+      setAuthStatus('unauthenticated');
+      setActiveSessionIdentity(null);
+      setEntitlement(DEFAULT_STARTER_ENTITLEMENT);
+    });
+
+    return () => {
+      active = false;
+      unsubUnauthorized();
+      detachProfileListener();
+    };
+  }, [attachProfileListener, detachProfileListener]);
 
   useEffect(() => {
     if (authStatus === 'authenticated' && profile) {
@@ -108,68 +207,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [authPromptOpen, authStatus, profile]);
 
-  const detachProfileListener = useCallback(() => {
-    if (profileUnsubRef.current) {
-      profileUnsubRef.current();
-      profileUnsubRef.current = null;
-    }
-  }, []);
-
-  const attachProfileListener = useCallback(
-    (user: User) => {
-      detachProfileListener();
-      const uid = user.uid;
-      profileUnsubRef.current = subscribeUserProfile(
-        uid,
-        (nextProfile) => {
-          if (nextProfile) {
-            setProfile(nextProfile);
-            setAuthStatus('authenticated');
-            if (!hasAttemptedLegacyMigration(uid)) {
-              void syncLegacyFirestoreDataForUser(user);
-            }
-          } else if (!hasAttemptedLegacyMigration(uid)) {
-            void syncLegacyFirestoreDataForUser(user).then((restored) => {
-              if (restored) {
-                setProfile(restored);
-                setAuthStatus('authenticated');
-              } else {
-                setProfile(null);
-                setAuthStatus('needs_profile');
-              }
-            });
-          } else {
-            setProfile(null);
-            setAuthStatus('needs_profile');
-          }
-        },
-        (error) => {
-          const isAuthRejection =
-            error instanceof ApiError &&
-            (error.status === 401 || error.status === 403);
-          const isTransient =
-            error instanceof ApiError &&
-            (error.status === 0 ||
-              error.status === 408 ||
-              error.status === 502 ||
-              error.status === 503);
-          if (profileRef.current && !isAuthRejection) {
-            return;
-          }
-          if (isTransient) {
-            console.warn('Temporary issue subscribing to user profile:', error);
-          } else {
-            console.error('Failed subscribing to user profile:', error);
-          }
-          setAuthError(getFriendlyAuthErrorMessage(error));
-          setProfile(null);
-          setAuthStatus('unauthenticated');
-        },
-      );
-    },
-    [detachProfileListener],
-  );
-
   const applyEntitlementUpdate = useCallback((next: UserEntitlement) => {
     setEntitlement(next);
     setEntitlementLoaded(true);
@@ -178,7 +215,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshEntitlement = useCallback(
     async (existingForms?: number): Promise<UserEntitlement | null> => {
-      if (!firebaseUserRef.current) return null;
+      if (!profileRef.current?.uid) {
+        setEntitlement(DEFAULT_STARTER_ENTITLEMENT);
+        setEntitlementLoaded(true);
+        return null;
+      }
       try {
         const next = await fetchMyEntitlement(existingForms);
         setEntitlement(next);
@@ -195,17 +236,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   useEffect(() => {
-    if (!firebaseUser || authStatus !== 'authenticated') {
-      if (!firebaseUser) {
-        setEntitlement(DEFAULT_STARTER_ENTITLEMENT);
-        setEntitlementLoaded(false);
-        setHasServerEntitlement(false);
-        lastSyncedRoleRef.current = null;
-      }
+    if (authStatus !== 'authenticated' || !profile?.uid) {
+      lastSyncedRoleRef.current = null;
+      setEntitlement(DEFAULT_STARTER_ENTITLEMENT);
+      setEntitlementLoaded(authStatus !== 'loading');
+      setHasServerEntitlement(false);
       return;
     }
 
     let active = true;
+    setEntitlementLoaded(false);
     void fetchMyEntitlement()
       .then((next) => {
         if (!active) return;
@@ -214,7 +254,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setHasServerEntitlement(true);
       })
       .catch((error) => {
-        console.error('Failed loading initial entitlement:', error);
+        if (!(error instanceof ApiError && error.status === 401)) {
+          console.error('Failed loading initial entitlement:', error);
+        }
         if (active) {
           setEntitlementLoaded(true);
         }
@@ -223,7 +265,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [authStatus, firebaseUser]);
+  }, [authStatus, profile?.uid]);
 
   useEffect(() => {
     if (!profile || !entitlementLoaded || !hasServerEntitlement) return;
@@ -255,54 +297,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     profile,
   ]);
 
-  useEffect(() => {
-    const unsubAuth = subscribeAuthState((nextUser) => {
-      if (isManualAuthFlowRef.current) {
-        return;
-      }
-
-      if (!nextUser) {
-        detachProfileListener();
-        setFirebaseUser(null);
-        setProfile(null);
-        setEntitlement(DEFAULT_STARTER_ENTITLEMENT);
-        setEntitlementLoaded(false);
-        setHasServerEntitlement(false);
-        setAuthStatus('unauthenticated');
-        return;
-      }
-
-      setFirebaseUser(nextUser);
-      setAuthError(null);
-      attachProfileListener(nextUser);
-    });
-
-    return () => {
-      unsubAuth();
-      detachProfileListener();
-    };
-  }, [attachProfileListener, detachProfileListener]);
-
   const clearAuthError = useCallback(() => {
     setAuthError(null);
   }, []);
 
   const openAuthPrompt = useCallback(
     (reason?: string, onAuthenticated?: PendingAuthCallback) => {
-      if (authStatus === 'authenticated' && profileRef.current) {
+      const currentProfile = profileRef.current;
+      if (currentProfile) {
         if (onAuthenticated) {
-          void Promise.resolve(onAuthenticated(profileRef.current)).catch((err) => {
-            console.error('Failed running authenticated action:', err);
+          void Promise.resolve(onAuthenticated(currentProfile)).catch((err) => {
+            console.error('Failed running action:', err);
           });
         }
         return;
       }
-      setAuthError(null);
       pendingAuthCallbackRef.current = onAuthenticated ?? null;
+      setAuthError(null);
       setAuthPromptReason(reason ?? null);
       setAuthPromptOpen(true);
     },
-    [authStatus],
+    [],
   );
 
   const closeAuthPrompt = useCallback(() => {
@@ -312,172 +327,216 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
   }, []);
 
-  const loginWithGoogle = useCallback(async () => {
-    setAuthError(null);
-    setAuthBusy(true);
-    isManualAuthFlowRef.current = true;
-
-    try {
-      const signedInUser = await signInWithGooglePopup();
-      firebaseUserRef.current = signedInUser;
-      setFirebaseUser(signedInUser);
-
-      let existingProfile = await getUserProfile(signedInUser.uid);
-      if (!existingProfile) {
-        const restored = await syncLegacyFirestoreDataForUser(signedInUser, {
-          force: true,
-        });
-        if (restored) {
-          existingProfile = restored;
-        }
-      } else if (!hasAttemptedLegacyMigration(signedInUser.uid)) {
-        void syncLegacyFirestoreDataForUser(signedInUser);
-      }
-
-      if (existingProfile) {
-        setProfile(existingProfile);
-        setAuthStatus('authenticated');
-        attachProfileListener(signedInUser);
-      } else {
-        setProfile(null);
-        setAuthStatus('needs_profile');
-      }
-    } catch (error) {
-      setAuthError(getFriendlyAuthErrorMessage(error));
-    } finally {
-      isManualAuthFlowRef.current = false;
-      setAuthBusy(false);
-    }
-  }, [attachProfileListener]);
-
-  const registerWithGoogle = useCallback(
-    async (displayName: string) => {
-      const validation = validateDisplayName(displayName);
-      if (!validation.valid) {
-        setAuthError(validation.error ?? 'Nama tampilan tidak valid.');
-        return;
-      }
-
+  const activateAuthenticatedProfile = useCallback(
+    (nextProfile: UserProfile) => {
+      setProfile(nextProfile);
+      setAuthStatus('authenticated');
       setAuthError(null);
-      setAuthBusy(true);
-      isManualAuthFlowRef.current = true;
-
-      try {
-        const signedInUser = await signInWithGooglePopup();
-        firebaseUserRef.current = signedInUser;
-        setFirebaseUser(signedInUser);
-
-        let existingProfile = await getUserProfile(signedInUser.uid);
-        if (!existingProfile) {
-          const restored = await syncLegacyFirestoreDataForUser(signedInUser, {
-            force: true,
-          });
-          if (restored) {
-            existingProfile = restored;
-          }
-        } else if (!hasAttemptedLegacyMigration(signedInUser.uid)) {
-          void syncLegacyFirestoreDataForUser(signedInUser);
-        }
-
-        const finalProfile =
-          existingProfile ??
-          (await createUserProfile({
-            uid: signedInUser.uid,
-            name: validation.sanitized,
-            email: signedInUser.email ?? '',
-            photoURL: signedInUser.photoURL ?? '',
-          }));
-
-        setProfile(finalProfile);
-        setAuthStatus('authenticated');
-        attachProfileListener(signedInUser);
-      } catch (error) {
-        setAuthError(getFriendlyAuthErrorMessage(error));
-      } finally {
-        isManualAuthFlowRef.current = false;
-        setAuthBusy(false);
-      }
+      setActiveSessionIdentity(nextProfile.uid);
+      attachProfileListener(nextProfile.uid);
     },
     [attachProfileListener],
   );
 
-  const completeProfileSetup = useCallback(
-    async (displayName: string) => {
-      if (!firebaseUser) {
-        setAuthError('Sesi Google tidak ditemukan. Silakan masuk ulang.');
-        return;
-      }
-
+  const instantRegister = useCallback(
+    async (displayName: string): Promise<UserProfile | null> => {
       const validation = validateDisplayName(displayName);
       if (!validation.valid) {
         setAuthError(validation.error ?? 'Nama tampilan tidak valid.');
-        return;
+        return null;
       }
-
       setAuthError(null);
       setAuthBusy(true);
-
       try {
-        const createdProfile = await createUserProfile({
-          uid: firebaseUser.uid,
-          name: validation.sanitized,
-          email: firebaseUser.email ?? '',
-          photoURL: firebaseUser.photoURL ?? '',
-        });
-        setProfile(createdProfile);
-        setAuthStatus('authenticated');
-        attachProfileListener(firebaseUser);
+        clearAllInMemoryVaultUnlockSessions();
+        const created = await instantRegisterAccount(validation.sanitized);
+        activateAuthenticatedProfile(created);
+        return created;
       } catch (error) {
         setAuthError(getFriendlyAuthErrorMessage(error));
+        return null;
       } finally {
         setAuthBusy(false);
       }
     },
-    [attachProfileListener, firebaseUser],
+    [activateAuthenticatedProfile],
   );
+
+  const loginWithPassword = useCallback(
+    async (identifier: string, password: string): Promise<UserProfile | null> => {
+      setAuthError(null);
+      setAuthBusy(true);
+      try {
+        clearAllInMemoryVaultUnlockSessions();
+        const loggedIn = await loginWithIdentifierPassword(identifier, password);
+        activateAuthenticatedProfile(loggedIn);
+        return loggedIn;
+      } catch (error) {
+        setAuthError(getFriendlyAuthErrorMessage(error));
+        return null;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [activateAuthenticatedProfile],
+  );
+
+  const loginWithGoogle = useCallback(async (): Promise<UserProfile | null> => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      clearAllInMemoryVaultUnlockSessions();
+      const { profile: signedProfile, firebaseUser: fbUser } =
+        await signInWithGooglePopup();
+      setFirebaseUser(fbUser);
+      activateAuthenticatedProfile(signedProfile);
+
+      void syncLegacyFirestoreDataForUser(fbUser).then((migrated) => {
+        if (migrated) {
+          setProfile(migrated);
+        }
+      });
+
+      return signedProfile;
+    } catch (error) {
+      setAuthError(getFriendlyAuthErrorMessage(error));
+      return null;
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [activateAuthenticatedProfile]);
+
+  const linkGoogleAccount = useCallback(async (): Promise<UserProfile | null> => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      const { profile: linkedProfile, firebaseUser: fbUser } =
+        await linkGoogleAccountPopup();
+      setFirebaseUser(fbUser);
+      setProfile(linkedProfile);
+      void refreshEntitlement();
+      return linkedProfile;
+    } catch (error) {
+      const friendly = getFriendlyAuthErrorMessage(error);
+      setAuthError(friendly);
+      throw new Error(friendly);
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [refreshEntitlement]);
 
   const updateProfileName = useCallback(
-    async (newName: string) => {
-      if (!firebaseUser) {
-        throw new Error('Anda belum login.');
-      }
-      await updateUserProfileName(firebaseUser.uid, newName);
+    async (newName: string): Promise<UserProfile | null> => {
+      const currentUid = profileRef.current?.uid;
+      if (!currentUid) return null;
+      const updated = await updateUserProfileName(currentUid, newName);
+      setProfile(updated);
+      return updated;
     },
-    [firebaseUser],
+    [],
   );
 
-  const updateAccountType = useCallback(
-    async (accountType: AccountType) => {
-      if (!firebaseUser) {
-        throw new Error('Anda belum login.');
-      }
-      await updateUserAccountType(firebaseUser.uid, accountType);
+  const updateUsername = useCallback(
+    async (newUsername: string): Promise<UserProfile | null> => {
+      const currentUid = profileRef.current?.uid;
+      if (!currentUid) return null;
+      const updated = await updateUserUsername(currentUid, newUsername);
+      setProfile(updated);
+      return updated;
     },
-    [firebaseUser],
+    [],
+  );
+
+  const updateEmail = useCallback(
+    async (newEmail: string): Promise<UserProfile | null> => {
+      const currentUid = profileRef.current?.uid;
+      if (!currentUid) return null;
+      const updated = await updateUserEmail(currentUid, newEmail);
+      setProfile(updated);
+      void refreshEntitlement();
+      return updated;
+    },
+    [refreshEntitlement],
+  );
+
+  const updateContactInfo = useCallback(
+    async (whatsapp: string, telegram: string): Promise<UserProfile | null> => {
+      const currentUid = profileRef.current?.uid;
+      if (!currentUid) return null;
+      const updated = await updateUserContact(currentUid, { whatsapp, telegram });
+      setProfile(updated);
+      return updated;
+    },
+    [],
+  );
+
+  const updateVisibilitySettings = useCallback(
+    async (input: {
+      contactVisibility?: VisibilityScope;
+      paymentVisibility?: VisibilityScope;
+    }): Promise<UserProfile | null> => {
+      const currentUid = profileRef.current?.uid;
+      if (!currentUid) return null;
+      const updated = await updateUserVisibility(currentUid, input);
+      setProfile(updated);
+      return updated;
+    },
+    [],
+  );
+
+  const setAccountPassword = useCallback(
+    async (
+      newPassword: string,
+      currentPassword?: string,
+    ): Promise<UserProfile | null> => {
+      const currentUid = profileRef.current?.uid;
+      if (!currentUid) return null;
+      const updated = await saveUserPassword(currentUid, {
+        newPassword,
+        ...(currentPassword ? { currentPassword } : {}),
+      });
+      setProfile(updated);
+      return updated;
+    },
+    [],
+  );
+
+  const updateAccountType = useCallback(async (accountType: AccountType) => {
+    const currentUid = profileRef.current?.uid;
+    if (!currentUid) return;
+    await updateUserAccountType(currentUid, accountType);
+    setProfile((prev) =>
+      prev ? { ...prev, accountType, updatedAt: fromMillis(Date.now()) } : prev,
+    );
+  }, []);
+
+  const updateThemePreference = useCallback(
+    async (themePreference: ThemeMode): Promise<UserProfile | null> => {
+      const currentUid = profileRef.current?.uid;
+      if (!currentUid) return null;
+      const updated = await updateUserThemePreference(currentUid, themePreference);
+      setProfile(updated);
+      return updated;
+    },
+    [],
   );
 
   const logout = useCallback(async () => {
-    setAuthError(null);
-    isManualAuthFlowRef.current = true;
-    detachProfileListener();
-    setFirebaseUser(null);
-    setProfile(null);
-    setEntitlement(DEFAULT_STARTER_ENTITLEMENT);
-    setEntitlementLoaded(false);
-    setHasServerEntitlement(false);
-    lastSyncedRoleRef.current = null;
-    setAuthStatus('unauthenticated');
-    await new Promise<void>((resolve) => {
-      window.setTimeout(resolve, 0);
-    });
+    setAuthBusy(true);
     try {
-      await logoutFirebase();
+      clearAllInMemoryVaultUnlockSessions();
+      detachProfileListener();
+      await logoutAuthSession();
+      setFirebaseUser(null);
+      setProfile(null);
+      setAuthStatus('unauthenticated');
+      setActiveSessionIdentity(null);
+      setEntitlement(DEFAULT_STARTER_ENTITLEMENT);
+      setAuthError(null);
     } finally {
-      isManualAuthFlowRef.current = false;
+      setAuthBusy(false);
     }
   }, [detachProfileListener]);
-
-  const isGuest = authStatus !== 'authenticated' || !profile;
 
   return (
     <AuthContext.Provider
@@ -485,7 +544,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         firebaseUser,
         profile,
         authStatus,
-        isGuest,
+        isGuest: authStatus === 'unauthenticated',
         authBusy,
         authError,
         authPromptOpen,
@@ -497,11 +556,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearAuthError,
         openAuthPrompt,
         closeAuthPrompt,
+        instantRegister,
+        loginWithPassword,
         loginWithGoogle,
-        registerWithGoogle,
-        completeProfileSetup,
+        linkGoogleAccount,
         updateProfileName,
+        updateUsername,
+        updateEmail,
+        updateContactInfo,
+        updateVisibilitySettings,
+        setAccountPassword,
         updateAccountType,
+        updateThemePreference,
         logout,
       }}
     >

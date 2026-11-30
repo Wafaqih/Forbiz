@@ -64,7 +64,7 @@ export const PLAN_DEFINITIONS: Record<PlanTier, PlanDefinition> = {
       'Maks. 100 respons per formulir',
       '1 daftar item (maks. 50 item)',
       'Upload file maks. 2 MB per file',
-      'Maks. 10 Anggota (Tidak dapat mengundang partner)',
+      'Undang hingga 10 Anggota (Partner butuh Pass)',
     ],
   },
   pic: {

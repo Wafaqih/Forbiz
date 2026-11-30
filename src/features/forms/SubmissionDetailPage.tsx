@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, Copy, ExternalLink, Loader2, Pencil } from 'lucide-react';
+import { ArrowLeft, Check, Copy, ExternalLink, Loader2, Lock, Pencil } from 'lucide-react';
 import {
+  isSensitiveFileAnswer,
   isSocialMediaAnswer,
   isTeamChoiceAnswer,
   isUploadedFileAnswer,
@@ -194,15 +195,25 @@ export function SubmissionDetailPage() {
               ) : Array.isArray(answer) ? (
                 <p className="text-sm text-slate-700">{answer.join(', ')}</p>
               ) : isUploadedFileAnswer(answer) ? (
-                <a
-                  href={answer.downloadURL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"
-                >
-                  <span>{answer.fileName}</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+                isSensitiveFileAnswer(answer) ? (
+                  <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600">
+                    <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span>{answer.fileName}</span>
+                    <span className="text-xs text-slate-500 font-normal">
+                      · Sensitif Content (Hanya Owner)
+                    </span>
+                  </span>
+                ) : (
+                  <a
+                    href={answer.downloadURL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"
+                  >
+                    <span>{answer.fileName}</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </a>
+                )
               ) : isTeamChoiceAnswer(answer) ? (
                 <p className="text-sm text-slate-700">{answer.teamName}</p>
               ) : isSocialMediaAnswer(answer) ? (

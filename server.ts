@@ -24,32 +24,35 @@ import {
   type BillingTransactionRecord,
   type SubscriptionRecord,
 } from './src/db/billing.ts';
-import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import {
+  getMaintenanceStateDb,
+  isMaintenanceAdminEmail,
+} from './src/db/maintenance.ts';
+import { adminAuth } from './src/lib/firebase-admin.ts';
+import {
+  requireAuth,
+  resolveAuthenticatedUser,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
 import { createAppRoutes } from './src/routes/appRoutes.ts';
-import { isTransientDbError } from './src/db/errors.ts';
+import { isAppHttpError, isSafeId, isTransientDbError } from './src/db/errors.ts';
+import {
+  assertAccountSecuredDb,
+  backfillLegacyUsersOnBootDb,
+} from './src/db/usersAndTeams.ts';
+import { getUploadQuestionForFormUploadDb } from './src/db/formsAndSubmissions.ts';
 import { db } from './src/db/index.ts';
 import { takeItemLists, forms, liveSheetShares, teamInvites } from './src/db/schema.ts';
 import { eq, or } from 'drizzle-orm';
+import {
+  storeEncryptedSensitiveFile,
+  validateSensitiveUploadAgainstSettings,
+} from './src/lib/sensitiveVault.ts';
 import {
   checkStorageAndNotifyIfNeeded,
   getCloudinaryCredentials,
   isStorageAlertRecipientEmail,
 } from './src/lib/storageMonitor.ts';
-
-interface FirebaseAppletConfig {
-  apiKey?: string;
-  projectId?: string;
-}
-
-function loadFirebaseConfig(): FirebaseAppletConfig {
-  try {
-    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    const raw = fs.readFileSync(configPath, 'utf-8');
-    return JSON.parse(raw) as FirebaseAppletConfig;
-  } catch {
-    return {};
-  }
-}
 
 function cleanEnv(value: string | undefined): string {
   if (!value) return '';
@@ -399,15 +402,6 @@ function verifyWebhookSecretIfConfigured(req: Request & { rawBody?: Buffer }): b
   return false;
 }
 
-function isSafeId(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    value.length >= 1 &&
-    value.length <= 128 &&
-    /^[a-zA-Z0-9_-]+$/.test(value)
-  );
-}
-
 function sanitizeFileSegment(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100) || 'file';
 }
@@ -425,43 +419,6 @@ function isRawResourceType(fileName: string, contentType: string): boolean {
     return false;
   }
   return true;
-}
-
-async function verifyFirebaseBearerToken(
-  authHeader: string | undefined,
-  firebaseApiKey: string | undefined,
-): Promise<{ uid: string } | null> {
-  if (!authHeader || !authHeader.startsWith('Bearer ') || !firebaseApiKey) {
-    return null;
-  }
-  const idToken = authHeader.slice('Bearer '.length).trim();
-  if (!idToken) {
-    return null;
-  }
-
-  try {
-    const response = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-      },
-    );
-    if (!response.ok) {
-      return null;
-    }
-    const payload = (await response.json()) as {
-      users?: Array<{ localId?: string; emailVerified?: boolean }>;
-    };
-    const user = payload.users?.[0];
-    if (!user?.localId || user.emailVerified !== true) {
-      return null;
-    }
-    return { uid: user.localId };
-  } catch {
-    return null;
-  }
 }
 
 function escapeHtml(str: string): string {
@@ -600,10 +557,18 @@ async function renderPublicSharePage(
 }
 
 async function startServer(): Promise<void> {
+  try {
+    const migratedCount = await backfillLegacyUsersOnBootDb();
+    if (migratedCount > 0) {
+      console.log(`Auto-backfilled ${migratedCount} legacy user record(s) with generated usernames.`);
+    }
+  } catch (error) {
+    console.warn('Deferred legacy user backfill on startup:', error instanceof Error ? error.message : error);
+  }
+
   const app = express();
   app.set('trust proxy', 1);
   const port = Number(process.env.PORT || 3000);
-  const firebaseConfig = loadFirebaseConfig();
 
   app.get('/take/:listId', (req, res) => {
     void renderPublicSharePage(req, res, 'take', req.params.listId);
@@ -618,6 +583,117 @@ async function startServer(): Promise<void> {
     void renderPublicSharePage(req, res, 'invite', req.params.inviteToken);
   });
 
+  app.post(
+    '/api/sensitive-files/upload',
+    async (req: Request, res: Response, next) => {
+      try {
+        const maintenance = await getMaintenanceStateDb();
+        if (maintenance.phase !== 'locked') {
+          next();
+          return;
+        }
+        const { user } = await resolveAuthenticatedUser(req).catch(() => ({
+          user: null,
+        }));
+        if (user && isMaintenanceAdminEmail(user.email)) {
+          next();
+          return;
+        }
+        res.status(503).json({
+          error:
+            maintenance.message ||
+            'Sistem sedang dalam pemeliharaan. Semua aktivitas ditahan sementara.',
+          code: 'MAINTENANCE_LOCKED',
+        });
+      } catch {
+        next();
+      }
+    },
+    requireAuth,
+    express.raw({ type: 'application/octet-stream', limit: '26mb' }),
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.headers['x-form-id'] ?? '').trim();
+        const submissionId = String(req.headers['x-submission-id'] ?? '').trim();
+        const questionId = String(req.headers['x-question-id'] ?? '').trim();
+        if (!isSafeId(formId) || !isSafeId(submissionId) || !isSafeId(questionId)) {
+          res.status(400).json({ error: 'Parameter unggahan sensitif content tidak valid.' });
+          return;
+        }
+
+        const rawNameHeader = String(req.headers['x-file-name'] ?? 'file-sensitif');
+        let fileName = 'file-sensitif';
+        try {
+          fileName = decodeURIComponent(rawNameHeader).trim().slice(0, 200) || 'file-sensitif';
+        } catch {
+          fileName = rawNameHeader.trim().slice(0, 200) || 'file-sensitif';
+        }
+
+        const contentType =
+          String(req.headers['x-file-content-type'] ?? 'application/octet-stream')
+            .trim()
+            .slice(0, 120) || 'application/octet-stream';
+
+        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+          res.status(400).json({ error: 'Isi file tidak boleh kosong.' });
+          return;
+        }
+
+        const { uploadSettings } = await getUploadQuestionForFormUploadDb(
+          formId,
+          questionId,
+          req.user!.uid,
+        );
+        const validation = validateSensitiveUploadAgainstSettings(
+          fileName,
+          contentType,
+          req.body.length,
+          uploadSettings,
+        );
+        if (!validation.valid) {
+          res.status(400).json({ error: validation.error || 'Sensitif content tidak valid.' });
+          return;
+        }
+
+        const stored = await storeEncryptedSensitiveFile({
+          formId,
+          submissionId,
+          questionId,
+          plaintext: req.body,
+        });
+
+        res.json({
+          fileName,
+          fileSize: req.body.length,
+          contentType,
+          storagePath: stored.storagePath,
+          downloadURL: '',
+          isSensitive: true,
+          storageProvider: stored.storageProvider,
+        });
+      } catch (error) {
+        if (isAppHttpError(error)) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        if (isTransientDbError(error)) {
+          res.status(503).json({
+            error: 'Koneksi database sedang disiapkan. Silakan coba sesaat lagi.',
+            code: 'DB_UNAVAILABLE',
+          });
+          return;
+        }
+        console.error('Error in POST /api/sensitive-files/upload:', error);
+        res.status(500).json({
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Gagal mengunggah dan mengenkripsi sensitif content.',
+        });
+      }
+    },
+  );
+
   app.use(
     express.json({
       limit: '5mb',
@@ -626,6 +702,63 @@ async function startServer(): Promise<void> {
       },
     }),
   );
+
+  app.use('/api', async (req: Request, res: Response, next) => {
+    const method = req.method.toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+      next();
+      return;
+    }
+
+    const apiPath = req.path;
+    if (
+      apiPath === '/realtime/stream' ||
+      apiPath === '/billing/webhook' ||
+      apiPath === '/admin/maintenance' ||
+      apiPath === '/auth/logout'
+    ) {
+      next();
+      return;
+    }
+
+    try {
+      const maintenance = await getMaintenanceStateDb();
+      if (maintenance.phase !== 'locked') {
+        next();
+        return;
+      }
+
+      if (apiPath === '/auth/google' && typeof req.body?.idToken === 'string') {
+        const decodedGoogle = await adminAuth
+          .verifyIdToken(req.body.idToken.trim())
+          .catch(() => null);
+        if (
+          decodedGoogle?.email_verified === true &&
+          isMaintenanceAdminEmail(decodedGoogle.email)
+        ) {
+          next();
+          return;
+        }
+      }
+
+      const { user } = await resolveAuthenticatedUser(req).catch(() => ({
+        user: null,
+      }));
+      if (user && isMaintenanceAdminEmail(user.email)) {
+        next();
+        return;
+      }
+
+      res.status(503).json({
+        error:
+          maintenance.message ||
+          'Sistem sedang dalam pemeliharaan. Semua aktivitas ditahan sementara.',
+        code: 'MAINTENANCE_LOCKED',
+      });
+    } catch {
+      next();
+    }
+  });
 
   app.use('/api', createAppRoutes());
 
@@ -736,15 +869,6 @@ async function startServer(): Promise<void> {
       }
 
       const planTier: PaidPlanTier = rawTier;
-      const apiKey = getPaymenkuApiKey();
-      if (!apiKey) {
-        res.status(503).json({
-          error:
-            'Pembayaran QRIS Paymenku belum dikonfigurasi. Atur PAYMENKU_API_KEY pada Secrets environment.',
-        });
-        return;
-      }
-
       const planDef = PLAN_DEFINITIONS[planTier];
       const amount = planDef.promoPriceIdr;
       const durationDays = planDef.durationDays ?? 30;
@@ -754,6 +878,15 @@ async function startServer(): Promise<void> {
         .toUpperCase()}`;
 
       try {
+        await assertAccountSecuredDb(uid);
+        const apiKey = getPaymenkuApiKey();
+        if (!apiKey) {
+          res.status(503).json({
+            error:
+              'Pembayaran QRIS Paymenku belum dikonfigurasi. Atur PAYMENKU_API_KEY pada Secrets environment.',
+          });
+          return;
+        }
         const sub = await getOrCreateSubscription(uid, email);
         if (sub.isPermanentAgency || isPermanentAgencyEmail(sub.email)) {
           res.status(400).json({
@@ -883,6 +1016,10 @@ async function startServer(): Promise<void> {
 
         res.json(serializeTransaction(updated));
       } catch (error) {
+        if (isAppHttpError(error)) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
         if (isTransientDbError(error)) {
           console.warn(
             'Transient DB error in POST /api/billing/checkout:',
@@ -1113,17 +1250,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  app.post('/api/cloudinary/sign', async (req: Request, res: Response) => {
-    const verifiedUser = await verifyFirebaseBearerToken(
-      req.headers.authorization,
-      firebaseConfig.apiKey,
-    );
-    if (!verifiedUser) {
-      res.status(401).json({
-        error: 'Sesi login tidak valid. Silakan muat ulang halaman dan login kembali.',
-      });
-      return;
-    }
+  app.post('/api/cloudinary/sign', requireAuth, async (req: AuthRequest, res: Response) => {
 
     const creds = getCloudinaryCredentials();
     if (!creds) {
@@ -1222,6 +1349,7 @@ async function startServer(): Promise<void> {
   app.listen(port, '0.0.0.0', () => {
     console.log(`Server listening on http://0.0.0.0:${port}`);
     setTimeout(() => {
+      void backfillLegacyUsersOnBootDb().catch(() => {});
       void checkStorageAndNotifyIfNeeded();
     }, 15_000);
     setInterval(() => {

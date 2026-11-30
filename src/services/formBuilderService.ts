@@ -74,6 +74,10 @@ export function subscribeForm(
     },
     onData,
     (error) => {
+      if (error instanceof ApiError && error.status === 401) {
+        if (shareToken && onPermissionDenied) onPermissionDenied();
+        return;
+      }
       if (
         (isPermissionDeniedError(error) ||
           (error instanceof ApiError && error.status === 404 && Boolean(shareToken))) &&
@@ -111,6 +115,10 @@ export function subscribeFormQuestions(
     },
     onData,
     (error) => {
+      if (error instanceof ApiError && error.status === 401) {
+        if (shareToken && onPermissionDenied) onPermissionDenied();
+        return;
+      }
       if (
         (isPermissionDeniedError(error) ||
           (error instanceof ApiError && error.status === 404 && Boolean(shareToken))) &&
@@ -130,6 +138,7 @@ export async function updateFormMetadata(
   input: {
     title: string;
     description: string;
+    bannerUrl?: string;
     nextVersion?: number;
   },
 ): Promise<void> {
@@ -144,6 +153,7 @@ export async function updateFormMetadata(
     body: {
       title: cleanTitle,
       description: cleanDescription,
+      ...(typeof input.bannerUrl === 'string' ? { bannerUrl: input.bannerUrl } : {}),
       ...(typeof input.nextVersion === 'number' && input.nextVersion >= 1
         ? { nextVersion: input.nextVersion }
         : {}),
@@ -212,7 +222,7 @@ export async function updateFormSubmissionTargetConfig(
     submissionTargetEnabled: boolean;
     submissionTargetDescription: string;
     submissionTargetDeadlineEnabled: boolean;
-    submissionTargetDeadlineMode: 'respondent' | 'owner';
+    submissionTargetDeadlineMode?: 'respondent' | 'owner';
     submissionTargetFixedDeadlineAt: string | null;
   },
 ): Promise<void> {
@@ -224,8 +234,7 @@ export async function updateFormSubmissionTargetConfig(
         submissionTargetEnabled: Boolean(config.submissionTargetEnabled),
         submissionTargetDescription: config.submissionTargetDescription.trim().slice(0, 1000),
         submissionTargetDeadlineEnabled: Boolean(config.submissionTargetDeadlineEnabled),
-        submissionTargetDeadlineMode:
-          config.submissionTargetDeadlineMode === 'owner' ? 'owner' : 'respondent',
+        submissionTargetDeadlineMode: 'owner',
         submissionTargetFixedDeadlineAt: config.submissionTargetFixedDeadlineAt ?? null,
       },
     },
@@ -272,6 +281,7 @@ export function subscribeFormPrivateFee(
     },
     onData,
     (error) => {
+      if (error instanceof ApiError && error.status === 401) return;
       if (isPermissionDeniedError(error) && onPermissionDenied) {
         onPermissionDenied();
         return;
@@ -363,6 +373,10 @@ export function subscribeBatchGroup(
     },
     onData,
     (error) => {
+      if (error instanceof ApiError && error.status === 401) {
+        if (shareToken && onPermissionDenied) onPermissionDenied();
+        return;
+      }
       if (isPermissionDeniedError(error) && onPermissionDenied) {
         onPermissionDenied();
         return;

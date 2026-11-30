@@ -8,11 +8,14 @@ import {
   Layers,
   LayoutDashboard,
   Menu,
+  Moon,
+  Sun,
   UserCircle,
   X,
 } from 'lucide-react';
 import { NotificationBell } from '@/src/components/NotificationBell';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
+import { useTheme } from '@/src/contexts/ThemeContext';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import {
   markAllNotificationsRead,
@@ -43,6 +46,7 @@ const NAV_ITEMS = [
 
 export function AppLayout({ children }: AppLayoutProps) {
   const { profile, entitlement } = useAuth();
+  const { theme, setTheme, savingTheme } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pendingRecapCount, setPendingRecapCount] = useState(0);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -135,6 +139,11 @@ export function AppLayout({ children }: AppLayoutProps) {
     }
   };
 
+  const handleToggleTheme = () => {
+    const next = theme === 'dark' ? 'light' : 'dark';
+    void setTheme(next);
+  };
+
   const handleMarkNotificationRead = (notificationId: string) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n)),
@@ -194,17 +203,33 @@ export function AppLayout({ children }: AppLayoutProps) {
                 className="h-8 w-auto object-contain"
               />
             </Link>
-            {profile && (
-              <NotificationBell
-                notifications={notifications}
-                unreadCount={unreadCount}
-                soundEnabled={soundEnabled}
-                onToggleSound={handleToggleNotificationSound}
-                onMarkRead={handleMarkNotificationRead}
-                onMarkAllRead={handleMarkAllNotificationsRead}
-                align="left"
-              />
-            )}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handleToggleTheme}
+                disabled={savingTheme}
+                title={theme === 'dark' ? 'Mode terang (aktif: gelap)' : 'Mode gelap (aktif: terang)'}
+                aria-label="Ganti tema tampilan"
+                className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              >
+                {theme === 'dark' ? (
+                  <Sun className="w-4 h-4 text-amber-500" />
+                ) : (
+                  <Moon className="w-4 h-4 text-slate-600" />
+                )}
+              </button>
+              {profile && (
+                <NotificationBell
+                  notifications={notifications}
+                  unreadCount={unreadCount}
+                  soundEnabled={soundEnabled}
+                  onToggleSound={handleToggleNotificationSound}
+                  onMarkRead={handleMarkNotificationRead}
+                  onMarkAllRead={handleMarkAllNotificationsRead}
+                  align="left"
+                />
+              )}
+            </div>
           </div>
           {renderNavLinks()}
         </div>
@@ -244,6 +269,20 @@ export function AppLayout({ children }: AppLayoutProps) {
           />
         </Link>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={handleToggleTheme}
+            disabled={savingTheme}
+            title={theme === 'dark' ? 'Mode terang (aktif: gelap)' : 'Mode gelap (aktif: terang)'}
+            aria-label="Ganti tema tampilan"
+            className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+          >
+            {theme === 'dark' ? (
+              <Sun className="w-4 h-4 text-amber-500" />
+            ) : (
+              <Moon className="w-4 h-4 text-slate-600" />
+            )}
+          </button>
           {profile && (
             <NotificationBell
               notifications={notifications}

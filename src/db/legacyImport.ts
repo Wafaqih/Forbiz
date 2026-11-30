@@ -23,7 +23,7 @@ import {
   teamInvites,
   users,
 } from './schema.ts';
-import { serializeUser } from './usersAndTeams.ts';
+import { generateUniqueUsernameDb, serializeUser } from './usersAndTeams.ts';
 import type { BatchGroupItem } from '../types/form.ts';
 import type { SocialPlatform } from '../types/socialMedia.ts';
 
@@ -342,12 +342,19 @@ export async function importLegacyFirestoreDataDb(
             ? rawProfile.accountType
             : 'standard';
 
+        const generatedUsername = await generateUniqueUsernameDb(finalName);
+
         await tx
           .insert(users)
           .values({
             uid: authUid,
             name: finalName,
+            username: generatedUsername,
             email: normalizedAuthEmail,
+            passwordHash: null,
+            googleUid: authUid,
+            googleEmail: normalizedAuthEmail || null,
+            tokenVersion: 1,
             photoUrl: cleanPhotoUrl(rawProfile.photoURL),
             accountType,
             upgradedAt: parseOptionalDate(rawProfile.upgradedAt),

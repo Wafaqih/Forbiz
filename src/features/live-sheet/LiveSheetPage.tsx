@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowDown,
@@ -8,13 +8,24 @@ import {
   Download,
   ExternalLink,
   Eye,
+  History,
   Loader2,
+  Lock,
+  LockOpen,
   Pencil,
   Search,
   Share2,
+  ShieldCheck,
   Table2,
   Trash2,
 } from 'lucide-react';
+import {
+  FormVaultSettingsModal,
+  SensitiveFilePreviewModal,
+  VaultUnlockModal,
+  formatRemainingCountdown,
+  type SensitivePreviewTarget,
+} from '@/src/components/SensitiveVaultModals';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
@@ -36,12 +47,18 @@ import {
   exportBatchGroupToExcel,
   exportSubmissionsToCsv,
   formatAnswerAsText,
+  isSensitiveFileAnswer,
   isSocialMediaAnswer,
   isTeamChoiceAnswer,
   isUploadedFileAnswer,
   subscribeFormSubmissions,
   updateSubmissionApproval,
 } from '@/src/services/liveSheetService';
+import {
+  clearInMemoryVaultUnlockSession,
+  getInMemoryVaultUnlockSession,
+  type VaultUnlockSession,
+} from '@/src/services/sensitiveFileService';
 import { SocialAccountConfirmModal } from '@/src/components/SocialAccountConfirmModal';
 import { formatFollowersCount } from '@/src/types/socialMedia';
 import {
@@ -58,6 +75,7 @@ import type {
   FormQuestion,
   FormSummary,
   SubmissionRecord,
+  UploadedFileAnswer,
 } from '@/src/types/form';
 import type { PaymentInfo } from '@/src/types/user';
 import {
@@ -117,6 +135,18 @@ export function LiveSheetPage() {
     username: string;
     accountUrl: string;
   } | null>(null);
+
+  const [vaultSession, setVaultSession] = useState<VaultUnlockSession | null>(null);
+  const [vaultNowMs, setVaultNowMs] = useState(() => Date.now());
+  const [unlockModalOpen, setUnlockModalOpen] = useState(false);
+  const [pendingPreviewTarget, setPendingPreviewTarget] =
+    useState<SensitivePreviewTarget | null>(null);
+  const [activePreviewTarget, setActivePreviewTarget] =
+    useState<SensitivePreviewTarget | null>(null);
+  const [vaultSettingsOpen, setVaultSettingsOpen] = useState(false);
+  const [vaultSettingsInitialTab, setVaultSettingsInitialTab] = useState<
+    'password' | 'reset' | 'logs'
+  >('logs');
 
   const batchTabListRef = useRef<HTMLDivElement | null>(null);
   const batchTabButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -207,6 +237,29 @@ export function LiveSheetPage() {
 
   const form = activeFormId === formId ? routeForm : switchedForm;
   const shareTargetId = batchGroupId || formId || null;
+
+  useEffect(() => {
+    setActivePreviewTarget(null);
+    setPendingPreviewTarget(null);
+    setUnlockModalOpen(false);
+    setVaultSession(activeFormId ? getInMemoryVaultUnlockSession(activeFormId) : null);
+    setVaultNowMs(Date.now());
+  }, [activeFormId, form?.sensitiveVaultUpdatedAt]);
+
+  useEffect(() => {
+    if (!vaultSession || !activeFormId) return;
+    setVaultNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setVaultNowMs(now);
+      if (now >= vaultSession.expiresAt) {
+        clearInMemoryVaultUnlockSession(activeFormId);
+        setVaultSession(null);
+        setActivePreviewTarget(null);
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [activeFormId, vaultSession]);
 
   useEffect(() => {
     if (!profileUid || !routeFormLoaded || !batchGroupLoaded) return;
@@ -385,6 +438,59 @@ export function LiveSheetPage() {
     sortField,
     submissions,
   ]);
+
+  const hasSensitiveVaultFeature = useMemo(
+    () =>
+      Boolean(form?.hasSensitiveVaultPassword) ||
+      questions.some(
+        (q) => q.type === 'upload_file' && Boolean(q.uploadSettings?.isSensitive),
+      ) ||
+      submissions.some((sub) =>
+        Object.values(sub.answers ?? {}).some((ans) => isSensitiveFileAnswer(ans)),
+      ),
+    [form?.hasSensitiveVaultPassword, questions, submissions],
+  );
+
+  const handleRequestOpenSensitiveFile = useCallback(
+    (sub: SubmissionRecord, questionId: string, file: UploadedFileAnswer) => {
+      if (!form) return;
+      const target: SensitivePreviewTarget = {
+        formId: form.id,
+        submissionId: sub.id,
+        questionId,
+        respondentName: sub.userName,
+        file,
+      };
+      const session = getInMemoryVaultUnlockSession(form.id);
+      setVaultSession(session);
+      if (session) {
+        setActivePreviewTarget(target);
+      } else {
+        setPendingPreviewTarget(target);
+        setUnlockModalOpen(true);
+      }
+    },
+    [form],
+  );
+
+  const handleLockVaultNow = useCallback(() => {
+    if (form?.id) {
+      clearInMemoryVaultUnlockSession(form.id);
+    }
+    setVaultSession(null);
+    setActivePreviewTarget(null);
+    setPendingPreviewTarget(null);
+  }, [form?.id]);
+
+  const handleVaultLockedError = useCallback(() => {
+    if (form?.id) {
+      clearInMemoryVaultUnlockSession(form.id);
+    }
+    setVaultSession(null);
+    setPendingPreviewTarget(activePreviewTarget);
+    setActivePreviewTarget(null);
+    setUnlockModalOpen(true);
+  }, [activePreviewTarget, form?.id]);
 
   const handleToggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -683,6 +789,88 @@ export function LiveSheetPage() {
         </div>
       ) : (
         <>
+          {hasSensitiveVaultFeature && (
+            <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                    vaultSession
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-700 border-amber-200'
+                  }`}
+                >
+                  {vaultSession ? (
+                    <LockOpen className="w-4 h-4" />
+                  ) : (
+                    <Lock className="w-4 h-4" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-semibold text-slate-900">
+                      {vaultSession
+                        ? 'Brankas Sensitif Content Terbuka'
+                        : 'Brankas Sensitif Content Terkunci'}
+                    </span>
+                    {vaultSession && (
+                      <span className="inline-flex items-center px-2 py-0.5 text-[11px] font-mono tabular-nums font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md">
+                        Sisa {formatRemainingCountdown(vaultSession.expiresAt, vaultNowMs)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    {vaultSession
+                      ? 'Sesi aktif di memori browser dan otomatis terkunci saat halaman dimuat ulang.'
+                      : 'Lampiran sensitif content responden terenkripsi. Buka brankas dengan password untuk melihat konten.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                {vaultSession ? (
+                  <button
+                    type="button"
+                    onClick={handleLockVaultNow}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    Kunci Sekarang
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingPreviewTarget(null);
+                      setUnlockModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg cursor-pointer"
+                  >
+                    <LockOpen className="w-3.5 h-3.5" />
+                    Buka Brankas
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVaultSettingsInitialTab(
+                      form.hasSensitiveVaultPassword ? 'logs' : 'password',
+                    );
+                    setVaultSettingsOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg cursor-pointer"
+                >
+                  {form.hasSensitiveVaultPassword ? (
+                    <History className="w-3.5 h-3.5" />
+                  ) : (
+                    <ShieldCheck className="w-3.5 h-3.5 text-amber-600" />
+                  )}
+                  {form.hasSensitiveVaultPassword ? 'Pengaturan & Log' : 'Atur Password'}
+                </button>
+              </div>
+            </div>
+          )}
+
           {(form.takeItemListId || form.submissionTargetEnabled) && (
             <div
               role="tablist"
@@ -889,15 +1077,33 @@ export function LiveSheetPage() {
                                 ) : Array.isArray(val) ? (
                                   <span className="line-clamp-2">{val.join(', ')}</span>
                                 ) : isUploadedFileAnswer(val) ? (
-                                  <a
-                                    href={val.downloadURL}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-brand-600 hover:text-brand-700 font-medium truncate max-w-[200px]"
-                                  >
-                                    <span className="truncate">{val.fileName}</span>
-                                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                                  </a>
+                                  isSensitiveFileAnswer(val) ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleRequestOpenSensitiveFile(sub, col.id, val)
+                                      }
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md cursor-pointer max-w-[220px]"
+                                    >
+                                      {vaultSession ? (
+                                        <LockOpen className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                      ) : (
+                                        <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                                      )}
+                                      <span className="truncate">{val.fileName}</span>
+                                      <span className="shrink-0 text-amber-700">· Buka</span>
+                                    </button>
+                                  ) : (
+                                    <a
+                                      href={val.downloadURL}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-brand-600 hover:text-brand-700 font-medium truncate max-w-[200px]"
+                                    >
+                                      <span className="truncate">{val.fileName}</span>
+                                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                    </a>
+                                  )
                                 ) : isTeamChoiceAnswer(val) ? (
                                   <span className="line-clamp-2">{val.teamName}</span>
                                 ) : isSocialMediaAnswer(val) ? (
@@ -1043,6 +1249,7 @@ export function LiveSheetPage() {
       <SubmissionInspectorModal
         submission={selectedSubmission}
         paymentInfoMap={paymentInfoMap}
+        onOpenSensitiveFile={handleRequestOpenSensitiveFile}
         onClose={() => setSelectedSubmission(null)}
       />
 
@@ -1086,6 +1293,56 @@ export function LiveSheetPage() {
           accountUrl={confirmSocial.accountUrl}
           onClose={() => setConfirmSocial(null)}
         />
+      )}
+
+      {form && (
+        <>
+          <VaultUnlockModal
+            open={unlockModalOpen}
+            formId={form.id}
+            formTitle={form.title}
+            hasVaultPassword={Boolean(form.hasSensitiveVaultPassword)}
+            onOpenSettings={() => {
+              setVaultSettingsInitialTab(
+                form.hasSensitiveVaultPassword ? 'reset' : 'password',
+              );
+              setVaultSettingsOpen(true);
+            }}
+            onUnlocked={(session) => {
+              setVaultSession(session);
+              setVaultNowMs(Date.now());
+              setUnlockModalOpen(false);
+              if (pendingPreviewTarget) {
+                setActivePreviewTarget(pendingPreviewTarget);
+                setPendingPreviewTarget(null);
+              }
+            }}
+            onClose={() => {
+              setUnlockModalOpen(false);
+              setPendingPreviewTarget(null);
+            }}
+          />
+
+          <SensitiveFilePreviewModal
+            target={activePreviewTarget}
+            ownerEmail={profile.email}
+            vaultExpiresAt={vaultSession?.expiresAt ?? null}
+            onLockNow={handleLockVaultNow}
+            onVaultLockedError={handleVaultLockedError}
+            onClose={() => setActivePreviewTarget(null)}
+          />
+
+          <FormVaultSettingsModal
+            open={vaultSettingsOpen}
+            formId={form.id}
+            formTitle={form.title}
+            hasVaultPassword={Boolean(form.hasSensitiveVaultPassword)}
+            ownerEmail={profile.email}
+            readOnly={Boolean(form.isArchived)}
+            initialTab={vaultSettingsInitialTab}
+            onClose={() => setVaultSettingsOpen(false)}
+          />
+        </>
       )}
     </div>
   );

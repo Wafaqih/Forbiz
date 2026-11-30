@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArchiveRestore,
   ArrowLeft,
-  Banknote,
   Calendar,
   Check,
   ClipboardCheck,
@@ -18,11 +17,14 @@ import {
   Plus,
   ScrollText,
   Send,
+  ShieldCheck,
   Table2,
   Target,
   Users,
   X,
+  Image as ImageIcon,
 } from 'lucide-react';
+import { FormVaultSettingsModal } from '@/src/components/SensitiveVaultModals';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import {
   getNextUpgradeTier,
@@ -31,6 +33,7 @@ import {
 } from '@/src/config/plans';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
+import { compressImageFileToDataUrl } from '@/src/utils/imageCompression';
 import {
   COMPONENT_CATEGORIES,
   ComponentPickerModal,
@@ -46,7 +49,6 @@ import {
   deleteFormQuestion,
   duplicateFormQuestion,
   FORM_DESC_MAX_LENGTH,
-  FORM_FEE_MAX,
   FORM_RESPONSE_LIMIT_MAX,
   FORM_TITLE_MAX_LENGTH,
   publishForm,
@@ -55,11 +57,9 @@ import {
   setFormArchived,
   subscribeBatchGroup,
   subscribeForm,
-  subscribeFormPrivateFee,
   subscribeFormQuestions,
   updateFormApprovement,
   updateFormMetadata,
-  updateFormPrivateFee,
   updateFormResponseLimit,
   updateFormSchedule,
   updateFormSubmissionTargetConfig,
@@ -116,20 +116,22 @@ export function FormBuilderPage() {
   const [formLoaded, setFormLoaded] = useState(false);
   const [batchGroup, setBatchGroup] = useState<BatchGroup | null>(null);
 
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
+  const [title, setTitle] = useState<string>('');
+  const [description, setDescription] = useState<string>('');
+  const [bannerUrl, setBannerUrl] = useState<string>('');
+  const [showBannerPlaceholder, setShowBannerPlaceholder] = useState<boolean>(false);
+  const bannerUrlRef = useRef(bannerUrl);
+  bannerUrlRef.current = bannerUrl;
+  const bannerFileInputRef = useRef<HTMLInputElement>(null);
   const [questions, setQuestions] = useState<FormQuestion[]>([]);
   const [questionsLoaded, setQuestionsLoaded] = useState(false);
   const [takeItemLists, setTakeItemLists] = useState<TakeItemList[]>([]);
   const [partnerTeams, setPartnerTeams] = useState<TeamConnection[]>([]);
   const [responseLimitEnabled, setResponseLimitEnabled] = useState(false);
   const [responseLimitInput, setResponseLimitInput] = useState('10');
-  const [privateFee, setPrivateFee] = useState(0);
   const [activeSettingModal, setActiveSettingModal] = useState<
-    'quota' | 'item' | 'fee' | 'schedule' | 'approvement' | 'target' | null
+    'quota' | 'item' | 'schedule' | 'approvement' | 'target' | 'vault' | null
   >(null);
-  const [feeInput, setFeeInput] = useState('');
-  const [savingFee, setSavingFee] = useState(false);
   const [scheduleOpenInput, setScheduleOpenInput] = useState('');
   const [scheduleCloseInput, setScheduleCloseInput] = useState('');
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -144,8 +146,6 @@ export function FormBuilderPage() {
   const [savingApprovement, setSavingApprovement] = useState(false);
   const [targetEnabledDraft, setTargetEnabledDraft] = useState(false);
   const [targetDescriptionDraft, setTargetDescriptionDraft] = useState('');
-  const [targetDeadlineEnabledDraft, setTargetDeadlineEnabledDraft] = useState(false);
-  const [targetDeadlineModeDraft, setTargetDeadlineModeDraft] = useState<'respondent' | 'owner'>('respondent');
   const [targetFixedDeadlineDraft, setTargetFixedDeadlineDraft] = useState('');
   const [targetConfigError, setTargetConfigError] = useState<string | null>(null);
   const [savingTargetConfig, setSavingTargetConfig] = useState(false);
@@ -184,13 +184,22 @@ export function FormBuilderPage() {
   const responseLimitInputRef = useRef(responseLimitInput);
   responseLimitInputRef.current = responseLimitInput;
 
+  const descriptionTextAreaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = descriptionTextAreaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+    }
+  }, [description]);
+
   const profileUid = profile?.uid ?? null;
 
   useEffect(() => {
     if (!formId || !profileUid) {
       setForm(null);
       setQuestions([]);
-      setPrivateFee(0);
       setFormLoaded(false);
       setQuestionsLoaded(false);
       return;
@@ -200,8 +209,12 @@ export function FormBuilderPage() {
       setForm(nextForm);
       setFormLoaded(true);
       if (nextForm && !isLocalMetaDirtyRef.current) {
-        setTitle(nextForm.title);
-        setDescription(nextForm.description);
+        setTitle(nextForm.title ?? '');
+        setDescription(nextForm.description ?? '');
+        setBannerUrl(nextForm.bannerUrl ?? '');
+        if (nextForm.bannerUrl) {
+          setShowBannerPlaceholder(true);
+        }
       }
       if (nextForm && !isLocalLimitDirtyRef.current) {
         const hasLimit =
@@ -229,16 +242,9 @@ export function FormBuilderPage() {
       setQuestionsLoaded(true);
     });
 
-    const unsubPrivateFee = subscribeFormPrivateFee(
-      formId,
-      setPrivateFee,
-      () => setPrivateFee(0),
-    );
-
     return () => {
       unsubForm();
       unsubQuestions();
-      unsubPrivateFee();
       if (metaTimerRef.current) window.clearTimeout(metaTimerRef.current);
       if (limitTimerRef.current) window.clearTimeout(limitTimerRef.current);
       Object.values(questionTimersRef.current).forEach((t) => window.clearTimeout(t));
@@ -291,6 +297,7 @@ export function FormBuilderPage() {
           await updateFormMetadata(formId, {
             title: titleRef.current,
             description: descriptionRef.current,
+            bannerUrl: bannerUrlRef.current,
           });
           isLocalMetaDirtyRef.current = false;
           setSaveState('saved');
@@ -718,6 +725,7 @@ export function FormBuilderPage() {
         updateFormMetadata(formId, {
           title: titleRef.current,
           description: descriptionRef.current,
+          bannerUrl: bannerUrlRef.current,
         }).then(() => {
           isLocalMetaDirtyRef.current = false;
         }),
@@ -762,6 +770,16 @@ export function FormBuilderPage() {
     setActionBusy(true);
     try {
       await flushPendingSaves();
+      const hasSensitive = questionsRef.current.some(
+        (q) => q.type === 'upload_file' && Boolean(q.uploadSettings?.isSensitive),
+      );
+      if (hasSensitive && !formRef.current?.hasSensitiveVaultPassword) {
+        setActionError(
+          'Atur Password Brankas Sensitif Content terlebih dahulu sebelum mempublikasikan formulir.',
+        );
+        setActiveSettingModal('vault');
+        return;
+      }
       await publishForm(formId);
     } catch (error) {
       setSaveState('idle');
@@ -923,11 +941,6 @@ export function FormBuilderPage() {
     }
   };
 
-  const handleOpenFeeModal = () => {
-    setFeeInput(privateFee > 0 ? String(privateFee) : '');
-    setActiveSettingModal('fee');
-  };
-
   const handleOpenScheduleModal = () => {
     setScheduleOpenInput(toLocalDateTimeInput(form?.submissionOpenAt));
     setScheduleCloseInput(toLocalDateTimeInput(form?.submissionCloseAt));
@@ -986,14 +999,13 @@ export function FormBuilderPage() {
   };
 
   const handleOpenTargetModal = () => {
-    setTargetEnabledDraft(Boolean(form?.submissionTargetEnabled));
+    const enabled = Boolean(form?.submissionTargetEnabled);
+    setTargetEnabledDraft(enabled);
     setTargetDescriptionDraft(form?.submissionTargetDescription ?? '');
-    setTargetDeadlineEnabledDraft(Boolean(form?.submissionTargetDeadlineEnabled));
-    setTargetDeadlineModeDraft(
-      form?.submissionTargetDeadlineMode === 'owner' ? 'owner' : 'respondent',
-    );
     setTargetFixedDeadlineDraft(
-      toLocalDateTimeInput(form?.submissionTargetFixedDeadlineAt),
+      form?.submissionTargetDeadlineEnabled
+        ? toLocalDateTimeInput(form?.submissionTargetFixedDeadlineAt)
+        : '',
     );
     setTargetConfigError(null);
     setActiveSettingModal('target');
@@ -1003,19 +1015,12 @@ export function FormBuilderPage() {
     e.preventDefault();
     if (!formId || isClosed || savingTargetConfig) return;
 
-    const effectiveDeadlineEnabled = targetEnabledDraft && targetDeadlineEnabledDraft;
-    const effectiveDeadlineMode: 'respondent' | 'owner' =
-      effectiveDeadlineEnabled && targetDeadlineModeDraft === 'owner'
-        ? 'owner'
-        : 'respondent';
+    const trimmedDeadline = targetFixedDeadlineDraft.trim();
+    const effectiveDeadlineEnabled = targetEnabledDraft && trimmedDeadline.length > 0;
 
     let fixedDeadlineIso: string | null = null;
-    if (effectiveDeadlineEnabled && effectiveDeadlineMode === 'owner') {
-      if (!targetFixedDeadlineDraft.trim()) {
-        setTargetConfigError('Tentukan batas waktu (deadline) formulir.');
-        return;
-      }
-      const parsed = new Date(targetFixedDeadlineDraft);
+    if (effectiveDeadlineEnabled) {
+      const parsed = new Date(trimmedDeadline);
       if (Number.isNaN(parsed.getTime())) {
         setTargetConfigError('Format deadline tidak valid.');
         return;
@@ -1032,7 +1037,7 @@ export function FormBuilderPage() {
         submissionTargetEnabled: targetEnabledDraft,
         submissionTargetDescription: targetDescriptionDraft,
         submissionTargetDeadlineEnabled: effectiveDeadlineEnabled,
-        submissionTargetDeadlineMode: effectiveDeadlineMode,
+        submissionTargetDeadlineMode: 'owner',
         submissionTargetFixedDeadlineAt: fixedDeadlineIso,
       });
       setSaveState('saved');
@@ -1107,32 +1112,6 @@ export function FormBuilderPage() {
     }
   };
 
-  const handleSaveFee = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formId || !profile || savingFee) return;
-    const digitsOnly = feeInput.replace(/[^0-9]/g, '');
-    const parsed = Number.parseInt(digitsOnly, 10);
-    const nextFee =
-      Number.isFinite(parsed) && parsed > 0
-        ? Math.min(FORM_FEE_MAX, parsed)
-        : 0;
-    setSavingFee(true);
-    setSaveState('saving');
-    setActionError(null);
-    try {
-      await updateFormPrivateFee(formId, profile.uid, nextFee);
-      setSaveState('saved');
-      setActiveSettingModal(null);
-    } catch (error) {
-      setSaveState('idle');
-      setActionError(
-        error instanceof Error ? error.message : 'Gagal menyimpan nominal fee.',
-      );
-    } finally {
-      setSavingFee(false);
-    }
-  };
-
   if (!profile) {
     return (
       <div className="max-w-md mx-auto py-8">
@@ -1173,8 +1152,8 @@ export function FormBuilderPage() {
   return (
     <div className="space-y-6 max-w-3xl mx-auto">
       {/* Top Action Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-slate-200">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex flex-col gap-3.5 pb-5 border-b border-slate-200">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
           <Link
             to="/forms"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap shrink-0"
@@ -1210,7 +1189,7 @@ export function FormBuilderPage() {
           </span>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             disabled={actionBusy}
@@ -1250,23 +1229,34 @@ export function FormBuilderPage() {
           </button>
 
           {form.status === 'Published' && (
-            <button
-              type="button"
-              onClick={() => void handleCopyLink()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {copiedLink ? (
-                <>
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  Tautan Tersalin
-                </>
-              ) : (
-                <>
-                  <Link2 className="w-3.5 h-3.5" />
-                  Salin Tautan
-                </>
+            <>
+              {!isArchived && (
+                <Link
+                  to={`/f/${form.id}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-brand-700 bg-brand-50 border border-brand-200 hover:bg-brand-100 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Buka Formulir
+                </Link>
               )}
-            </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyLink()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    Tautan Tersalin
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="w-3.5 h-3.5" />
+                    Salin Tautan
+                  </>
+                )}
+              </button>
+            </>
           )}
 
           {!isArchived && form.status === 'Draft' && (
@@ -1369,7 +1359,6 @@ export function FormBuilderPage() {
             const hasLimit =
               typeof form.responseLimit === 'number' && form.responseLimit >= 1;
             const hasItem = Boolean(form.takeItemListId);
-            const hasFee = privateFee > 0;
             const hasSchedule = Boolean(
               form.submissionOpenAt || form.submissionCloseAt,
             );
@@ -1435,33 +1424,6 @@ export function FormBuilderPage() {
 
                 <button
                   type="button"
-                  onClick={handleOpenFeeModal}
-                  aria-label="Fee"
-                  title={
-                    hasFee
-                      ? `Fee: Rp ${new Intl.NumberFormat('id-ID').format(privateFee)}`
-                      : 'Fee'
-                  }
-                  className={
-                    hasFee
-                      ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer'
-                      : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-lg transition-colors cursor-pointer'
-                  }
-                >
-                  <Banknote
-                    className={`w-4 h-4 shrink-0 ${
-                      hasFee ? 'text-brand-600' : ''
-                    }`}
-                  />
-                  {hasFee && (
-                    <span className="font-mono tabular-nums">
-                      Rp {new Intl.NumberFormat('id-ID').format(privateFee)}
-                    </span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
                   onClick={handleOpenScheduleModal}
                   aria-label="Jadwal pengisian"
                   title={hasSchedule ? `Jadwal: ${scheduleChip}` : 'Jadwal pengisian'}
@@ -1520,8 +1482,6 @@ export function FormBuilderPage() {
                 {(() => {
                   const hasTarget = Boolean(form.submissionTargetEnabled);
                   const hasDeadline = Boolean(form.submissionTargetDeadlineEnabled);
-                  const isOwnerDeadline =
-                    hasDeadline && form.submissionTargetDeadlineMode === 'owner';
                   return (
                     <button
                       type="button"
@@ -1530,10 +1490,8 @@ export function FormBuilderPage() {
                       title={
                         hasTarget
                           ? hasDeadline
-                            ? isOwnerDeadline
-                              ? 'Submission Target aktif (deadline pemilik formulir)'
-                              : 'Submission Target aktif (deadline responden)'
-                            : 'Submission Target aktif'
+                            ? 'Submission Target aktif (deadline aktif)'
+                            : 'Submission Target aktif (tanpa deadline)'
                           : 'Submission Target'
                       }
                       className={
@@ -1549,20 +1507,176 @@ export function FormBuilderPage() {
                       />
                       {hasTarget && (
                         <span className="whitespace-nowrap">
-                          {hasDeadline
-                            ? isOwnerDeadline
-                              ? 'Target · Deadline Pemilik'
-                              : 'Target · Deadline'
-                            : 'Target'}
+                          {hasDeadline ? 'Target · Deadline Aktif' : 'Target · Tanpa Deadline'}
                         </span>
                       )}
                     </button>
                   );
                 })()}
+
+                {(() => {
+                  const hasSensitiveQuestions = questions.some(
+                    (q) => q.type === 'upload_file' && Boolean(q.uploadSettings?.isSensitive),
+                  );
+                  const hasVaultPassword = Boolean(form.hasSensitiveVaultPassword);
+                  const needsVaultSetup = hasSensitiveQuestions && !hasVaultPassword;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setActiveSettingModal('vault')}
+                      aria-label="Brankas Sensitif Content"
+                      title={
+                        needsVaultSetup
+                          ? 'Brankas Sensitif Content: Password belum diatur'
+                          : hasVaultPassword
+                            ? 'Brankas Sensitif Content aktif'
+                            : 'Brankas Sensitif Content'
+                      }
+                      className={
+                        needsVaultSetup
+                          ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-lg transition-colors cursor-pointer'
+                          : hasVaultPassword
+                            ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer'
+                            : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-lg transition-colors cursor-pointer'
+                      }
+                    >
+                      <ShieldCheck
+                        className={`w-4 h-4 shrink-0 ${
+                          needsVaultSetup
+                            ? 'text-amber-600'
+                            : hasVaultPassword
+                              ? 'text-brand-600'
+                              : ''
+                        }`}
+                      />
+                      {(needsVaultSetup || hasVaultPassword) && (
+                        <span className="whitespace-nowrap">
+                          {needsVaultSetup ? 'Brankas · Atur Password' : 'Brankas Aktif'}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })()}
+
+                <button
+                  type="button"
+                  onClick={() => setShowBannerPlaceholder((prev) => !prev)}
+                  aria-label="Aktifkan atau Sembunyikan Banner Formulir"
+                  title={showBannerPlaceholder ? 'Sembunyikan Banner' : 'Tambahkan Banner'}
+                  className={`inline-flex items-center justify-center p-2 rounded-lg border transition-colors cursor-pointer ${
+                    showBannerPlaceholder || bannerUrl
+                      ? 'bg-brand-50 text-brand-700 border-brand-200 hover:bg-brand-100'
+                      : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100 hover:text-slate-700'
+                  }`}
+                >
+                  <ImageIcon className="w-4 h-4" />
+                </button>
               </>
             );
           })()}
         </div>
+
+        {/* Banner Section */}
+        {(showBannerPlaceholder || bannerUrl) && (
+          <div className="mb-4">
+            <input
+              ref={bannerFileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file || !formId) return;
+                try {
+                  setActionBusy(true);
+                  const compressed = await compressImageFileToDataUrl(file);
+                  setBannerUrl(compressed);
+                  bannerUrlRef.current = compressed;
+                  if (scheduleMetaSave) scheduleMetaSave();
+                  await updateFormMetadata(formId, {
+                    title: String(title || 'Formulir Tanpa Judul'),
+                    description: String(description || ''),
+                    bannerUrl: compressed,
+                  });
+                } catch (err: any) {
+                  setActionError(err?.message || 'Gagal mengunggah banner.');
+                } finally {
+                  setActionBusy(false);
+                  if (bannerFileInputRef.current) bannerFileInputRef.current.value = '';
+                }
+              }}
+              className="hidden"
+            />
+            {bannerUrl ? (
+              <div className="relative group rounded-xl overflow-hidden border border-slate-200 bg-slate-100 h-40 sm:h-48">
+                <img
+                  src={bannerUrl}
+                  alt="Form Banner"
+                  className="w-full h-full object-cover"
+                />
+                {!isClosed && (
+                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => bannerFileInputRef.current?.click()}
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-white/25 hover:bg-white/40 backdrop-blur-md rounded-lg transition-colors cursor-pointer"
+                    >
+                      Ubah Banner
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!formId) return;
+                        try {
+                          setActionBusy(true);
+                          setBannerUrl('');
+                          bannerUrlRef.current = '';
+                          setShowBannerPlaceholder(false);
+                          await updateFormMetadata(formId, {
+                            title: String(title || 'Formulir Tanpa Judul'),
+                            description: String(description || ''),
+                            bannerUrl: '',
+                          });
+                        } catch (err: any) {
+                          setActionError(err?.message || 'Gagal menghapus banner.');
+                        } finally {
+                          setActionBusy(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-red-600/80 hover:bg-red-600 rounded-lg transition-colors cursor-pointer"
+                    >
+                      Hapus
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              !isClosed && (
+                <div className="relative border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-xl bg-slate-50 hover:bg-brand-50/30 transition-colors p-6 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowBannerPlaceholder(false)}
+                    aria-label="Tutup Banner"
+                    className="absolute top-2 right-2 p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => bannerFileInputRef.current?.click()}
+                    className="flex flex-col items-center justify-center gap-2 mx-auto cursor-pointer text-slate-600 w-full"
+                  >
+                    <ImageIcon className="w-8 h-8 text-slate-400" />
+                    <span className="text-sm font-semibold text-slate-800">Tambahkan Banner Formulir</span>
+                    <span className="text-xs text-brand-600 font-medium">Klik untuk unggah gambar</span>
+                    <span className="text-[11px] text-slate-500 bg-white px-3 py-1 rounded-full border border-slate-200 mt-1 shadow-2xs">
+                      Panduan Ukuran: 1200 x 300 px (Rasio 4:1) · Maks 10MB (PNG, JPG, WebP, GIF)
+                    </span>
+                  </button>
+                </div>
+              )
+            )}
+          </div>
+        )}
 
         <div>
           <label
@@ -1591,14 +1705,20 @@ export function FormBuilderPage() {
             Deskripsi (Opsional)
           </label>
           <textarea
+            ref={descriptionTextAreaRef}
             id="form-builder-description"
             disabled={isClosed}
             rows={2}
             maxLength={FORM_DESC_MAX_LENGTH}
             value={description}
-            onChange={(e) => handleDescriptionChange(e.target.value)}
+            onChange={(e) => {
+              handleDescriptionChange(e.target.value);
+              const target = e.target;
+              target.style.height = 'auto';
+              target.style.height = `${Math.min(target.scrollHeight, 120)}px`;
+            }}
             placeholder="Tambahkan keterangan atau petunjuk untuk pengisi formulir"
-            className="w-full text-sm text-slate-700 bg-transparent border-b border-slate-200 pb-2 resize-none focus:outline-none focus:border-brand-600 disabled:opacity-70"
+            className="w-full text-sm text-slate-700 bg-transparent border-b border-slate-200 pb-2 resize-none focus:outline-none focus:border-brand-600 disabled:opacity-70 overflow-y-auto"
           />
         </div>
       </section>
@@ -1625,6 +1745,8 @@ export function FormBuilderPage() {
               }
               partnerTeams={partnerTeams}
               maxUploadSizeMB={entitlement.limits.maxUploadSizeMB}
+              hasVaultPassword={Boolean(form.hasSensitiveVaultPassword)}
+              onOpenVaultSettings={() => setActiveSettingModal('vault')}
               canMoveUp={index > 0}
               canMoveDown={index < questions.length - 1}
               onChange={handleQuestionChange}
@@ -1672,7 +1794,7 @@ export function FormBuilderPage() {
         </section>
       )}
 
-      {/* Form Settings Modals (Quota, Item, Private Fee) */}
+      {/* Form Settings Modals (Quota, Item) */}
       {activeSettingModal === 'quota' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
           <div
@@ -1832,74 +1954,6 @@ export function FormBuilderPage() {
               </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {activeSettingModal === 'fee' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
-          <div
-            className="fixed inset-0"
-            onClick={() => setActiveSettingModal(null)}
-            aria-hidden="true"
-          />
-          <form
-            onSubmit={(e) => void handleSaveFee(e)}
-            className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">Fee</h2>
-              <button
-                type="button"
-                onClick={() => setActiveSettingModal(null)}
-                aria-label="Tutup pengaturan fee"
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-500">
-              Tersembunyi dari publik dan otomatis terisi di Rekap.
-            </p>
-
-            <div>
-              <label
-                htmlFor="form-private-fee-input"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Nominal Fee (Rp)
-              </label>
-              <input
-                id="form-private-fee-input"
-                type="number"
-                min={0}
-                max={FORM_FEE_MAX}
-                autoFocus
-                value={feeInput}
-                onChange={(e) => setFeeInput(e.target.value)}
-                placeholder="0"
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setActiveSettingModal(null)}
-                className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={savingFee}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg cursor-pointer"
-              >
-                {savingFee && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>Simpan</span>
-              </button>
-            </div>
-          </form>
         </div>
       )}
 
@@ -2136,139 +2190,105 @@ export function FormBuilderPage() {
               </button>
             </div>
 
-            <div className="space-y-3">
-              <label className="flex items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-xl">
                 <div>
                   <span className="block text-sm font-medium text-slate-900">
-                    Aktifkan Submission Target
+                    Status Submission Target
                   </span>
                   <span className="block text-xs text-slate-500 mt-0.5">
-                    Responden menetapkan target jumlah pengisian mereka sendiri.
+                    {targetEnabledDraft
+                      ? 'Aktif · Target pengisian dan progres responden dicatat.'
+                      : 'Nonaktif · Aktifkan untuk mengatur deadline dan panduan.'}
                   </span>
                 </div>
-                <input
-                  type="checkbox"
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={targetEnabledDraft}
+                  aria-label="Aktifkan atau nonaktifkan Submission Target"
                   disabled={isClosed || savingTargetConfig}
-                  checked={targetEnabledDraft}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setTargetEnabledDraft(checked);
-                    if (!checked) setTargetDeadlineEnabledDraft(false);
+                  onClick={() => {
+                    setTargetEnabledDraft((prev) => !prev);
                     setTargetConfigError(null);
                   }}
-                  className="w-4 h-4 accent-brand-600 rounded cursor-pointer shrink-0"
-                />
-              </label>
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                    targetEnabledDraft ? 'bg-brand-600' : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                      targetEnabledDraft ? 'translate-x-6' : 'translate-x-1'
+                    }`}
+                  />
+                </button>
+              </div>
 
-              {targetEnabledDraft && (
-                <>
-                  <label className="flex items-center justify-between gap-3 p-3 bg-white border border-slate-200 rounded-xl cursor-pointer">
-                    <div>
-                      <span className="block text-sm font-medium text-slate-900">
-                        Gunakan Deadline Sistem
-                      </span>
-                      <span className="block text-xs text-slate-500 mt-0.5">
-                        Atur batas waktu oleh pemilik formulir atau responden untuk pantauan keterlambatan.
-                      </span>
-                    </div>
-                    <input
-                      type="checkbox"
-                      disabled={isClosed || savingTargetConfig}
-                      checked={targetDeadlineEnabledDraft}
-                      onChange={(e) => {
-                        setTargetDeadlineEnabledDraft(e.target.checked);
-                        setTargetConfigError(null);
-                      }}
-                      className="w-4 h-4 accent-brand-600 rounded cursor-pointer shrink-0"
-                    />
-                  </label>
-
-                  {targetDeadlineEnabledDraft && (
-                    <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5">
-                      <p className="text-xs font-medium text-slate-700">
-                        Penentu Deadline
-                      </p>
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          disabled={isClosed || savingTargetConfig}
-                          onClick={() => {
-                            setTargetDeadlineModeDraft('respondent');
-                            setTargetConfigError(null);
-                          }}
-                          className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-60 ${
-                            targetDeadlineModeDraft === 'respondent'
-                              ? 'bg-white border-brand-600 text-brand-700'
-                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          Ditentukan Responden
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isClosed || savingTargetConfig}
-                          onClick={() => {
-                            setTargetDeadlineModeDraft('owner');
-                            setTargetConfigError(null);
-                          }}
-                          className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-60 ${
-                            targetDeadlineModeDraft === 'owner'
-                              ? 'bg-white border-brand-600 text-brand-700'
-                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-                          }`}
-                        >
-                          Ditentukan Pemilik
-                        </button>
-                      </div>
-
-                      {targetDeadlineModeDraft === 'owner' && (
-                        <div>
-                          <label
-                            htmlFor="form-target-fixed-deadline-input"
-                            className="block text-xs font-medium text-slate-700 mb-1"
-                          >
-                            Batas Waktu Formulir
-                          </label>
-                          <input
-                            id="form-target-fixed-deadline-input"
-                            type="datetime-local"
-                            required
-                            disabled={isClosed || savingTargetConfig}
-                            value={targetFixedDeadlineDraft}
-                            onChange={(e) => {
-                              setTargetFixedDeadlineDraft(e.target.value);
-                              setTargetConfigError(null);
-                            }}
-                            className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums disabled:opacity-70"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  <div>
+              <div
+                className={`space-y-3 transition-opacity ${
+                  targetEnabledDraft ? 'opacity-100' : 'opacity-50'
+                }`}
+              >
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between gap-2">
                     <label
-                      htmlFor="form-target-description-input"
-                      className="block text-xs font-medium text-slate-700 mb-1"
+                      htmlFor="form-target-fixed-deadline-input"
+                      className="block text-xs font-medium text-slate-700"
                     >
-                      Panduan / Keterangan untuk Responden (Opsional)
+                      Batas Waktu / Deadline (Opsional)
                     </label>
-                    <textarea
-                      id="form-target-description-input"
-                      rows={3}
-                      maxLength={1000}
-                      disabled={isClosed || savingTargetConfig}
-                      value={targetDescriptionDraft}
-                      onChange={(e) => {
-                        setTargetDescriptionDraft(e.target.value);
-                        setTargetConfigError(null);
-                      }}
-                      placeholder="Contoh: Tetapkan target sesuai jumlah item yang Anda ambil dan selesaikan sebelum pukul 20.00."
-                      className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 resize-none disabled:opacity-70"
-                    />
+                    {targetFixedDeadlineDraft && (
+                      <button
+                        type="button"
+                        disabled={isClosed || savingTargetConfig || !targetEnabledDraft}
+                        onClick={() => {
+                          setTargetFixedDeadlineDraft('');
+                          setTargetConfigError(null);
+                        }}
+                        className="text-[11px] font-medium text-slate-500 hover:text-red-600 cursor-pointer disabled:opacity-50 disabled:pointer-events-none"
+                      >
+                        Tanpa deadline
+                      </button>
+                    )}
                   </div>
-                </>
-              )}
+                  <input
+                    id="form-target-fixed-deadline-input"
+                    type="datetime-local"
+                    disabled={isClosed || savingTargetConfig || !targetEnabledDraft}
+                    value={targetFixedDeadlineDraft}
+                    onChange={(e) => {
+                      setTargetFixedDeadlineDraft(e.target.value);
+                      setTargetConfigError(null);
+                    }}
+                    className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    Kosongkan jika tanpa deadline. Jika diisi, batas waktu ditentukan oleh pemilik formulir untuk seluruh responden.
+                  </p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="form-target-description-input"
+                    className="block text-xs font-medium text-slate-700 mb-1"
+                  >
+                    Panduan / Keterangan untuk Responden (Opsional)
+                  </label>
+                  <textarea
+                    id="form-target-description-input"
+                    rows={3}
+                    maxLength={1000}
+                    disabled={isClosed || savingTargetConfig || !targetEnabledDraft}
+                    value={targetDescriptionDraft}
+                    onChange={(e) => {
+                      setTargetDescriptionDraft(e.target.value);
+                      setTargetConfigError(null);
+                    }}
+                    placeholder="Contoh: Ambil item terlebih dahulu lalu selesaikan sebelum batas waktu."
+                    className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 resize-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
+                  />
+                </div>
+              </div>
 
               {targetConfigError && (
                 <p role="alert" className="text-xs text-red-600">
@@ -2311,6 +2331,20 @@ export function FormBuilderPage() {
         busy={actionBusy}
         onClose={() => setActiveComponentModal(null)}
         onConfirmAdd={handleAddQuestion}
+      />
+
+      <FormVaultSettingsModal
+        open={activeSettingModal === 'vault'}
+        formId={form.id}
+        formTitle={form.title}
+        hasVaultPassword={Boolean(form.hasSensitiveVaultPassword)}
+        ownerEmail={profile.email}
+        readOnly={isArchived}
+        onClose={() => setActiveSettingModal(null)}
+        onUpdated={() => {
+          setSaveState('saved');
+          setActionError(null);
+        }}
       />
 
       <UpgradePassModal

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -20,6 +21,7 @@ import { ReadOnlyTextDisplay } from '@/src/components/ReadOnlyTextDisplay';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { subscribeForm } from '@/src/services/formBuilderService';
 import {
+  isSensitiveFileAnswer,
   isSocialMediaAnswer,
   isTeamChoiceAnswer,
   isUploadedFileAnswer,
@@ -94,11 +96,6 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function toLocalDateTimeInputValue(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
 function getTargetBarClass(status: SubmissionTargetStatus): string {
   switch (status) {
     case 'completed':
@@ -163,11 +160,11 @@ export function FormFillPage() {
   const [targetLoaded, setTargetLoaded] = useState(false);
   const [targetModalMode, setTargetModalMode] = useState<'create' | 'edit' | null>(null);
   const [targetQtyInput, setTargetQtyInput] = useState('1');
-  const [targetDeadlineInput, setTargetDeadlineInput] = useState('');
   const [targetSaving, setTargetSaving] = useState(false);
   const [targetCancelling, setTargetCancelling] = useState(false);
   const [confirmCancelTarget, setConfirmCancelTarget] = useState(false);
   const [targetError, setTargetError] = useState<string | null>(null);
+  const [targetWarningNotice, setTargetWarningNotice] = useState<string | null>(null);
   const autoPromptedTargetFormRef = useRef<string | null>(null);
   const autoPromptedAuthTargetFormRef = useRef<string | null>(null);
 
@@ -713,6 +710,7 @@ export function FormFillPage() {
     if (
       !form?.id ||
       !isTargetGateApplicable ||
+      form.takeItemListId ||
       !profileUid ||
       !targetLoaded ||
       submittedId ||
@@ -724,13 +722,13 @@ export function FormFillPage() {
     if (autoPromptedTargetFormRef.current === form.id) return;
     autoPromptedTargetFormRef.current = form.id;
     setTargetQtyInput('1');
-    setTargetDeadlineInput('');
     setTargetError(null);
     setConfirmCancelTarget(false);
     setTargetModalMode('create');
   }, [
     activeTarget,
     form?.id,
+    form?.takeItemListId,
     isTargetGateApplicable,
     latestCompletedTarget,
     profileUid,
@@ -740,7 +738,6 @@ export function FormFillPage() {
 
   const openCreateTargetModal = () => {
     setTargetQtyInput('1');
-    setTargetDeadlineInput('');
     setTargetError(null);
     setConfirmCancelTarget(false);
     setTargetModalMode('create');
@@ -748,11 +745,6 @@ export function FormFillPage() {
 
   const openEditTargetModal = (target: SubmissionTargetRecord) => {
     setTargetQtyInput(String(target.targetQuantity));
-    setTargetDeadlineInput(
-      target.deadlineAt && typeof target.deadlineAt.toDate === 'function'
-        ? toLocalDateTimeInputValue(target.deadlineAt.toDate())
-        : '',
-    );
     setTargetError(null);
     setConfirmCancelTarget(false);
     setTargetModalMode('edit');
@@ -779,28 +771,6 @@ export function FormFillPage() {
       return;
     }
 
-    const isOwnerDeadlineMode =
-      Boolean(form.submissionTargetDeadlineEnabled) &&
-      form.submissionTargetDeadlineMode === 'owner';
-
-    let deadlineIso: string | null = null;
-    if (form.submissionTargetDeadlineEnabled && !isOwnerDeadlineMode) {
-      if (!targetDeadlineInput.trim()) {
-        setTargetError('Deadline wajib diisi sesuai pengaturan formulir.');
-        return;
-      }
-      const parsedDate = new Date(targetDeadlineInput);
-      if (Number.isNaN(parsedDate.getTime())) {
-        setTargetError('Format deadline tidak valid.');
-        return;
-      }
-      if (targetModalMode === 'create' && parsedDate.getTime() <= Date.now() - 60_000) {
-        setTargetError('Deadline harus berada di waktu yang akan datang.');
-        return;
-      }
-      deadlineIso = parsedDate.toISOString();
-    }
-
     setTargetSaving(true);
     setTargetError(null);
     try {
@@ -810,21 +780,18 @@ export function FormFillPage() {
           userId: profile.uid,
           userName: profile.name,
           targetQuantity: parsedQty,
-          ...(isOwnerDeadlineMode ? {} : { deadlineAt: deadlineIso }),
         });
         setTargetState((prev) => ({
           activeTarget: created,
           latestCompletedTarget: prev?.latestCompletedTarget ?? null,
         }));
       } else if (activeTarget) {
+        const prevQty = activeTarget.targetQuantity;
         const updated = await updateSubmissionTarget({
           targetId: activeTarget.id,
           formId: form.id,
           userId: profile.uid,
           targetQuantity: parsedQty,
-          ...(form.submissionTargetDeadlineEnabled && !isOwnerDeadlineMode
-            ? { deadlineAt: deadlineIso }
-            : {}),
         });
         const isFinished =
           updated.status === 'completed' || updated.status === 'completed_late';
@@ -834,6 +801,13 @@ export function FormFillPage() {
             ? updated
             : prev?.latestCompletedTarget ?? null,
         }));
+        if (updated.targetQuantity !== prevQty) {
+          setTargetWarningNotice(
+            form.takeItemListId
+              ? `Peringatan: Target pengisian diubah manual dari ${prevQty} menjadi ${updated.targetQuantity}. Perubahan manual tidak menambah atau melepas item yang Anda ambil.`
+              : `Peringatan: Target pengisian diubah manual dari ${prevQty} menjadi ${updated.targetQuantity}.`,
+          );
+        }
       }
       setTargetModalMode(null);
       setSubmitError(null);
@@ -1036,10 +1010,16 @@ export function FormFillPage() {
     setSubmitError(null);
 
     if (form.submissionTargetEnabled && !revisionTarget && profile && !activeTarget) {
-      openCreateTargetModal();
-      setSubmitError(
-        'Tetapkan target pengisian terlebih dahulu sebelum mengirim formulir.',
-      );
+      if (form.takeItemListId) {
+        setSubmitError(
+          'Ambil item pada daftar item terlebih dahulu sebelum mengirim formulir.',
+        );
+      } else {
+        openCreateTargetModal();
+        setSubmitError(
+          'Tetapkan target pengisian terlebih dahulu sebelum mengirim formulir.',
+        );
+      }
       return;
     }
 
@@ -1252,7 +1232,15 @@ export function FormFillPage() {
                 Masuk untuk Mengisi Formulir
               </h1>
               <p className="mt-1.5 text-sm text-slate-600">
-                Formulir <strong>{form.title}</strong> mewajibkan akun terdaftar untuk menetapkan target pengisian.
+                {form.takeItemListId ? (
+                  <>
+                    Formulir <strong>{form.title}</strong> terhubung dengan daftar item dan target pengisian. Masuk ke akun terdaftar untuk mengambil item dan mengisi formulir.
+                  </>
+                ) : (
+                  <>
+                    Formulir <strong>{form.title}</strong> mewajibkan akun terdaftar untuk menetapkan target pengisian.
+                  </>
+                )}
               </p>
               {form.submissionTargetDescription && (
                 <p className="mt-2 text-xs text-slate-500 whitespace-pre-line">
@@ -1260,17 +1248,30 @@ export function FormFillPage() {
                 </p>
               )}
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                openAuthPrompt(
-                  'Masuk ke Forbiz untuk menetapkan target pengisian sebelum mengisi formulir ini.',
-                )
-              }
-              className="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg cursor-pointer"
-            >
-              Masuk ke Akun
-            </button>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  openAuthPrompt(
+                    form.takeItemListId
+                      ? 'Masuk ke Forbiz untuk mengambil item, mencatat target pengisian, dan mengisi formulir ini.'
+                      : 'Masuk ke Forbiz untuk menetapkan target pengisian sebelum mengisi formulir ini.',
+                  )
+                }
+                className="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg cursor-pointer"
+              >
+                Masuk ke Akun
+              </button>
+              {form.takeItemListId && (
+                <Link
+                  to={`/take/${form.takeItemListId}?returnTo=${encodeURIComponent(`/f/${form.id}`)}`}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Lihat Daftar Item
+                </Link>
+              )}
+            </div>
           </div>
         ) : submittedId ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-5">
@@ -1339,23 +1340,44 @@ export function FormFillPage() {
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Header Card */}
-            <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
-              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                {form.title}
-              </h1>
-              {form.description && (
-                <p className="mt-2 text-sm text-slate-600 whitespace-pre-line">
-                  <LinkifiedText text={form.description} />
-                </p>
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              {form.bannerUrl && (
+                <div className="w-full h-40 sm:h-48 bg-slate-100 overflow-hidden border-b border-slate-200">
+                  <img src={form.bannerUrl} alt="Form Banner" className="w-full h-full object-cover" />
+                </div>
               )}
+              <div className="p-6 sm:p-8">
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                  {form.title}
+                </h1>
+                {form.description && (
+                  <p className="mt-2 text-sm text-slate-600 whitespace-pre-line">
+                    <LinkifiedText text={form.description} />
+                  </p>
+                )}
 
-              <div className="mt-6 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span className="text-slate-600">
-                  Mengisi sebagai{' '}
-                  <strong className="font-semibold text-slate-900">
-                    {profile ? profile.name : 'Tamu'}
-                  </strong>
-                </span>
+              <div className="mt-6 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 text-sm">
+                <div className="flex flex-wrap items-center gap-2 text-slate-600">
+                  <span>
+                    Mengisi sebagai{' '}
+                    <strong className="font-semibold text-slate-900">
+                      {profile ? `${profile.name} (@${profile.username})` : 'Tamu'}
+                    </strong>
+                  </span>
+                  {!profile && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openAuthPrompt(
+                          'Masuk atau daftar cepat agar riwayat pengisian tersimpan di akun Anda.',
+                        )
+                      }
+                      className="text-xs font-medium text-brand-600 hover:text-brand-700 underline underline-offset-2 cursor-pointer"
+                    >
+                      Masuk / Daftar
+                    </button>
+                  )}
+                </div>
                 <span className="text-xs text-slate-500">
                   Oleh {form.ownerName}
                   {typeof form.responseLimit === 'number' &&
@@ -1370,9 +1392,30 @@ export function FormFillPage() {
                 </span>
               </div>
             </div>
+          </div>
 
             {form.submissionTargetEnabled && profile && (
               <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                {targetWarningNotice && (
+                  <div
+                    role="status"
+                    className="flex items-start justify-between gap-2.5 px-3 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900"
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                      <span>{targetWarningNotice}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setTargetWarningNotice(null)}
+                      aria-label="Tutup peringatan target"
+                      className="p-0.5 text-amber-700 hover:text-amber-900 rounded cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 {!targetLoaded ? (
                   <div className="flex items-center gap-2 text-xs text-slate-500">
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-600" />
@@ -1387,13 +1430,15 @@ export function FormFillPage() {
                           <Target className="w-4 h-4 text-brand-600 shrink-0" />
                           <span>Target Pengisian</span>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => openEditTargetModal(activeTarget)}
-                          className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap"
-                        >
-                          Edit Target
-                        </button>
+                        {!form.takeItemListId && (
+                          <button
+                            type="button"
+                            onClick={() => openEditTargetModal(activeTarget)}
+                            className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap"
+                          >
+                            Edit Target
+                          </button>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1409,6 +1454,14 @@ export function FormFillPage() {
                           <span className={`font-sans font-medium ${statusMeta.textClass}`}>
                             {statusMeta.label}
                           </span>
+                          {form.takeItemListId && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-sans text-slate-500">
+                                {myTakenCount} item diambil
+                              </span>
+                            </>
+                          )}
                         </div>
                         {activeTarget.deadlineAt && (
                           <span className="text-slate-500 font-mono tabular-nums">
@@ -1430,6 +1483,17 @@ export function FormFillPage() {
                           style={{ width: `${activeTarget.progressPercent}%` }}
                         />
                       </div>
+
+                      {form.takeItemListId &&
+                        myTakenCount > 0 &&
+                        activeTarget.targetQuantity !== myTakenCount && (
+                          <p className="text-xs text-amber-700 flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              Target ({activeTarget.targetQuantity}) berbeda dengan jumlah item yang Anda ambil ({myTakenCount}).
+                            </span>
+                          </p>
+                        )}
 
                       {form.submissionTargetDescription && (
                         <p className="text-xs text-slate-500 whitespace-pre-line">
@@ -1454,13 +1518,25 @@ export function FormFillPage() {
                           </span>
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={openCreateTargetModal}
-                        className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer shrink-0 self-start sm:self-auto whitespace-nowrap"
-                      >
-                        Buat Target Baru
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+                        {form.takeItemListId ? (
+                          <Link
+                            to={`/take/${form.takeItemListId}?returnTo=${encodeURIComponent(`/f/${form.id}`)}`}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors whitespace-nowrap"
+                          >
+                            <Layers className="w-3.5 h-3.5" />
+                            Ambil Item Lagi
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={openCreateTargetModal}
+                            className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            Buat Target Baru
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })() : (
@@ -1468,27 +1544,44 @@ export function FormFillPage() {
                     <div className="space-y-1">
                       <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                         <Target className="w-4 h-4 text-brand-600 shrink-0" />
-                        <span>Target Pengisian Belum Ditetapkan</span>
+                        <span>
+                          {form.takeItemListId
+                            ? 'Ambil Item untuk Memulai Target'
+                            : 'Target Pengisian Belum Ditetapkan'}
+                        </span>
                       </div>
                       <p className="text-xs text-slate-500 whitespace-pre-line">
                         {form.submissionTargetDescription ||
-                          'Tetapkan target jumlah pengisian terlebih dahulu sebelum mengirim formulir.'}
+                          (form.takeItemListId
+                            ? 'Ambil item pada daftar item terhubung untuk membuat dan menyesuaikan target pengisian Anda secara otomatis.'
+                            : 'Tetapkan target jumlah pengisian terlebih dahulu sebelum mengirim formulir.')}
                       </p>
                       {form.submissionTargetDeadlineEnabled &&
-                        form.submissionTargetDeadlineMode === 'owner' &&
                         form.submissionTargetFixedDeadlineAt && (
                           <p className="text-xs text-slate-600 font-mono tabular-nums">
                             Deadline {formatIndonesianDateTime(form.submissionTargetFixedDeadlineAt)}
                           </p>
                         )}
                     </div>
-                    <button
-                      type="button"
-                      onClick={openCreateTargetModal}
-                      className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer shrink-0 self-start sm:self-auto whitespace-nowrap"
-                    >
-                      Tetapkan Target
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
+                      {form.takeItemListId ? (
+                        <Link
+                          to={`/take/${form.takeItemListId}?returnTo=${encodeURIComponent(`/f/${form.id}`)}`}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <Layers className="w-3.5 h-3.5" />
+                          Ambil Item
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={openCreateTargetModal}
+                          className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          Tetapkan Target
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2088,6 +2181,14 @@ export function FormFillPage() {
 
                   {q.type === 'upload_file' && q.uploadSettings && (
                     <div className="space-y-2">
+                      {q.uploadSettings.isSensitive && (
+                        <div className="flex items-start gap-2 px-3 py-2 bg-amber-50/80 border border-amber-200 rounded-lg text-xs text-amber-900">
+                          <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                          <span>
+                            Sensitif content dienkripsi dan hanya dapat dilihat oleh pemilik formulir.
+                          </span>
+                        </div>
+                      )}
                       {selectedFile ? (
                         <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
                           <div className="min-w-0">
@@ -2110,17 +2211,26 @@ export function FormFillPage() {
                       ) : existingFileAnswers[q.id] ? (
                         <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
                           <div className="min-w-0">
-                            <a
-                              href={existingFileAnswers[q.id].downloadURL}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 truncate max-w-full"
-                            >
-                              <span className="truncate">
-                                {existingFileAnswers[q.id].fileName}
+                            {isSensitiveFileAnswer(existingFileAnswers[q.id]) ? (
+                              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 truncate max-w-full">
+                                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                <span className="truncate">
+                                  Sensitif content tersimpan · {existingFileAnswers[q.id].fileName}
+                                </span>
                               </span>
-                              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                            </a>
+                            ) : (
+                              <a
+                                href={existingFileAnswers[q.id].downloadURL}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 truncate max-w-full"
+                              >
+                                <span className="truncate">
+                                  {existingFileAnswers[q.id].fileName}
+                                </span>
+                                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                              </a>
+                            )}
                             <p className="text-xs text-slate-500 font-mono tabular-nums">
                               {formatFileSize(existingFileAnswers[q.id].fileSize)}
                             </p>
@@ -2263,6 +2373,36 @@ export function FormFillPage() {
                 </p>
               )}
 
+              {targetModalMode === 'edit' && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <p>
+                    <strong>Peringatan:</strong> Mengubah target secara manual akan dicatat pada riwayat dan mengirim notifikasi peringatan.
+                    {form.takeItemListId
+                      ? ` Perubahan manual tidak menambah atau melepas item yang Anda ambil (saat ini: ${myTakenCount} item).`
+                      : ''}
+                  </p>
+                </div>
+              )}
+
+              {targetModalMode === 'create' && form.takeItemListId && (
+                <div className="flex items-start justify-between gap-3 p-3 rounded-lg bg-brand-50/60 border border-brand-200 text-xs text-slate-700">
+                  <p>
+                    Anda juga dapat langsung klik <strong>Ambil</strong> pada daftar item agar target dibuat dan bertambah otomatis (+1 per item).
+                  </p>
+                  <Link
+                    to={`/take/${form.takeItemListId}?returnTo=${encodeURIComponent(`/f/${form.id}`)}`}
+                    onClick={() => setTargetModalMode(null)}
+                    className="font-semibold text-brand-700 hover:text-brand-800 whitespace-nowrap shrink-0"
+                  >
+                    Buka Item &rarr;
+                  </Link>
+                </div>
+              )}
+
               <div>
                 <label
                   htmlFor="submission-target-qty"
@@ -2291,43 +2431,27 @@ export function FormFillPage() {
                 {targetModalMode === 'edit' && activeTarget && (
                   <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
                     Sudah tercatat: {activeTarget.completedQuantity}
+                    {form.takeItemListId ? ` · Item diambil: ${myTakenCount}` : ''}
                   </p>
                 )}
               </div>
 
-              {form.submissionTargetDeadlineEnabled &&
-                (form.submissionTargetDeadlineMode === 'owner' ? (
-                  <div className="flex items-center justify-between gap-3 py-2 px-3 bg-slate-50 border border-slate-200 rounded-lg text-xs">
-                    <span className="font-medium text-slate-700">
-                      Deadline (ditentukan pemilik)
-                    </span>
-                    <span className="font-mono tabular-nums font-semibold text-slate-900">
-                      {formatIndonesianDateTime(
-                        activeTarget?.deadlineAt ?? form.submissionTargetFixedDeadlineAt,
-                      )}
-                    </span>
-                  </div>
-                ) : (
-                  <div>
-                    <label
-                      htmlFor="submission-target-deadline"
-                      className="block text-sm font-medium text-slate-800 mb-1.5"
-                    >
-                      Deadline
-                    </label>
-                    <input
-                      id="submission-target-deadline"
-                      type="datetime-local"
-                      required
-                      value={targetDeadlineInput}
-                      onChange={(e) => {
-                        setTargetDeadlineInput(e.target.value);
-                        if (targetError) setTargetError(null);
-                      }}
-                      className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
-                    />
-                  </div>
-                ))}
+              {(form.submissionTargetDeadlineEnabled ||
+                activeTarget?.deadlineAt ||
+                form.submissionTargetFixedDeadlineAt) && (
+                <div className="flex items-center justify-between gap-3 py-2 px-3 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+                  <span className="font-medium text-slate-700">
+                    Deadline
+                  </span>
+                  <span className="font-mono tabular-nums font-semibold text-slate-900">
+                    {activeTarget?.deadlineAt || form.submissionTargetFixedDeadlineAt
+                      ? formatIndonesianDateTime(
+                          activeTarget?.deadlineAt ?? form.submissionTargetFixedDeadlineAt,
+                        )
+                      : 'Belum ditentukan'}
+                  </span>
+                </div>
+              )}
 
               {targetModalMode === 'edit' && activeTarget?.wasEverOverdue && (
                 <p className="text-xs text-amber-700">

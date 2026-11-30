@@ -8,6 +8,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 // ============================================================================
@@ -67,16 +68,33 @@ export const billingTransactionsRelations = relations(
 // Core App Entities (Migrated from Firestore to Cloud SQL PostgreSQL)
 // ============================================================================
 
-export const users = pgTable('users', {
-  uid: text('uid').primaryKey(),
-  name: text('name').notNull(),
-  email: text('email').notNull(),
-  photoUrl: text('photo_url').notNull().default(''),
-  accountType: text('account_type').notNull().default('standard'),
-  upgradedAt: timestamp('upgraded_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const users = pgTable(
+  'users',
+  {
+    uid: text('uid').primaryKey(),
+    name: text('name').notNull(),
+    username: text('username'),
+    email: text('email').notNull().default(''),
+    passwordHash: text('password_hash'),
+    googleUid: text('google_uid'),
+    googleEmail: text('google_email'),
+    tokenVersion: integer('token_version').notNull().default(1),
+    photoUrl: text('photo_url').notNull().default(''),
+    accountType: text('account_type').notNull().default('standard'),
+    themePreference: text('theme_preference').notNull().default('light'),
+    whatsapp: text('whatsapp').notNull().default(''),
+    telegram: text('telegram').notNull().default(''),
+    contactVisibility: text('contact_visibility').notNull().default('team'),
+    paymentVisibility: text('payment_visibility').notNull().default('team'),
+    upgradedAt: timestamp('upgraded_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('users_username_unique').on(table.username),
+    uniqueIndex('users_google_uid_unique').on(table.googleUid),
+  ],
+);
 
 export const paymentMethods = pgTable(
   'payment_methods',
@@ -133,6 +151,7 @@ export const teamInvites = pgTable(
     teamLabel: text('team_label').notNull().default(''),
     inviteMode: text('invite_mode').notNull(),
     targetEmail: text('target_email').notNull().default(''),
+    targetUid: text('target_uid'),
     status: text('status').notNull().default('pending'),
     acceptedByUid: text('accepted_by_uid'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -260,6 +279,12 @@ export const forms = pgTable(
     submissionTargetFixedDeadlineAt: timestamp('submission_target_fixed_deadline_at', {
       withTimezone: true,
     }),
+    sensitiveVaultPasswordHash: text('sensitive_vault_password_hash'),
+    sensitiveVaultVersion: integer('sensitive_vault_version').notNull().default(1),
+    sensitiveVaultUpdatedAt: timestamp('sensitive_vault_updated_at', {
+      withTimezone: true,
+    }),
+    bannerUrl: text('banner_url').notNull().default(''),
     publishedAt: timestamp('published_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -268,6 +293,29 @@ export const forms = pgTable(
     index('forms_owner_idx').on(table.ownerId),
     index('forms_owner_archived_idx').on(table.ownerId, table.isArchived),
     index('forms_batch_group_idx').on(table.batchGroupId),
+  ],
+);
+
+export const sensitiveFileAccessLogs = pgTable(
+  'sensitive_file_access_logs',
+  {
+    id: text('id').primaryKey(),
+    formId: text('form_id')
+      .notNull()
+      .references(() => forms.id, { onDelete: 'cascade' }),
+    submissionId: text('submission_id').notNull().default(''),
+    questionId: text('question_id').notNull().default(''),
+    fileName: text('file_name').notNull().default(''),
+    actorUid: text('actor_uid').notNull(),
+    actorEmail: text('actor_email').notNull().default(''),
+    action: text('action').notNull(),
+    ipAddress: text('ip_address').notNull().default(''),
+    userAgent: text('user_agent').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('sensitive_logs_form_idx').on(table.formId, table.createdAt),
+    index('sensitive_logs_sub_idx').on(table.submissionId),
   ],
 );
 
@@ -489,6 +537,15 @@ export const earningsLedger = pgTable(
     index('earnings_ledger_source_idx').on(table.sourceId),
   ],
 );
+
+export const maintenanceSettings = pgTable('maintenance_settings', {
+  id: text('id').primaryKey(),
+  mode: text('mode').notNull().default('normal'),
+  lockAt: timestamp('lock_at', { withTimezone: true }),
+  message: text('message').notNull().default(''),
+  updatedByEmail: text('updated_by_email').notNull().default(''),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
 // Relations
 export const usersRelations = relations(users, ({ one, many }) => ({

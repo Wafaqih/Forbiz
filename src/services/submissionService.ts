@@ -1,4 +1,3 @@
-import { auth } from '@/src/config/firebase';
 import type {
   FormQuestion,
   FormSummary,
@@ -17,10 +16,12 @@ import {
   SOCIAL_URL_MAX_LENGTH,
   SOCIAL_USERNAME_MAX_LENGTH,
 } from '@/src/services/socialMediaService';
+import { uploadSensitiveSubmissionFile } from '@/src/services/sensitiveFileService';
 import { hydrateTimestamps } from '@/src/types/timestamp';
 import {
   ApiError,
   apiFetch,
+  buildSessionHeaders,
   isPermissionDeniedError,
   notifyTopic,
 } from '@/src/utils/apiClient';
@@ -138,6 +139,16 @@ export function validateFileAgainstSettings(
     };
   }
 
+  if (
+    settings?.isSensitive &&
+    /\.(html?|svg|js|mjs|cjs|exe|bat|cmd|sh|php|jsp)$/i.test(file.name)
+  ) {
+    return {
+      valid: false,
+      error: 'Jenis file tersebut tidak diizinkan untuk unggahan sensitif.',
+    };
+  }
+
   const accepted = settings?.acceptedTypes ?? ['any'];
   if (!accepted.includes('any')) {
     const matched = accepted.some((cat) => fileMatchesCategory(file, cat));
@@ -203,19 +214,13 @@ async function getCloudinaryUploadConfig(
   questionId: string,
   file: File,
 ): Promise<CloudinarySignResponse> {
-  const currentUser = auth.currentUser;
-  if (!currentUser) {
-    throw new Error('Silakan login terlebih dahulu sebelum mengunggah file.');
-  }
-
-  const idToken = await currentUser.getIdToken();
   const signRes = await withTimeout(
     fetch('/api/cloudinary/sign', {
       method: 'POST',
-      headers: {
+      credentials: 'include',
+      headers: buildSessionHeaders({
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
+      }),
       body: JSON.stringify({
         formId,
         submissionId,
@@ -431,12 +436,19 @@ async function buildFinalSubmissionAnswers(input: {
     if (question.type === 'upload_file') {
       const file = pendingFiles[question.id];
       if (file) {
-        finalAnswers[question.id] = await uploadSubmissionFile(
-          formId,
-          submissionId,
-          question.id,
-          file,
-        );
+        finalAnswers[question.id] = question.uploadSettings?.isSensitive
+          ? await uploadSensitiveSubmissionFile(
+              formId,
+              submissionId,
+              question.id,
+              file,
+            )
+          : await uploadSubmissionFile(
+              formId,
+              submissionId,
+              question.id,
+              file,
+            );
       } else if (existingFileAnswers[question.id]) {
         finalAnswers[question.id] = existingFileAnswers[question.id];
       }

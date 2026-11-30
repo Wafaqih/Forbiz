@@ -56,6 +56,7 @@ export function subscribeMySubmissionTargets(
     },
     onData,
     (error) => {
+      if (error instanceof ApiError && error.status === 401) return;
       console.error('Failed loading submission targets:', error);
     },
   );
@@ -111,6 +112,10 @@ export function subscribeFormSubmissionTargets(
     },
     onData,
     (error) => {
+      if (error instanceof ApiError && error.status === 401) {
+        if (shareToken && onPermissionDenied) onPermissionDenied();
+        return;
+      }
       if (isPermissionDeniedError(error) && onPermissionDenied) {
         onPermissionDenied();
         return;
@@ -168,6 +173,7 @@ export async function updateSubmissionTarget(input: {
     `my-submission-target:${input.formId}`,
     `submission-targets:mine:${input.userId}`,
     `submission-targets:form:${input.formId}`,
+    'notifications:mine',
   );
   return hydrateTimestamps(res.target);
 }

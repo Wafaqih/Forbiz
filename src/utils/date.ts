@@ -1,7 +1,10 @@
-import type { CompatTimestamp as Timestamp } from '@/src/types/timestamp';
+import { toCompatTimestamp, type CompatTimestamp as Timestamp } from '@/src/types/timestamp';
 
-export function formatIndonesianDate(timestamp?: Timestamp | null): string {
-  if (!timestamp || typeof timestamp.toDate !== 'function') {
+export function formatIndonesianDate(
+  timestamp?: Timestamp | string | Date | null,
+): string {
+  const compat = toCompatTimestamp(timestamp);
+  if (!compat) {
     return '-';
   }
 
@@ -9,11 +12,14 @@ export function formatIndonesianDate(timestamp?: Timestamp | null): string {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
-  }).format(timestamp.toDate());
+  }).format(compat.toDate());
 }
 
-export function formatIndonesianDateTime(timestamp?: Timestamp | null): string {
-  if (!timestamp || typeof timestamp.toDate !== 'function') {
+export function formatIndonesianDateTime(
+  timestamp?: Timestamp | string | Date | null,
+): string {
+  const compat = toCompatTimestamp(timestamp);
+  if (!compat) {
     return '-';
   }
 
@@ -23,17 +29,15 @@ export function formatIndonesianDateTime(timestamp?: Timestamp | null): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-  }).format(timestamp.toDate());
+  }).format(compat.toDate());
 }
 
 export function formatIndonesianDayDate(
-  timestamp?: Timestamp | null,
+  timestamp?: Timestamp | string | Date | null,
   fallbackDate?: Date,
 ): string {
-  const date =
-    timestamp && typeof timestamp.toDate === 'function'
-      ? timestamp.toDate()
-      : fallbackDate;
+  const compat = toCompatTimestamp(timestamp);
+  const date = compat ? compat.toDate() : fallbackDate;
 
   if (!date) {
     return '-';

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Layers, Loader2, Share2, Upload } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Layers, Loader2, Lock, Share2, Upload } from 'lucide-react';
 import { LinkifiedText } from '@/src/components/LinkifiedText';
 import { ContentBlockDisplay } from '@/src/components/ContentBlockDisplay';
 import { ReadOnlyTextDisplay } from '@/src/components/ReadOnlyTextDisplay';
@@ -123,31 +123,49 @@ export function FormPreviewPage() {
           <ArrowLeft className="w-4 h-4" />
           Kembali ke Editor
         </Link>
-        <span className="text-xs text-slate-500">Mode Preview</span>
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-slate-500">Mode Preview</span>
+          {form.status === 'Published' && !form.isArchived && (
+            <Link
+              to={`/f/${form.id}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <ExternalLink className="w-3.5 h-3.5" />
+              Isi Formulir
+            </Link>
+          )}
+        </div>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8">
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          {form.title}
-        </h1>
-        {form.description && (
-          <p className="mt-2 text-sm text-slate-600 whitespace-pre-line">
-            <LinkifiedText text={form.description} />
-          </p>
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {form.bannerUrl && (
+          <div className="w-full h-40 sm:h-48 bg-slate-100 overflow-hidden border-b border-slate-200">
+            <img src={form.bannerUrl} alt="Form Banner" className="w-full h-full object-cover" />
+          </div>
         )}
-
-        <div className="mt-6 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
-          <span>
-            Mengisi sebagai{' '}
-            <span className="font-medium text-slate-900">
-              {profile?.name ?? 'Pengguna'}
-            </span>
-          </span>
-          {typeof form.responseLimit === 'number' && form.responseLimit >= 1 && (
-            <span className="text-xs text-slate-500 font-mono tabular-nums">
-              Kuota {form.responseCount}/{form.responseLimit}
-            </span>
+        <div className="p-6 sm:p-8">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+            {form.title}
+          </h1>
+          {form.description && (
+            <p className="mt-2 text-sm text-slate-600 whitespace-pre-line">
+              <LinkifiedText text={form.description} />
+            </p>
           )}
+
+          <div className="mt-6 pt-5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+            <span>
+              Mengisi sebagai{' '}
+              <span className="font-medium text-slate-900">
+                {profile?.name ?? 'Pengguna'}
+              </span>
+            </span>
+            {typeof form.responseLimit === 'number' && form.responseLimit >= 1 && (
+              <span className="text-xs text-slate-500 font-mono tabular-nums">
+                Kuota {form.responseCount}/{form.responseLimit}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 
@@ -404,19 +422,27 @@ export function FormPreviewPage() {
               })()}
 
               {q.type === 'upload_file' && q.uploadSettings && (
-                <div className="p-4 border border-dashed border-slate-300 rounded-lg bg-slate-50 flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-3 text-xs text-slate-600">
-                    <Upload className="w-4 h-4 text-slate-500 shrink-0" />
-                    <span>
-                      {q.uploadSettings.acceptedTypes
-                        .map((t) => UPLOAD_CATEGORY_LABELS[t])
-                        .join(', ')}{' '}
-                      · Maksimal {q.uploadSettings.maxSizeMB} MB
+                <div className="space-y-1.5">
+                  <div className="p-4 border border-dashed border-slate-300 rounded-lg bg-slate-50 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 text-xs text-slate-600">
+                      <Upload className="w-4 h-4 text-slate-500 shrink-0" />
+                      <span>
+                        {q.uploadSettings.acceptedTypes
+                          .map((t) => UPLOAD_CATEGORY_LABELS[t])
+                          .join(', ')}{' '}
+                        · Maksimal {q.uploadSettings.maxSizeMB} MB
+                      </span>
+                    </div>
+                    <span className="text-xs text-slate-400 shrink-0">
+                      Pilih File (Preview)
                     </span>
                   </div>
-                  <span className="text-xs text-slate-400 shrink-0">
-                    Pilih File (Preview)
-                  </span>
+                  {q.uploadSettings.isSensitive && (
+                    <p className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800">
+                      <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>Sensitif Content · Terenkripsi &amp; Hanya Owner</span>
+                    </p>
+                  )}
                 </div>
               )}
             </div>

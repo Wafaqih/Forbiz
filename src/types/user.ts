@@ -1,16 +1,53 @@
 import type { CompatTimestamp as Timestamp } from '@/src/types/timestamp';
 
 export type AccountType = 'standard' | 'pic' | 'creator' | 'team';
+export type ThemeMode = 'light' | 'dark';
+export type VisibilityScope = 'team' | 'public';
 
 export interface UserProfile {
   uid: string;
   name: string;
+  username: string;
   email: string;
   photoURL: string;
   accountType?: AccountType;
+  themePreference?: ThemeMode;
+  whatsapp: string;
+  telegram: string;
+  contactVisibility: VisibilityScope;
+  paymentVisibility: VisibilityScope;
+  hasPassword: boolean;
+  hasGoogleLinked: boolean;
+  googleEmail?: string;
   upgradedAt?: Timestamp;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface PublicUserProfile {
+  uid: string;
+  name: string;
+  username: string;
+  photoURL: string;
+  accountType: AccountType;
+  viewerRelation: 'self' | 'team' | 'public';
+  contactVisibility: VisibilityScope;
+  paymentVisibility: VisibilityScope;
+  contact: {
+    whatsapp: string;
+    telegram: string;
+  } | null;
+  payment: PaymentInfo | null;
+  otherInfo: {
+    createdAt: Timestamp;
+    socialAccounts: Array<{
+      id: string;
+      platform: string;
+      username: string;
+      accountUrl: string;
+      followersCount: number | null;
+    }>;
+  } | null;
 }
 
 export interface PaymentInfo {
@@ -57,6 +94,8 @@ export interface TeamInvite {
   teamLabel: string;
   inviteMode: TeamInviteMode;
   targetEmail: string;
+  targetUid?: string | null;
+  targetName?: string;
   status: TeamInviteStatus;
   acceptedByUid: string | null;
   createdAt: Timestamp;
@@ -72,6 +111,7 @@ export interface TeamConnection {
   memberId: string;
   memberName: string;
   memberEmail: string;
+  memberUsername?: string;
   memberAccountType: AccountType;
   relationType: TeamRelationType;
   teamName: string;

@@ -1,8 +1,11 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { ErrorBoundary } from '@/src/components/ErrorBoundary';
+import { MaintenanceProvider } from '@/src/components/MaintenanceGuard';
+import { ThemeProvider } from '@/src/contexts/ThemeContext';
 import { AccountPage } from '@/src/features/account/AccountPage';
 import { InviteAcceptPage } from '@/src/features/account/InviteAcceptPage';
+import { PublicProfilePage } from '@/src/features/account/PublicProfilePage';
 import { AuthProvider, useAuth } from '@/src/features/auth/AuthContext';
 import { DashboardPage } from '@/src/features/dashboard/DashboardPage';
 import { FormBuilderPage } from '@/src/features/form-builder/FormBuilderPage';
@@ -60,6 +63,10 @@ function AppRoutes() {
                       <Route path="/recap" element={<RecapPage />} />
                       <Route path="/account" element={<AccountPage />} />
                       <Route
+                        path="/u/:username"
+                        element={<PublicProfilePage />}
+                      />
+                      <Route
                         path="/invite/:inviteToken"
                         element={<InviteAcceptPage />}
                       />
@@ -80,9 +87,13 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
+        <ThemeProvider>
+          <MaintenanceProvider>
+            <BrowserRouter>
+              <AppRoutes />
+            </BrowserRouter>
+          </MaintenanceProvider>
+        </ThemeProvider>
       </AuthProvider>
     </ErrorBoundary>
   );
