@@ -176,8 +176,8 @@ export function MaintenanceProvider({ children }: { children: ReactNode }) {
         >
           <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-lg p-6 sm:p-8 text-center space-y-5">
             <img
-              src="/assets/logo/Forbiz-logo-new.png"
-              alt="Forbiz"
+              src="/assets/logo/Forbuz-logo-new.png"
+              alt="Forbuz"
               className="h-8 w-auto mx-auto object-contain"
             />
 

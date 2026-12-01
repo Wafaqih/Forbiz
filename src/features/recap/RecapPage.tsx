@@ -1902,7 +1902,7 @@ function RecapSummarySection({
         style={{ colorScheme: 'light' }}
       >
         <div className="flex items-center gap-3 mb-4">
-          <span className="font-bold text-lg tracking-tight text-slate-900">Forbiz</span>
+          <span className="font-bold text-lg tracking-tight text-slate-900">Forbuz</span>
           <span className="text-xs font-bold text-violet-700 tracking-wider uppercase">· Laporan Rekapitulasi</span>
         </div>
 
@@ -2034,7 +2034,7 @@ function RecapSummarySection({
 
         <div className="pt-4 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-400">
           <span>Diekspor {new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date())}</span>
-          <span>Dibuat dengan Forbiz</span>
+          <span>Dibuat dengan Forbuz</span>
         </div>
       </div>
     </section>

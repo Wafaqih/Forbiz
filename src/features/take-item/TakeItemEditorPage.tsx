@@ -311,7 +311,7 @@ export function TakeItemEditorPage() {
   if (!profile) {
     return (
       <div className="max-w-md mx-auto py-8">
-        <AuthFormCard reason="Masuk ke Forbiz untuk mengedit daftar item." />
+        <AuthFormCard reason="Masuk ke Forbuz untuk mengedit daftar item." />
       </div>
     );
   }

@@ -34,7 +34,7 @@ function AppRoutes() {
           authStatus === 'loading' ? (
             <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3">
               <Loader2 className="w-6 h-6 text-brand-600 animate-spin" />
-              <p className="text-sm text-slate-600">Memuat Forbiz...</p>
+              <p className="text-sm text-slate-600">Memuat Forbuz...</p>
             </div>
           ) : (
             <Routes>

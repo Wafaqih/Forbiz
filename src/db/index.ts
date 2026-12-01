@@ -64,26 +64,57 @@ function attachTransientPoolRetries(pool: Pool): void {
   };
 }
 
+function resolveSslConfig(): false | { rejectUnauthorized: boolean } | undefined {
+  const raw = (process.env.SQL_SSL || '').trim().toLowerCase();
+  if (!raw || raw === 'false' || raw === '0' || raw === 'disable' || raw === 'off') {
+    return undefined;
+  }
+  if (raw === 'no-verify' || raw === 'allow-self-signed' || raw === 'insecure') {
+    return { rejectUnauthorized: false };
+  }
+  const rejectUnauthorized =
+    (process.env.SQL_SSL_REJECT_UNAUTHORIZED || '').trim().toLowerCase() !== 'false';
+  return { rejectUnauthorized };
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
-    const sqlHost = process.env.SQL_HOST;
-    const isUnixSocket = Boolean(sqlHost && sqlHost.startsWith('/'));
+    const databaseUrl = (process.env.DATABASE_URL || '').trim();
+    const sqlHost = (process.env.SQL_HOST || '').trim() || '127.0.0.1';
+    const rawPort = Number(process.env.SQL_PORT);
+    const sqlPort = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 5432;
+    const isUnixSocket = Boolean(!databaseUrl && sqlHost.startsWith('/'));
+    const ssl = resolveSslConfig();
 
-    global._postgresPool = new Pool({
-      host: sqlHost,
-      user: process.env.SQL_USER,
-      password: process.env.SQL_PASSWORD,
-      database: process.env.SQL_DB_NAME,
-      max: 10,
-      idleTimeoutMillis: 20000,
-      connectionTimeoutMillis: 15000,
-      ...(isUnixSocket
-        ? {}
-        : {
+    global._postgresPool = new Pool(
+      databaseUrl
+        ? {
+            connectionString: databaseUrl,
+            ...(ssl ? { ssl } : {}),
+            max: 10,
+            idleTimeoutMillis: 20000,
+            connectionTimeoutMillis: 15000,
             keepAlive: true,
             keepAliveInitialDelayMillis: 10000,
-          }),
-    });
+          }
+        : {
+            host: sqlHost,
+            port: sqlPort,
+            user: process.env.SQL_USER,
+            password: process.env.SQL_PASSWORD,
+            database: process.env.SQL_DB_NAME,
+            ...(ssl ? { ssl } : {}),
+            max: 10,
+            idleTimeoutMillis: 20000,
+            connectionTimeoutMillis: 15000,
+            ...(isUnixSocket
+              ? {}
+              : {
+                  keepAlive: true,
+                  keepAliveInitialDelayMillis: 10000,
+                }),
+          },
+    );
 
     // Prevent unhandled pool-level errors from crashing the application
     global._postgresPool.on('error', (err: Error & { code?: string }) => {

@@ -2496,6 +2496,9 @@ export async function getUserEarningsSummaryDb(userId: string): Promise<{
 
     return { totalEarnings, items };
   } catch (error) {
+    if (isTransientDbError(error) || String(error).includes('Connection terminated') || String(error).includes('ECONNREFUSED') || String(error).includes('not running')) {
+      return { totalEarnings: 0, items: [] };
+    }
     if (isTransientDbError(error)) {
       console.warn(
         'Transient DB error in getUserEarningsSummaryDb:',

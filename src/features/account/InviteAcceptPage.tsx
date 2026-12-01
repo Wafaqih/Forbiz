@@ -100,7 +100,7 @@ export function InviteAcceptPage() {
     if (!invite || busy || eligibilityMessage) return;
     if (!profile) {
       openAuthPrompt(
-        'Daftar atau masuk akun Forbiz untuk menerima undangan tim ini.',
+        'Daftar atau masuk akun Forbuz untuk menerima undangan tim ini.',
         (freshProfile) => {
           void executeAccept(freshProfile);
         },

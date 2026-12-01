@@ -528,7 +528,7 @@ export async function importLegacyFirestoreDataDb(
               inviterName: cleanStr(conn.inviterName, 80, 'Kreator'),
               memberId: conn.memberId,
               memberName: cleanStr(conn.memberName, 80, 'Pengguna'),
-              memberEmail: cleanStr(conn.memberEmail, 254).toLowerCase() || 'unknown@forbiz.local',
+              memberEmail: cleanStr(conn.memberEmail, 254).toLowerCase() || 'unknown@forbuz.local',
               memberAccountType:
                 conn.memberAccountType === 'pic' ||
                 conn.memberAccountType === 'creator' ||

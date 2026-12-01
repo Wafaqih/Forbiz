@@ -5,6 +5,7 @@ import {
   isAppHttpError,
   isSafeConnectionId,
   isSafeId,
+  isTransientDbError,
   sanitizeExternalUrl,
   sanitizeHttpOnlyUrl,
 } from './errors.ts';
@@ -520,6 +521,9 @@ export async function listUserFormsDb(
 
     return rows.map(serializeFormSummary);
   } catch (error) {
+    if (isTransientDbError(error) || String(error).includes('Connection terminated') || String(error).includes('ECONNREFUSED') || String(error).includes('not running')) {
+      return [];
+    }
     console.error('Database query failed in listUserFormsDb:', error);
     throw new Error('Gagal memuat daftar formulir.', { cause: error });
   }

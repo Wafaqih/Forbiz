@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
-import { AppHttpError, isAppHttpError, isSafeId } from './errors.ts';
+import { AppHttpError, isAppHttpError, isSafeId, isTransientDbError } from './errors.ts';
 import { db } from './index.ts';
 import { createNotificationDb } from './notifications.ts';
 import {
@@ -1508,6 +1508,9 @@ export async function listMySubmissionTargetsDb(userId: string) {
     );
   } catch (error) {
     if (isAppHttpError(error)) throw error;
+    if (isTransientDbError(error) || String(error).includes('Connection terminated') || String(error).includes('ECONNREFUSED') || String(error).includes('not running')) {
+      return [];
+    }
     console.error('Database query failed in listMySubmissionTargetsDb:', error);
     throw new Error('Gagal memuat daftar target pengisian Anda.', { cause: error });
   }

@@ -704,7 +704,7 @@ export function AccountPage() {
   if (!profile) {
     return (
       <div className="max-w-md mx-auto py-8">
-        <AuthFormCard reason="Masuk atau daftar akun Forbiz untuk mengelola profil, payment, dan tim." />
+        <AuthFormCard reason="Masuk atau daftar akun Forbuz untuk mengelola profil, payment, dan tim." />
       </div>
     );
   }
@@ -4483,7 +4483,7 @@ export function AccountPage() {
                     </div>
                     {inspectedPublicProfile?.otherInfo?.createdAt && (
                       <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                        <dt className="text-slate-500 shrink-0">Bergabung Forbiz</dt>
+                        <dt className="text-slate-500 shrink-0">Bergabung Forbuz</dt>
                         <dd className="font-medium text-slate-900">
                           {formatIndonesianDate(inspectedPublicProfile.otherInfo.createdAt)}
                         </dd>

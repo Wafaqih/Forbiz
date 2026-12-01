@@ -86,12 +86,12 @@ export function AuthFormCard({
     >
       <div>
         <h2 className="text-lg font-semibold text-slate-900">
-          {mode === 'register' ? 'Daftar Cepat' : 'Masuk ke Forbiz'}
+          {mode === 'register' ? 'Daftar Cepat' : 'Masuk ke Forbuz'}
         </h2>
         <p className="mt-1 text-sm text-slate-600">
           {reason ||
             (mode === 'register'
-              ? 'Cukup masukkan nama tampilan untuk langsung mulai menggunakan Forbiz.'
+              ? 'Cukup masukkan nama tampilan untuk langsung mulai menggunakan Forbuz.'
               : 'Masuk dengan username atau email dan password Anda.')}
         </p>
       </div>
@@ -280,8 +280,8 @@ export function AuthPage({ subtitle }: AuthPageProps = {}) {
         <div className="mb-8 text-center flex flex-col items-center">
           <div className="flex items-center justify-center mb-2">
             <img
-              src="/assets/logo/Forbiz-logo-new.png"
-              alt="Forbiz"
+              src="/assets/logo/Forbuz-logo-new.png"
+              alt="Forbuz"
               className="h-10 w-auto object-contain"
             />
           </div>

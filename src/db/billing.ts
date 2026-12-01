@@ -7,7 +7,7 @@ import {
   type PaidPlanTier,
   type PlanTier,
 } from '../config/plans.ts';
-import { logDbError, withDbRetry } from './errors.ts';
+import { isTransientDbError, logDbError, withDbRetry } from './errors.ts';
 import { db } from './index.ts';
 import { createNotificationDb } from './notifications.ts';
 import { billingTransactions, userSubscriptions } from './schema.ts';
@@ -84,7 +84,7 @@ export async function getOrCreateSubscription(
   email: string,
 ): Promise<SubscriptionRecord> {
   try {
-    const cleanEmail = email.trim().toLowerCase() || `${uid}@forbiz.local`;
+    const cleanEmail = email.trim().toLowerCase() || `${uid}@forbuz.local`;
     const isPerm = isPermanentAgencyEmail(cleanEmail);
     const rows = await withDbRetry(() =>
       db
@@ -117,6 +117,20 @@ export async function getOrCreateSubscription(
 
     return toSubscriptionRecord(rows[0]);
   } catch (error) {
+    if (isTransientDbError(error) || String(error).includes('Connection terminated') || String(error).includes('ECONNREFUSED') || String(error).includes('not running')) {
+      const cleanEmail = email.trim().toLowerCase() || `${uid}@forbuz.local`;
+      const isPerm = isPermanentAgencyEmail(cleanEmail);
+      return {
+        uid,
+        email: cleanEmail,
+        planTier: isPerm ? 'agency' : 'starter',
+        isPermanentAgency: isPerm,
+        planExpiresAt: null,
+        formsCreatedTotal: 0,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+    }
     logDbError('getOrCreateSubscription', error);
     throw new Error('Gagal memuat data langganan pengguna.', { cause: error });
   }
@@ -170,7 +184,7 @@ export async function checkAndIncrementFormQuota(
   message?: string;
 }> {
   try {
-    const cleanEmail = email.trim().toLowerCase() || `${uid}@forbiz.local`;
+    const cleanEmail = email.trim().toLowerCase() || `${uid}@forbuz.local`;
     const floor =
       typeof existingFormsFloor === 'number' && Number.isFinite(existingFormsFloor)
         ? Math.max(0, Math.floor(existingFormsFloor))

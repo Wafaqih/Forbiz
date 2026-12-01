@@ -931,7 +931,7 @@ export function SensitiveFilePreviewModal({
   }, [resolvedMime, resolvedName, target]);
 
   const watermarkText = useMemo(() => {
-    const label = ownerEmail || 'Owner Forbiz';
+    const label = ownerEmail || 'Owner Forbuz';
     return `${label} · ${openedAtText}`;
   }, [openedAtText, ownerEmail]);
 

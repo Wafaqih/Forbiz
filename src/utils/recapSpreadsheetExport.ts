@@ -34,7 +34,7 @@ export function exportRecapToSpreadsheet(
   // Sheet 1: Ringkasan & Detail
   const wsData: Array<Array<string | number>> = [];
 
-  wsData.push(['LAPORAN REKAPITULASI FORBIZ']);
+  wsData.push(['LAPORAN REKAPITULASI FORBUZ']);
   wsData.push([input.title]);
   wsData.push([`Tanggal Rekap: ${input.createdAtText}`]);
   if (input.ownerName) {
@@ -106,14 +106,14 @@ export function exportRecapToSpreadsheet(
   const ws = XLSX.utils.aoa_to_sheet(wsData);
   XLSX.utils.book_append_sheet(wb, ws, 'Rekapitulasi');
 
-  const safeFileName = (input.title.trim() || 'rekap-forbiz')
+  const safeFileName = (input.title.trim() || 'rekap-forbuz')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
   if (format === 'csv') {
-    XLSX.writeFile(wb, `${safeFileName || 'rekap-forbiz'}.csv`, { bookType: 'csv' });
+    XLSX.writeFile(wb, `${safeFileName || 'rekap-forbuz'}.csv`, { bookType: 'csv' });
   } else {
-    XLSX.writeFile(wb, `${safeFileName || 'rekap-forbiz'}.xlsx`, { bookType: 'xlsx' });
+    XLSX.writeFile(wb, `${safeFileName || 'rekap-forbuz'}.xlsx`, { bookType: 'xlsx' });
   }
 }

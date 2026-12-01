@@ -553,7 +553,7 @@ export function LiveSheetPage() {
   if (!profile) {
     return (
       <div className="max-w-md mx-auto py-8">
-        <AuthFormCard reason="Masuk ke Forbiz untuk mengakses Live Sheet." />
+        <AuthFormCard reason="Masuk ke Forbuz untuk mengakses Live Sheet." />
       </div>
     );
   }

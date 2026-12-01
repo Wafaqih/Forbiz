@@ -537,6 +537,8 @@ html.theme-dark .text-orange-800 {
 }
 
 /* Brand Logo & Rich Text Links in Dark Mode */
+html.dark img[src*="Forbuz-logo-new"],
+html.theme-dark img[src*="Forbuz-logo-new"],
 html.dark img[src*="Forbiz-logo-new"],
 html.theme-dark img[src*="Forbiz-logo-new"] {
   filter: invert(1) hue-rotate(180deg) brightness(1.06);

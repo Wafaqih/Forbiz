@@ -83,7 +83,7 @@ export function FormPreviewPage() {
   if (!profile) {
     return (
       <div className="max-w-md mx-auto py-8">
-        <AuthFormCard reason="Masuk ke Forbiz untuk melihat pratinjau formulir." />
+        <AuthFormCard reason="Masuk ke Forbuz untuk melihat pratinjau formulir." />
       </div>
     );
   }

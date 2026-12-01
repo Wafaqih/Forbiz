@@ -478,8 +478,8 @@ export function SharedLiveSheetPage() {
           className="flex items-center"
         >
           <img
-            src="/assets/logo/Forbiz-logo-new.png"
-            alt="Forbiz"
+            src="/assets/logo/Forbuz-logo-new.png"
+            alt="Forbuz"
             className="h-7 w-auto object-contain"
           />
         </Link>
@@ -514,12 +514,12 @@ export function SharedLiveSheetPage() {
               to="/"
               className="inline-block mt-6 px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg"
             >
-              {isLoggedIn ? 'Kembali ke Dashboard' : 'Masuk ke Forbiz'}
+              {isLoggedIn ? 'Kembali ke Dashboard' : 'Masuk ke Forbuz'}
             </Link>
           </div>
         ) : partnerNeedsAuth ? (
           <div className="max-w-md mx-auto py-4">
-            <AuthFormCard reason="Masuk ke Forbiz untuk mengakses Live Sheet Partner." />
+            <AuthFormCard reason="Masuk ke Forbuz untuk mengakses Live Sheet Partner." />
           </div>
         ) : (
           <div className="space-y-6">

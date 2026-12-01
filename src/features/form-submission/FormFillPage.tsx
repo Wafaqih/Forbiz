@@ -702,7 +702,7 @@ export function FormFillPage() {
     if (autoPromptedAuthTargetFormRef.current === form.id) return;
     autoPromptedAuthTargetFormRef.current = form.id;
     openAuthPrompt(
-      'Masuk ke Forbiz untuk menetapkan target pengisian sebelum mengisi formulir ini.',
+      'Masuk ke Forbuz untuk menetapkan target pengisian sebelum mengisi formulir ini.',
     );
   }, [authStatus, form?.id, isTargetGateApplicable, openAuthPrompt, submittedId]);
 
@@ -1066,8 +1066,8 @@ export function FormFillPage() {
           className="flex items-center"
         >
           <img
-            src="/assets/logo/Forbiz-logo-new.png"
-            alt="Forbiz"
+            src="/assets/logo/Forbuz-logo-new.png"
+            alt="Forbuz"
             className="h-7 w-auto object-contain"
           />
         </Link>
@@ -1082,7 +1082,7 @@ export function FormFillPage() {
           <button
             type="button"
             onClick={() =>
-              openAuthPrompt('Masuk atau daftar untuk menggunakan akun Forbiz Anda.')
+              openAuthPrompt('Masuk atau daftar untuk menggunakan akun Forbuz Anda.')
             }
             className="text-sm font-medium text-brand-600 hover:text-brand-700 transition-colors cursor-pointer whitespace-nowrap"
           >
@@ -1254,8 +1254,8 @@ export function FormFillPage() {
                 onClick={() =>
                   openAuthPrompt(
                     form.takeItemListId
-                      ? 'Masuk ke Forbiz untuk mengambil item, mencatat target pengisian, dan mengisi formulir ini.'
-                      : 'Masuk ke Forbiz untuk menetapkan target pengisian sebelum mengisi formulir ini.',
+                      ? 'Masuk ke Forbuz untuk mengambil item, mencatat target pengisian, dan mengisi formulir ini.'
+                      : 'Masuk ke Forbuz untuk menetapkan target pengisian sebelum mengisi formulir ini.',
                   )
                 }
                 className="inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg cursor-pointer"

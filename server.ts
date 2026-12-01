@@ -437,7 +437,7 @@ async function renderPublicSharePage(
   id: string,
 ) {
   try {
-    let title = 'Forbiz – Work Smarter, Manage Better';
+    let title = 'Forbuz – Work Smarter, Manage Better';
     let description =
       'Solusi digital untuk menyederhanakan pengelolaan pekerjaan, koordinasi tim, pengumpulan data, dan pelaporan.';
     let imageUrl = `${req.protocol}://${req.get('host') || 'localhost:3000'}/assets/logo/Forbiz-logo.png`;
@@ -449,10 +449,10 @@ async function renderPublicSharePage(
         .where(eq(takeItemLists.id, id))
         .limit(1);
       if (list) {
-        title = `Pilih Item: ${list.title} - Forbiz`;
+        title = `Pilih Item: ${list.title} - Forbuz`;
         description = list.description
           ? list.description
-          : `Daftar item untuk dipilih dan dikelola bersama di Forbiz. Dibuat oleh ${list.ownerName}.`;
+          : `Daftar item untuk dipilih dan dikelola bersama di Forbuz. Dibuat oleh ${list.ownerName}.`;
       }
     } else if (type === 'form') {
       const [form] = await db
@@ -461,7 +461,7 @@ async function renderPublicSharePage(
         .where(eq(forms.id, id))
         .limit(1);
       if (form) {
-        title = `Formulir: ${form.title} - Forbiz`;
+        title = `Formulir: ${form.title} - Forbuz`;
         description = form.description
           ? form.description
           : `Formulir pengumpulan data / pendaftaran digital. Dibuat oleh ${form.ownerName}.`;
@@ -480,7 +480,7 @@ async function renderPublicSharePage(
       if (share) {
         const isClient = Boolean(share.clientShareToken && share.clientShareToken === id);
         const modeLabel = isClient ? 'Klien' : 'Publik';
-        title = `Live Sheet (${modeLabel}): ${share.formTitle} - Forbiz`;
+        title = `Live Sheet (${modeLabel}): ${share.formTitle} - Forbuz`;
         description = `Pantau respons dan data Live Sheet (${modeLabel}) secara real-time untuk ${share.formTitle}.`;
       }
     } else if (type === 'invite') {
@@ -491,10 +491,10 @@ async function renderPublicSharePage(
         .limit(1);
       if (invite) {
         const relationLabel = invite.relationType === 'partner' ? 'Partner' : 'Anggota Tim';
-        title = `Undangan ${relationLabel}: ${invite.inviterName} - Forbiz`;
+        title = `Undangan ${relationLabel}: ${invite.inviterName} - Forbuz`;
         description = invite.teamLabel
-          ? `Anda diundang bergabung ke tim "${invite.teamLabel}" oleh ${invite.inviterName} di Forbiz.`
-          : `Anda diundang bergabung sebagai ${relationLabel} oleh ${invite.inviterName} di Forbiz.`;
+          ? `Anda diundang bergabung ke tim "${invite.teamLabel}" oleh ${invite.inviterName} di Forbuz.`
+          : `Anda diundang bergabung sebagai ${relationLabel} oleh ${invite.inviterName} di Forbuz.`;
       }
     }
 
@@ -765,7 +765,7 @@ async function startServer(): Promise<void> {
   app.get('/api/billing/me', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
       const uid = req.user!.uid;
-      const email = req.user!.email ?? `${uid}@forbiz.local`;
+      const email = req.user!.email ?? `${uid}@forbuz.local`;
       const existingFormsRaw = Number(req.query.existingForms);
       const existingForms =
         Number.isFinite(existingFormsRaw) && existingFormsRaw >= 0
@@ -806,7 +806,7 @@ async function startServer(): Promise<void> {
     async (req: AuthRequest, res: Response) => {
       try {
         const uid = req.user!.uid;
-        const email = req.user!.email ?? `${uid}@forbiz.local`;
+        const email = req.user!.email ?? `${uid}@forbuz.local`;
         const existingFormsRaw = Number(req.body?.existingForms);
         const existingForms =
           Number.isFinite(existingFormsRaw) && existingFormsRaw >= 0
@@ -860,7 +860,7 @@ async function startServer(): Promise<void> {
     requireAuth,
     async (req: AuthRequest, res: Response) => {
       const uid = req.user!.uid;
-      const email = req.user!.email ?? `${uid}@forbiz.local`;
+      const email = req.user!.email ?? `${uid}@forbuz.local`;
       const rawTier = req.body?.planTier;
 
       if (rawTier !== 'pic' && rawTier !== 'creator' && rawTier !== 'agency') {
@@ -904,7 +904,7 @@ async function startServer(): Promise<void> {
           (typeof req.body?.customerName === 'string' && req.body.customerName.trim()) ||
           (typeof req.user?.name === 'string' && req.user.name.trim()) ||
           email.split('@')[0] ||
-          'Pengguna Forbiz';
+          'Pengguna Forbuz';
 
         const baseUrl = getPaymenkuBaseUrl();
         const channelsToTry = [...getPaymenkuQrisChannels()];
@@ -1048,7 +1048,7 @@ async function startServer(): Promise<void> {
     async (req: AuthRequest, res: Response) => {
       try {
         const uid = req.user!.uid;
-        const email = req.user!.email ?? `${uid}@forbiz.local`;
+        const email = req.user!.email ?? `${uid}@forbuz.local`;
         const id = String(req.params.id || '').trim();
         if (!id) {
           res.status(400).json({ error: 'ID transaksi tidak valid.' });

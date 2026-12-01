@@ -211,8 +211,8 @@ export function TakeItemPublicPage() {
           className="flex items-center"
         >
           <img
-            src="/assets/logo/Forbiz-logo-new.png"
-            alt="Forbiz"
+            src="/assets/logo/Forbuz-logo-new.png"
+            alt="Forbuz"
             className="h-7 w-auto object-contain"
           />
         </Link>
@@ -236,7 +236,7 @@ export function TakeItemPublicPage() {
             <button
               type="button"
               onClick={() =>
-                openAuthPrompt('Masuk atau daftar untuk menggunakan akun Forbiz Anda.')
+                openAuthPrompt('Masuk atau daftar untuk menggunakan akun Forbuz Anda.')
               }
               className="text-sm font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap"
             >

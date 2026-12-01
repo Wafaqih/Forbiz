@@ -83,14 +83,14 @@ export async function exportRecapToPdf(
     format: 'a4',
   });
 
-  const logo = await loadLogoPngDataUrl('/assets/logo/Forbiz-logo-new.png');
+  const logo = await loadLogoPngDataUrl('/assets/logo/Forbuz-logo-new.png');
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 14;
   const contentWidth = pageWidth - margin * 2;
   let cursorY = 14;
 
-  // Brand header with Forbiz logo
+  // Brand header with Forbuz logo
   if (logo) {
     const logoHeightMm = 7.5;
     const logoWidthMm = logoHeightMm * (logo.width / logo.height);
@@ -105,7 +105,7 @@ export async function exportRecapToPdf(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(109, 40, 217);
-    doc.text('FORBIZ · LAPORAN REKAPITULASI', margin, cursorY);
+    doc.text('FORBUZ · LAPORAN REKAPITULASI', margin, cursorY);
     cursorY += 6;
   }
 
@@ -356,7 +356,7 @@ export async function exportRecapToPdf(
     doc.setTextColor(148, 163, 184);
     doc.text(`Diekspor ${exportTimeText}`, margin, pageHeight - 8);
     if (input.watermark !== false) {
-      doc.text('Dibuat dengan Forbiz', pageWidth / 2, pageHeight - 8, {
+      doc.text('Dibuat dengan Forbuz', pageWidth / 2, pageHeight - 8, {
         align: 'center',
       });
     }
@@ -368,10 +368,10 @@ export async function exportRecapToPdf(
     );
   }
 
-  const safeFileName = (input.title.trim() || 'rekap-forbiz')
+  const safeFileName = (input.title.trim() || 'rekap-forbuz')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
 
-  doc.save(`${safeFileName || 'rekap-forbiz'}.pdf`);
+  doc.save(`${safeFileName || 'rekap-forbuz'}.pdf`);
 }

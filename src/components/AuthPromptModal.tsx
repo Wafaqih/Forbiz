@@ -24,7 +24,7 @@ export function AuthPromptModal() {
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40"
       role="dialog"
       aria-modal="true"
-      aria-label="Masuk atau daftar akun Forbiz"
+      aria-label="Masuk atau daftar akun Forbuz"
     >
       <div
         className="fixed inset-0"

@@ -71,7 +71,7 @@ export function SubmissionDetailPage() {
   if (!profile) {
     return (
       <div className="max-w-md mx-auto py-8">
-        <AuthFormCard reason="Masuk ke Forbiz untuk melihat detail jawaban." />
+        <AuthFormCard reason="Masuk ke Forbuz untuk melihat detail jawaban." />
       </div>
     );
   }
