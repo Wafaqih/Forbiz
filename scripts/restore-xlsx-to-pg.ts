@@ -346,18 +346,32 @@ async function main() {
         string,
         { connectionId: string; memberId: string; teamName: string }
       >();
+      const activePartnersByConnId = new Map<
+        string,
+        { connectionId: string; memberId: string; teamName: string }
+      >();
       for (const c of ownerConns) {
-        const tn = c.teamName.trim().toLowerCase();
-        if (tn && !teamByNameLower.has(tn)) {
-          teamByNameLower.set(tn, {
-            connectionId: c.connectionId,
-            memberId: c.memberId,
-            teamName: c.teamName,
-          });
-        }
         const mn = c.memberName.trim().toLowerCase();
         if (mn && !userByNameLower.has(mn)) {
           userByNameLower.set(mn, c.memberId);
+        }
+
+        if (c.status === 'active' && c.relationType === 'partner') {
+          const displayTeamName = (c.memberName || c.teamName).trim();
+          const option = {
+            connectionId: c.connectionId,
+            memberId: c.memberId,
+            teamName: displayTeamName,
+          };
+          activePartnersByConnId.set(c.connectionId, option);
+
+          const tn = c.teamName.trim().toLowerCase();
+          if (tn && !teamByNameLower.has(tn)) {
+            teamByNameLower.set(tn, option);
+          }
+          if (mn && !teamByNameLower.has(mn)) {
+            teamByNameLower.set(mn, option);
+          }
         }
       }
 
@@ -632,7 +646,7 @@ async function main() {
               teamChoiceSettings:
                 pc.type === 'choice_team'
                   ? {
-                      teams: Array.from(teamByNameLower.values()),
+                      teams: Array.from(activePartnersByConnId.values()),
                       allowOther: true,
                     }
                   : null,
