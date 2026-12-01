@@ -7,6 +7,7 @@ import {
   isSafeId,
   isSafeToken,
   isTransientDbError,
+  logDbError,
 } from './errors.ts';
 import {
   enrichBatchGroupWithStatuses,
@@ -128,7 +129,7 @@ export async function listUserTakeItemListsDb(ownerId: string) {
       .orderBy(desc(takeItemLists.updatedAt));
     return rows.map(serializeTakeItemList);
   } catch (error) {
-    console.error('Database query failed in listUserTakeItemListsDb:', error);
+    logDbError('listUserTakeItemListsDb', error);
     throw new Error('Gagal memuat daftar item.', { cause: error });
   }
 }
@@ -143,7 +144,7 @@ export async function getTakeItemListByIdDb(listId: string) {
       .limit(1);
     return rows[0] ? serializeTakeItemList(rows[0]) : null;
   } catch (error) {
-    console.error('Database query failed in getTakeItemListByIdDb:', error);
+    logDbError('getTakeItemListByIdDb', error);
     throw new Error('Gagal memuat detail daftar item.', { cause: error });
   }
 }
@@ -158,7 +159,7 @@ export async function listTakeItemsDb(listId: string) {
       .orderBy(asc(takeItems.order));
     return rows.map(serializeTakeItem);
   } catch (error) {
-    console.error('Database query failed in listTakeItemsDb:', error);
+    logDbError('listTakeItemsDb', error);
     throw new Error('Gagal memuat item.', { cause: error });
   }
 }
@@ -189,7 +190,7 @@ export async function createTakeItemListDb(
     });
     return id;
   } catch (error) {
-    console.error('Database query failed in createTakeItemListDb:', error);
+    logDbError('createTakeItemListDb', error);
     throw new Error('Gagal membuat daftar item.', { cause: error });
   }
 }
@@ -223,7 +224,7 @@ export async function updateTakeItemListDb(
       .where(eq(takeItemLists.id, listId));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateTakeItemListDb:', error);
+    logDbError('updateTakeItemListDb', error);
     throw new Error('Gagal memperbarui daftar item.', { cause: error });
   }
 }
@@ -259,7 +260,7 @@ export async function deleteTakeItemListWithItemsDb(listId: string, ownerId: str
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in deleteTakeItemListWithItemsDb:', error);
+    logDbError('deleteTakeItemListWithItemsDb', error);
     throw new Error('Gagal menghapus daftar item.', { cause: error });
   }
 }
@@ -305,7 +306,7 @@ export async function addTakeItemsDb(
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in addTakeItemsDb:', error);
+    logDbError('addTakeItemsDb', error);
     throw new Error('Gagal menambahkan item.', { cause: error });
   }
 }
@@ -331,7 +332,7 @@ export async function updateTakeItemLabelDb(
       .where(and(eq(takeItems.id, itemId), eq(takeItems.listId, listId)));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateTakeItemLabelDb:', error);
+    logDbError('updateTakeItemLabelDb', error);
     throw new Error('Gagal memperbarui nama item.', { cause: error });
   }
 }
@@ -404,7 +405,7 @@ export async function deleteTakeItemDb(
     };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in deleteTakeItemDb:', error);
+    logDbError('deleteTakeItemDb', error);
     throw new Error('Gagal menghapus item.', { cause: error });
   }
 }
@@ -502,7 +503,7 @@ export async function ownerReleaseTakeItemDb(
     };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in ownerReleaseTakeItemDb:', error);
+    logDbError('ownerReleaseTakeItemDb', error);
     throw new Error('Gagal melepas item.', { cause: error });
   }
 }
@@ -651,7 +652,7 @@ export async function takeItemFromListDb(input: {
     };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in takeItemFromListDb:', error);
+    logDbError('takeItemFromListDb', error);
     throw new Error('Item tidak dapat diambil. Silakan coba lagi.', { cause: error });
   }
 }
@@ -718,7 +719,7 @@ export async function releaseTakeItemDb(input: {
       updatedTargets: txResult.updatedTargets,
     };
   } catch (error) {
-    console.error('Database query failed in releaseTakeItemDb:', error);
+    logDbError('releaseTakeItemDb', error);
     throw new Error('Gagal melepas item.', { cause: error });
   }
 }
@@ -811,7 +812,7 @@ export async function getLiveSheetSecretDb(formId: string, ownerId: string) {
     return serializeLiveSheetSecret(row);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getLiveSheetSecretDb:', error);
+    logDbError('getLiveSheetSecretDb', error);
     throw new Error('Gagal memuat konfigurasi bagikan Live Sheet.', { cause: error });
   }
 }
@@ -905,7 +906,7 @@ export async function enableLiveSheetShareDb(input: {
         : publicToken;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in enableLiveSheetShareDb:', error);
+    logDbError('enableLiveSheetShareDb', error);
     throw new Error('Gagal mengaktifkan tautan Live Sheet.', { cause: error });
   }
 }
@@ -941,7 +942,7 @@ export async function updateLiveSheetShareAccessModeDb(input: {
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateLiveSheetShareAccessModeDb:', error);
+    logDbError('updateLiveSheetShareAccessModeDb', error);
     throw new Error('Gagal mengubah mode akses Live Sheet.', { cause: error });
   }
 }
@@ -971,7 +972,7 @@ export async function disableLiveSheetShareDb(
         ),
       );
   } catch (error) {
-    console.error('Database query failed in disableLiveSheetShareDb:', error);
+    logDbError('disableLiveSheetShareDb', error);
     throw new Error('Gagal menonaktifkan tautan Live Sheet.', { cause: error });
   }
 }
@@ -1051,7 +1052,7 @@ export async function regenerateLiveSheetShareDb(input: {
     return newToken;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in regenerateLiveSheetShareDb:', error);
+    logDbError('regenerateLiveSheetShareDb', error);
     throw new Error('Gagal membuat ulang tautan Live Sheet.', { cause: error });
   }
 }
@@ -1109,7 +1110,7 @@ export async function getSharedLiveSheetByTokenDb(shareToken: string) {
       share: serializeLiveSheetShare(found.share, shareToken),
     };
   } catch (error) {
-    console.error('Database query failed in getSharedLiveSheetByTokenDb:', error);
+    logDbError('getSharedLiveSheetByTokenDb', error);
     throw new Error('Gagal memeriksa tautan Live Sheet.', { cause: error });
   }
 }
@@ -1148,7 +1149,7 @@ export async function registerLiveSheetViewerDb(shareToken: string, uid: string)
       share: serializeLiveSheetShare(found.share, shareToken),
     };
   } catch (error) {
-    console.error('Database query failed in registerLiveSheetViewerDb:', error);
+    logDbError('registerLiveSheetViewerDb', error);
     throw new Error('Gagal mendaftarkan akses penonton Live Sheet.', { cause: error });
   }
 }
@@ -1196,7 +1197,7 @@ export async function getSharedBatchGroupDb(shareToken: string, viewerUid?: stri
     return group ? await enrichBatchGroupWithStatuses(group) : null;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getSharedBatchGroupDb:', error);
+    logDbError('getSharedBatchGroupDb', error);
     throw new Error('Gagal memuat grup sheet Live Sheet.', { cause: error });
   }
 }
@@ -1218,7 +1219,7 @@ export async function getSharedFormDb(
     return rows[0] ? serializeFormSummary(rows[0]) : null;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getSharedFormDb:', error);
+    logDbError('getSharedFormDb', error);
     throw new Error('Gagal memuat formulir Live Sheet.', { cause: error });
   }
 }
@@ -1262,7 +1263,7 @@ export async function getSharedFormQuestionsDb(
     return filteredRows.map(serializeFormQuestion);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getSharedFormQuestionsDb:', error);
+    logDbError('getSharedFormQuestionsDb', error);
     throw new Error('Gagal memuat pertanyaan Live Sheet.', { cause: error });
   }
 }
@@ -1378,7 +1379,7 @@ export async function getSharedFormSubmissionsDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getSharedFormSubmissionsDb:', error);
+    logDbError('getSharedFormSubmissionsDb', error);
     throw new Error('Gagal memuat respons Live Sheet.', { cause: error });
   }
 }
@@ -1449,7 +1450,7 @@ export async function getSharedTakeItemListDb(
     return rows[0] ? serializeTakeItemList(rows[0]) : null;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getSharedTakeItemListDb:', error);
+    logDbError('getSharedTakeItemListDb', error);
     throw new Error('Gagal memuat status item.', { cause: error });
   }
 }
@@ -1469,7 +1470,7 @@ export async function getSharedTakeItemsDb(
     return rows.map(serializeTakeItem);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getSharedTakeItemsDb:', error);
+    logDbError('getSharedTakeItemsDb', error);
     throw new Error('Gagal memuat daftar item.', { cause: error });
   }
 }
@@ -2499,14 +2500,7 @@ export async function getUserEarningsSummaryDb(userId: string): Promise<{
     if (isTransientDbError(error) || String(error).includes('Connection terminated') || String(error).includes('ECONNREFUSED') || String(error).includes('not running')) {
       return { totalEarnings: 0, items: [] };
     }
-    if (isTransientDbError(error)) {
-      console.warn(
-        'Transient DB error in getUserEarningsSummaryDb:',
-        (error as Error)?.message || error,
-      );
-    } else {
-      console.error('Database query failed in getUserEarningsSummaryDb:', error);
-    }
+    logDbError('getUserEarningsSummaryDb', error);
     throw new Error('Gagal memuat ringkasan pendapatan.', { cause: error });
   }
 }
@@ -2566,11 +2560,7 @@ export async function listUserRecapsDb(ownerId: string) {
       .orderBy(desc(recaps.createdAt));
     return rows.map(serializeRecap);
   } catch (error) {
-    if (isTransientDbError(error)) {
-      console.warn('Transient DB error in listUserRecapsDb:', (error as Error)?.message || error);
-    } else {
-      console.error('Database query failed in listUserRecapsDb:', error);
-    }
+    logDbError('listUserRecapsDb', error);
     throw new Error('Gagal memuat daftar rekap.', { cause: error });
   }
 }
@@ -2804,7 +2794,7 @@ export async function createRecapDb(input: {
     return id;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in createRecapDb:', error);
+    logDbError('createRecapDb', error);
     throw new Error('Gagal membuat rekapitulasi.', { cause: error });
   }
 }
@@ -2900,7 +2890,7 @@ export async function getRecapByIdDb(recapId: string, viewerUid: string) {
     };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getRecapByIdDb:', error);
+    logDbError('getRecapByIdDb', error);
     throw new Error('Gagal memuat detail rekap.', { cause: error });
   }
 }
@@ -2941,7 +2931,7 @@ export async function deleteRecapRecordDb(recapId: string, ownerId: string) {
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in deleteRecapRecordDb:', error);
+    logDbError('deleteRecapRecordDb', error);
     throw new Error('Gagal menghapus rekap.', { cause: error });
   }
 }
@@ -2984,7 +2974,7 @@ export async function updateRecapTitleDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateRecapTitleDb:', error);
+    logDbError('updateRecapTitleDb', error);
     throw new Error('Gagal memperbarui judul rekap.', { cause: error });
   }
 }
@@ -3190,7 +3180,7 @@ export async function updateRecapFeeConfigDb(
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateRecapFeeConfigDb:', error);
+    logDbError('updateRecapFeeConfigDb', error);
     throw new Error('Gagal memperbarui konfigurasi fee rekap.', { cause: error });
   }
 }
@@ -3266,7 +3256,7 @@ export async function updateRecapPaymentStatusesDb(
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateRecapPaymentStatusesDb:', error);
+    logDbError('updateRecapPaymentStatusesDb', error);
     throw new Error('Gagal memperbarui status pembayaran rekap.', { cause: error });
   }
 }
@@ -3375,7 +3365,7 @@ export async function updateRecapShareFeeConfigDb(
     await upsertPartnerEarningsLedger(updated[0]);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateRecapShareFeeConfigDb:', error);
+    logDbError('updateRecapShareFeeConfigDb', error);
     throw new Error('Gagal memperbarui fee pada rekap bagikan.', { cause: error });
   }
 }
@@ -3431,7 +3421,7 @@ export async function updateRecapSharePaymentStatusesDb(
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateRecapSharePaymentStatusesDb:', error);
+    logDbError('updateRecapSharePaymentStatusesDb', error);
     throw new Error('Gagal memperbarui status pembayaran rekap bagikan.', {
       cause: error,
     });
@@ -3450,11 +3440,7 @@ export async function listOwnedRecapSharesDb(ownerId: string) {
       return rest;
     });
   } catch (error) {
-    if (isTransientDbError(error)) {
-      console.warn('Transient DB error in listOwnedRecapSharesDb:', (error as Error)?.message || error);
-    } else {
-      console.error('Database query failed in listOwnedRecapSharesDb:', error);
-    }
+    logDbError('listOwnedRecapSharesDb', error);
     throw new Error('Gagal memuat daftar bagikan rekap.', { cause: error });
   }
 }
@@ -3468,11 +3454,7 @@ export async function listIncomingRecapSharesDb(partnerId: string) {
       .orderBy(desc(recapShares.updatedAt));
     return rows.map(serializeRecapShare);
   } catch (error) {
-    if (isTransientDbError(error)) {
-      console.warn('Transient DB error in listIncomingRecapSharesDb:', (error as Error)?.message || error);
-    } else {
-      console.error('Database query failed in listIncomingRecapSharesDb:', error);
-    }
+    logDbError('listIncomingRecapSharesDb', error);
     throw new Error('Gagal memuat rekap masuk.', { cause: error });
   }
 }
@@ -3487,11 +3469,7 @@ export async function getPendingRecapShareCountDb(partnerId: string) {
       );
     return rows.length;
   } catch (error) {
-    if (isTransientDbError(error)) {
-      console.warn('Transient DB error in getPendingRecapShareCountDb:', (error as Error)?.message || error);
-    } else {
-      console.error('Database query failed in getPendingRecapShareCountDb:', error);
-    }
+    logDbError('getPendingRecapShareCountDb', error);
     throw new Error('Gagal memuat jumlah undangan rekap.', { cause: error });
   }
 }
@@ -3672,7 +3650,7 @@ export async function shareRecapToPartnersDb(input: {
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in shareRecapToPartnersDb:', error);
+    logDbError('shareRecapToPartnersDb', error);
     throw new Error('Gagal membagikan rekap ke partner.', { cause: error });
   }
 }
@@ -3719,7 +3697,7 @@ export async function respondToRecapShareDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in respondToRecapShareDb:', error);
+    logDbError('respondToRecapShareDb', error);
     throw new Error('Gagal merespons undangan rekap.', { cause: error });
   }
 }
@@ -3743,7 +3721,7 @@ export async function revokeRecapShareDb(shareId: string, ownerId: string) {
         .where(and(eq(recapShares.shareId, shareId), eq(recapShares.ownerId, ownerId)));
     });
   } catch (error) {
-    console.error('Database query failed in revokeRecapShareDb:', error);
+    logDbError('revokeRecapShareDb', error);
     throw new Error('Gagal mencabut bagikan rekap.', { cause: error });
   }
 }

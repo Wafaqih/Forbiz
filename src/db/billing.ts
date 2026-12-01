@@ -308,7 +308,7 @@ export async function createPendingTransaction(input: {
 
     return rows[0];
   } catch (error) {
-    console.error('Database query failed in createPendingTransaction:', error);
+    logDbError('createPendingTransaction', error);
     throw new Error('Gagal membuat catatan transaksi pembayaran.', {
       cause: error,
     });
@@ -339,10 +339,7 @@ export async function updateTransactionGatewayData(
 
     return rows[0] ?? null;
   } catch (error) {
-    console.error(
-      'Database query failed in updateTransactionGatewayData:',
-      error,
-    );
+    logDbError('updateTransactionGatewayData', error);
     throw new Error('Gagal memperbarui data QRIS transaksi.', { cause: error });
   }
 }
@@ -360,7 +357,7 @@ export async function updateTransactionStatus(
       })
       .where(eq(billingTransactions.referenceId, referenceId));
   } catch (error) {
-    console.error('Database query failed in updateTransactionStatus:', error);
+    logDbError('updateTransactionStatus', error);
     throw new Error('Gagal memperbarui status transaksi.', { cause: error });
   }
 }
@@ -377,10 +374,7 @@ export async function getTransactionByReferenceId(
 
     return rows[0] ?? null;
   } catch (error) {
-    console.error(
-      'Database query failed in getTransactionByReferenceId:',
-      error,
-    );
+    logDbError('getTransactionByReferenceId', error);
     throw new Error('Gagal mengambil detail transaksi.', { cause: error });
   }
 }
@@ -397,7 +391,7 @@ export async function getTransactionByTrxId(
 
     return rows[0] ?? null;
   } catch (error) {
-    console.error('Database query failed in getTransactionByTrxId:', error);
+    logDbError('getTransactionByTrxId', error);
     throw new Error('Gagal mengambil detail transaksi gateway.', {
       cause: error,
     });
@@ -526,10 +520,7 @@ export async function applyPaidTransactionIdempotent(
 
     return result;
   } catch (error) {
-    console.error(
-      'Database query failed in applyPaidTransactionIdempotent:',
-      error,
-    );
+    logDbError('applyPaidTransactionIdempotent', error);
     throw new Error('Gagal mengaktifkan Pass setelah pembayaran.', {
       cause: error,
     });

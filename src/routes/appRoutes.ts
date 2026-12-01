@@ -286,7 +286,8 @@ export function createAppRoutes(): Router {
       let decoded;
       try {
         decoded = await adminAuth.verifyIdToken(idToken);
-      } catch {
+      } catch (verifyErr) {
+        console.error('Firebase verifyIdToken error in /auth/google:', verifyErr);
         res.status(401).json({ error: 'Verifikasi akun Google gagal atau sesi telah kedaluwarsa.' });
         return;
       }

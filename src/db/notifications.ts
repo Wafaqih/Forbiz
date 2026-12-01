@@ -7,7 +7,7 @@ import {
   AppHttpError,
   isAppHttpError,
   isSafeId,
-  isTransientDbError,
+  logDbError,
   withDbRetry,
 } from './errors.ts';
 import { db } from './index.ts';
@@ -119,7 +119,7 @@ export async function createNotificationDb(
     broadcastTopics(`notifications:${input.userId}`);
     return true;
   } catch (error) {
-    console.error('Failed creating notification:', error);
+    logDbError('createNotificationDb', error);
     return false;
   }
 }
@@ -232,14 +232,7 @@ export async function syncTimeBasedNotificationsForUserDb(
     await syncOverdueSubmissionTargetsDb({ userId });
   } catch (error) {
     lastTimeSyncAt.delete(userId);
-    if (isTransientDbError(error)) {
-      console.warn(
-        'Transient DB error syncing time-based notifications:',
-        error instanceof Error ? error.message : error,
-      );
-    } else {
-      console.error('Failed syncing time-based notifications:', error);
-    }
+    logDbError('syncTimeBasedNotificationsForUserDb', error);
   }
 }
 
@@ -267,14 +260,7 @@ export async function listUserNotificationsDb(userId: string, limit = 40) {
       unreadCount: countRows[0]?.count ?? 0,
     };
   } catch (error) {
-    if (isTransientDbError(error)) {
-      console.warn(
-        'Transient DB error in listUserNotificationsDb:',
-        error instanceof Error ? error.message : error,
-      );
-    } else {
-      console.error('Database query failed in listUserNotificationsDb:', error);
-    }
+    logDbError('listUserNotificationsDb', error);
     throw new Error('Gagal memuat notifikasi.', { cause: error });
   }
 }
@@ -290,14 +276,7 @@ export async function getUnreadNotificationCountDb(userId: string): Promise<numb
       );
     return rows[0]?.count ?? 0;
   } catch (error) {
-    if (isTransientDbError(error)) {
-      console.warn(
-        'Transient DB error in getUnreadNotificationCountDb:',
-        error instanceof Error ? error.message : error,
-      );
-    } else {
-      console.error('Database query failed in getUnreadNotificationCountDb:', error);
-    }
+    logDbError('getUnreadNotificationCountDb', error);
     throw new Error('Gagal memuat jumlah notifikasi.', { cause: error });
   }
 }
@@ -324,14 +303,7 @@ export async function markNotificationReadDb(
     broadcastTopics(`notifications:${userId}`);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    if (isTransientDbError(error)) {
-      console.warn(
-        'Transient DB error in markNotificationReadDb:',
-        error instanceof Error ? error.message : error,
-      );
-    } else {
-      console.error('Database query failed in markNotificationReadDb:', error);
-    }
+    logDbError('markNotificationReadDb', error);
     throw new Error('Gagal menandai notifikasi telah dibaca.', { cause: error });
   }
 }
@@ -348,14 +320,7 @@ export async function markAllNotificationsReadDb(userId: string): Promise<void> 
     );
     broadcastTopics(`notifications:${userId}`);
   } catch (error) {
-    if (isTransientDbError(error)) {
-      console.warn(
-        'Transient DB error in markAllNotificationsReadDb:',
-        error instanceof Error ? error.message : error,
-      );
-    } else {
-      console.error('Database query failed in markAllNotificationsReadDb:', error);
-    }
+    logDbError('markAllNotificationsReadDb', error);
     throw new Error('Gagal menandai semua notifikasi telah dibaca.', {
       cause: error,
     });

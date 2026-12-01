@@ -6,6 +6,7 @@ import {
   isSafeConnectionId,
   isSafeId,
   isTransientDbError,
+  logDbError,
   sanitizeExternalUrl,
   sanitizeHttpOnlyUrl,
 } from './errors.ts';
@@ -524,7 +525,7 @@ export async function listUserFormsDb(
     if (isTransientDbError(error) || String(error).includes('Connection terminated') || String(error).includes('ECONNREFUSED') || String(error).includes('not running')) {
       return [];
     }
-    console.error('Database query failed in listUserFormsDb:', error);
+    logDbError('listUserFormsDb', error);
     throw new Error('Gagal memuat daftar formulir.', { cause: error });
   }
 }
@@ -564,7 +565,7 @@ export async function createDraftFormDb(
     });
     return id;
   } catch (error) {
-    console.error('Database query failed in createDraftFormDb:', error);
+    logDbError('createDraftFormDb', error);
     throw new Error('Gagal membuat draf formulir.', { cause: error });
   }
 }
@@ -575,7 +576,7 @@ export async function getFormByIdDb(formId: string) {
     const rows = await db.select().from(forms).where(eq(forms.id, formId)).limit(1);
     return rows[0] ? serializeFormSummary(rows[0]) : null;
   } catch (error) {
-    console.error('Database query failed in getFormByIdDb:', error);
+    logDbError('getFormByIdDb', error);
     throw new Error('Gagal memuat formulir.', { cause: error });
   }
 }
@@ -590,7 +591,7 @@ export async function listFormQuestionsDb(formId: string) {
       .orderBy(asc(formQuestions.order));
     return rows.map(serializeFormQuestion);
   } catch (error) {
-    console.error('Database query failed in listFormQuestionsDb:', error);
+    logDbError('listFormQuestionsDb', error);
     throw new Error('Gagal memuat daftar pertanyaan formulir.', { cause: error });
   }
 }
@@ -635,7 +636,7 @@ export async function updateFormMetadataDb(
     await db.update(forms).set(setValues).where(eq(forms.id, formId));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateFormMetadataDb:', error);
+    logDbError('updateFormMetadataDb', error);
     throw new Error('Gagal menyimpan detail formulir.', { cause: error });
   }
 }
@@ -661,7 +662,7 @@ export async function updateFormResponseLimitDb(
       .where(eq(forms.id, formId));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateFormResponseLimitDb:', error);
+    logDbError('updateFormResponseLimitDb', error);
     throw new Error('Gagal memperbarui batas respons formulir.', { cause: error });
   }
 }
@@ -720,7 +721,7 @@ export async function updateFormScheduleDb(
       .where(eq(forms.id, formId));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateFormScheduleDb:', error);
+    logDbError('updateFormScheduleDb', error);
     throw new Error('Gagal memperbarui jadwal pengisian formulir.', { cause: error });
   }
 }
@@ -761,7 +762,7 @@ export async function updateFormApprovementDb(
       .where(eq(forms.id, formId));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateFormApprovementDb:', error);
+    logDbError('updateFormApprovementDb', error);
     throw new Error('Gagal memperbarui pengaturan Approvement formulir.', {
       cause: error,
     });
@@ -827,7 +828,7 @@ export async function updateFormTakeItemConfigDb(
     await Promise.all(outcomes.map((outcome) => notifySubmissionTargetOutcome(outcome)));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateFormTakeItemConfigDb:', error);
+    logDbError('updateFormTakeItemConfigDb', error);
     throw new Error('Gagal memperbarui pengaturan Take Item formulir.', {
       cause: error,
     });
@@ -840,7 +841,7 @@ export async function getFormPrivateFeeDb(formId: string, ownerId: string) {
     return Math.min(FORM_FEE_MAX, Math.max(0, Math.round(form.fee ?? 0)));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getFormPrivateFeeDb:', error);
+    logDbError('getFormPrivateFeeDb', error);
     throw new Error('Gagal memuat konfigurasi fee formulir.', { cause: error });
   }
 }
@@ -865,7 +866,7 @@ export async function updateFormPrivateFeeDb(
       .where(eq(forms.id, formId));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateFormPrivateFeeDb:', error);
+    logDbError('updateFormPrivateFeeDb', error);
     throw new Error('Gagal menyimpan fee formulir.', { cause: error });
   }
 }
@@ -936,7 +937,7 @@ export async function publishFormDb(formId: string, ownerId: string) {
     return batchGroupId;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in publishFormDb:', error);
+    logDbError('publishFormDb', error);
     throw new Error('Gagal menerbitkan formulir.', { cause: error });
   }
 }
@@ -954,7 +955,7 @@ export async function closeFormDb(formId: string, ownerId: string) {
     return ownedForm.batchGroupId ?? null;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in closeFormDb:', error);
+    logDbError('closeFormDb', error);
     throw new Error('Gagal menutup formulir.', { cause: error });
   }
 }
@@ -983,7 +984,7 @@ export async function setFormArchivedDb(
     return ownedForm.batchGroupId ?? null;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in setFormArchivedDb:', error);
+    logDbError('setFormArchivedDb', error);
     throw new Error(
       archived ? 'Gagal mengarsipkan formulir.' : 'Gagal memulihkan formulir dari arsip.',
       { cause: error },
@@ -1028,7 +1029,7 @@ export async function setBatchGroupArchivedDb(
     return updatedRows.map((row) => row.id);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in setBatchGroupArchivedDb:', error);
+    logDbError('setBatchGroupArchivedDb', error);
     throw new Error(
       archived ? 'Gagal mengarsipkan grup sheet.' : 'Gagal memulihkan grup sheet dari arsip.',
       { cause: error },
@@ -1080,7 +1081,7 @@ export async function getBatchGroupDb(groupId: string) {
       .limit(1);
     return rows[0] ? await enrichBatchGroupWithStatuses(rows[0]) : null;
   } catch (error) {
-    console.error('Database query failed in getBatchGroupDb:', error);
+    logDbError('getBatchGroupDb', error);
     throw new Error('Gagal memuat grup sheet formulir.', { cause: error });
   }
 }
@@ -1273,7 +1274,7 @@ export async function createFormBatchDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in createFormBatchDb:', error);
+    logDbError('createFormBatchDb', error);
     throw new Error('Gagal membuat sheet formulir baru.', { cause: error });
   }
 }
@@ -1302,7 +1303,7 @@ export async function updateBatchGroupTitleDb(
     return serializeBatchGroup(rows[0]);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateBatchGroupTitleDb:', error);
+    logDbError('updateBatchGroupTitleDb', error);
     throw new Error('Gagal memperbarui judul grup sheet.', { cause: error });
   }
 }
@@ -1363,7 +1364,7 @@ export async function deleteFormWithQuestionsDb(formId: string, ownerId: string)
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in deleteFormWithQuestionsDb:', error);
+    logDbError('deleteFormWithQuestionsDb', error);
     throw new Error('Gagal menghapus formulir.', { cause: error });
   }
 }
@@ -1408,7 +1409,7 @@ export async function addFormQuestionDb(
     return id;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in addFormQuestionDb:', error);
+    logDbError('addFormQuestionDb', error);
     throw new Error('Gagal menambahkan pertanyaan.', { cause: error });
   }
 }
@@ -1493,7 +1494,7 @@ export async function saveFormQuestionDb(
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in saveFormQuestionDb:', error);
+    logDbError('saveFormQuestionDb', error);
     throw new Error('Gagal menyimpan pertanyaan.', { cause: error });
   }
 }
@@ -1575,7 +1576,7 @@ export async function duplicateFormQuestionDb(
     return id;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in duplicateFormQuestionDb:', error);
+    logDbError('duplicateFormQuestionDb', error);
     throw new Error('Gagal menduplikasi pertanyaan.', { cause: error });
   }
 }
@@ -1595,7 +1596,7 @@ export async function deleteFormQuestionDb(
       .where(and(eq(formQuestions.id, questionId), eq(formQuestions.formId, formId)));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in deleteFormQuestionDb:', error);
+    logDbError('deleteFormQuestionDb', error);
     throw new Error('Gagal menghapus pertanyaan.', { cause: error });
   }
 }
@@ -1624,7 +1625,7 @@ export async function reorderFormQuestionsDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in reorderFormQuestionsDb:', error);
+    logDbError('reorderFormQuestionsDb', error);
     throw new Error('Gagal mengubah urutan pertanyaan.', { cause: error });
   }
 }
@@ -2058,7 +2059,7 @@ export async function submitFormResponseDb(input: {
     return txResult;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in submitFormResponseDb:', error);
+    logDbError('submitFormResponseDb', error);
     throw new Error('Gagal mengirim jawaban formulir.', { cause: error });
   }
 }
@@ -2092,7 +2093,7 @@ export async function getSubmissionByIdDb(submissionId: string, viewerUid: strin
     );
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getSubmissionByIdDb:', error);
+    logDbError('getSubmissionByIdDb', error);
     throw new Error('Gagal memuat detail respons.', { cause: error });
   }
 }
@@ -2155,7 +2156,7 @@ export async function listUserSubmissionsDb(userId: string, limitCount?: number)
       ),
     );
   } catch (error) {
-    console.error('Database query failed in listUserSubmissionsDb:', error);
+    logDbError('listUserSubmissionsDb', error);
     throw new Error('Gagal memuat riwayat pengisian formulir.', { cause: error });
   }
 }
@@ -2197,7 +2198,7 @@ export async function getUserRevisionSubmissionForFormDb(
       sensitiveQuestionIds,
     );
   } catch (error) {
-    console.error('Database query failed in getUserRevisionSubmissionForFormDb:', error);
+    logDbError('getUserRevisionSubmissionForFormDb', error);
     throw new Error('Gagal memeriksa status revisi pengisian.', { cause: error });
   }
 }
@@ -2373,7 +2374,7 @@ export async function resubmitRevisionDb(input: {
     return txResult;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in resubmitRevisionDb:', error);
+    logDbError('resubmitRevisionDb', error);
     throw new Error('Gagal mengirim ulang revisi jawaban.', { cause: error });
   }
 }
@@ -2586,7 +2587,7 @@ export async function updateSubmissionApprovalDb(input: {
     };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateSubmissionApprovalDb:', error);
+    logDbError('updateSubmissionApprovalDb', error);
     throw new Error('Gagal memperbarui status Approvement.', { cause: error });
   }
 }
@@ -2618,7 +2619,7 @@ export async function listFormSubmissionsDb(formId: string, ownerId: string) {
     );
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in listFormSubmissionsDb:', error);
+    logDbError('listFormSubmissionsDb', error);
     throw new Error('Gagal memuat respons formulir.', { cause: error });
   }
 }
@@ -2727,7 +2728,7 @@ export async function deleteFormSubmissionDb(submissionId: string, ownerId: stri
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in deleteFormSubmissionDb:', error);
+    logDbError('deleteFormSubmissionDb', error);
     throw new Error('Gagal menghapus respons formulir.', { cause: error });
   }
 }
@@ -2797,7 +2798,7 @@ export async function getUploadQuestionForFormUploadDb(
     return { uploadSettings: settings };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getUploadQuestionForFormUploadDb:', error);
+    logDbError('getUploadQuestionForFormUploadDb', error);
     throw new Error('Gagal memverifikasi komponen unggah sensitif.', { cause: error });
   }
 }

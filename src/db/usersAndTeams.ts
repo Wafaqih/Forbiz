@@ -1385,7 +1385,7 @@ export async function saveMyPaymentInfoDb(
     return serializePaymentInfo(rows[0]);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in saveMyPaymentInfoDb:', error);
+    logDbError('saveMyPaymentInfoDb', error);
     throw new Error('Gagal menyimpan informasi pembayaran.', { cause: error });
   }
 }
@@ -1394,7 +1394,7 @@ export async function deleteMyPaymentInfoDb(uid: string) {
   try {
     await db.delete(paymentInfos).where(eq(paymentInfos.uid, uid));
   } catch (error) {
-    console.error('Database query failed in deleteMyPaymentInfoDb:', error);
+    logDbError('deleteMyPaymentInfoDb', error);
     throw new Error('Gagal menghapus informasi pembayaran.', { cause: error });
   }
 }
@@ -1462,7 +1462,7 @@ export async function addMyPaymentMethodDb(
     return id;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in addMyPaymentMethodDb:', error);
+    logDbError('addMyPaymentMethodDb', error);
     throw new Error('Gagal menambahkan metode pembayaran.', { cause: error });
   }
 }
@@ -1522,7 +1522,7 @@ export async function updateMyPaymentMethodDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateMyPaymentMethodDb:', error);
+    logDbError('updateMyPaymentMethodDb', error);
     throw new Error('Gagal memperbarui metode pembayaran.', { cause: error });
   }
 }
@@ -1567,7 +1567,7 @@ export async function selectDisplayedPaymentMethodDb(uid: string, methodId: stri
       });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in selectDisplayedPaymentMethodDb:', error);
+    logDbError('selectDisplayedPaymentMethodDb', error);
     throw new Error('Gagal memilih metode pembayaran utama.', { cause: error });
   }
 }
@@ -1632,7 +1632,7 @@ export async function deleteMyPaymentMethodDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in deleteMyPaymentMethodDb:', error);
+    logDbError('deleteMyPaymentMethodDb', error);
     throw new Error('Gagal menghapus metode pembayaran.', { cause: error });
   }
 }
@@ -1731,7 +1731,7 @@ export async function addSocialAccountDb(
     return id;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in addSocialAccountDb:', error);
+    logDbError('addSocialAccountDb', error);
     throw new Error('Gagal menambahkan akun media sosial.', { cause: error });
   }
 }
@@ -1783,7 +1783,7 @@ export async function updateSocialAccountDb(
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateSocialAccountDb:', error);
+    logDbError('updateSocialAccountDb', error);
     throw new Error('Gagal memperbarui akun media sosial.', { cause: error });
   }
 }
@@ -1797,7 +1797,7 @@ export async function deleteSocialAccountDb(uid: string, accountId: string) {
       .delete(socialAccounts)
       .where(and(eq(socialAccounts.id, accountId), eq(socialAccounts.uid, uid)));
   } catch (error) {
-    console.error('Database query failed in deleteSocialAccountDb:', error);
+    logDbError('deleteSocialAccountDb', error);
     throw new Error('Gagal menghapus akun media sosial.', { cause: error });
   }
 }
@@ -2181,7 +2181,7 @@ export async function createTeamInviteDb(input: {
     return serializeTeamInvite(rows[0]);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in createTeamInviteDb:', error);
+    logDbError('createTeamInviteDb', error);
     throw new Error('Gagal membuat undangan tim.', { cause: error });
   }
 }
@@ -2312,7 +2312,7 @@ export async function activateTeamInviteLinkDb(input: {
     return serializeTeamInvite(inserted[0]);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in activateTeamInviteLinkDb:', error);
+    logDbError('activateTeamInviteLinkDb', error);
     throw new Error('Gagal mengaktifkan tautan undangan.', { cause: error });
   }
 }
@@ -2365,7 +2365,7 @@ export async function disableTeamInviteLinkDb(
     return serializeTeamInvite(updated[0]);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in disableTeamInviteLinkDb:', error);
+    logDbError('disableTeamInviteLinkDb', error);
     throw new Error('Gagal menonaktifkan tautan undangan.', { cause: error });
   }
 }
@@ -2497,7 +2497,7 @@ export async function regenerateTeamInviteLinkDb(input: {
     return serializeTeamInvite(inserted[0]);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in regenerateTeamInviteLinkDb:', error);
+    logDbError('regenerateTeamInviteLinkDb', error);
     throw new Error('Gagal memperbarui tautan undangan.', { cause: error });
   }
 }
@@ -2645,7 +2645,7 @@ export async function promoteConnectionToPartnerDb(
     return serializeTeamInvite(rows[0]);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in promoteConnectionToPartnerDb:', error);
+    logDbError('promoteConnectionToPartnerDb', error);
     throw new Error('Gagal mengirim konfirmasi Partner/Tim.', { cause: error });
   }
 }
@@ -2695,7 +2695,7 @@ export async function getTeamInviteByTokenDb(
 
     return serializeTeamInvite(invite);
   } catch (error) {
-    console.error('Database query failed in getTeamInviteByTokenDb:', error);
+    logDbError('getTeamInviteByTokenDb', error);
     throw new Error('Gagal memuat detail undangan tim.', { cause: error });
   }
 }
@@ -2725,7 +2725,7 @@ export async function revokeTeamInviteDb(inviteId: string, inviterId: string) {
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in revokeTeamInviteDb:', error);
+    logDbError('revokeTeamInviteDb', error);
     throw new Error('Gagal membatalkan undangan tim.', { cause: error });
   }
 }
@@ -2739,7 +2739,7 @@ export async function deleteTeamInviteDb(inviteId: string, inviterId: string) {
       .delete(teamInvites)
       .where(and(eq(teamInvites.id, inviteId), eq(teamInvites.inviterId, inviterId)));
   } catch (error) {
-    console.error('Database query failed in deleteTeamInviteDb:', error);
+    logDbError('deleteTeamInviteDb', error);
     throw new Error('Gagal menghapus undangan tim.', { cause: error });
   }
 }
@@ -2801,7 +2801,7 @@ export async function declineTeamInviteDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in declineTeamInviteDb:', error);
+    logDbError('declineTeamInviteDb', error);
     throw new Error('Gagal menolak undangan tim.', { cause: error });
   }
 }
@@ -3019,7 +3019,7 @@ export async function acceptTeamInviteDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in acceptTeamInviteDb:', error);
+    logDbError('acceptTeamInviteDb', error);
     throw new Error('Gagal menerima undangan tim.', { cause: error });
   }
 }
@@ -3135,7 +3135,7 @@ export async function syncJoinedTeamConnectionsNameDb(
         and(eq(teamConnections.memberId, uid), eq(teamConnections.status, 'active')),
       );
   } catch (error) {
-    console.error('Database query failed in syncJoinedTeamConnectionsNameDb:', error);
+    logDbError('syncJoinedTeamConnectionsNameDb', error);
     throw new Error('Gagal menyinkronkan nama ke koneksi tim.', { cause: error });
   }
 }
@@ -3169,7 +3169,7 @@ export async function downgradePartnerToMemberDb(
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in downgradePartnerToMemberDb:', error);
+    logDbError('downgradePartnerToMemberDb', error);
     throw new Error('Gagal mengubah peran koneksi tim.', { cause: error });
   }
 }
@@ -3214,7 +3214,7 @@ export async function removeTeamConnectionDb(connectionId: string, actorUid: str
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in removeTeamConnectionDb:', error);
+    logDbError('removeTeamConnectionDb', error);
     throw new Error('Gagal menghapus koneksi tim.', { cause: error });
   }
 }

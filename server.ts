@@ -440,7 +440,7 @@ async function renderPublicSharePage(
     let title = 'Forbuz – Work Smarter, Manage Better';
     let description =
       'Solusi digital untuk menyederhanakan pengelolaan pekerjaan, koordinasi tim, pengumpulan data, dan pelaporan.';
-    let imageUrl = `${req.protocol}://${req.get('host') || 'localhost:3000'}/assets/logo/Forbiz-logo.png`;
+    let imageUrl = `${req.protocol}://${req.get('host') || 'localhost:3000'}/assets/logo/Forbuz-logo-new.png`;
 
     if (type === 'take') {
       const [list] = await db

@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
-import { AppHttpError, isAppHttpError, isSafeId, isTransientDbError } from './errors.ts';
+import {
+  AppHttpError,
+  isAppHttpError,
+  isSafeId,
+  isTransientDbError,
+  logDbError,
+} from './errors.ts';
 import { db } from './index.ts';
 import { createNotificationDb } from './notifications.ts';
 import {
@@ -227,7 +233,7 @@ export async function updateFormSubmissionTargetConfigDb(
     await Promise.all(outcomes.map((outcome) => notifySubmissionTargetOutcome(outcome)));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateFormSubmissionTargetConfigDb:', error);
+    logDbError('updateFormSubmissionTargetConfigDb', error);
     throw new Error('Gagal menyimpan pengaturan Submission Target.', { cause: error });
   }
 }
@@ -309,7 +315,7 @@ export async function syncOverdueSubmissionTargetsDb(filter?: {
       }),
     );
   } catch (error) {
-    console.error('Failed syncing overdue submission targets:', error);
+    logDbError('syncOverdueSubmissionTargetsDb', error);
   }
 }
 
@@ -539,7 +545,7 @@ export async function getMyFormSubmissionTargetStateDb(
     };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getMyFormSubmissionTargetStateDb:', error);
+    logDbError('getMyFormSubmissionTargetStateDb', error);
     throw new Error('Gagal memuat status target pengisian.', { cause: error });
   }
 }
@@ -711,7 +717,7 @@ export async function createSubmissionTargetDb(input: {
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in createSubmissionTargetDb:', error);
+    logDbError('createSubmissionTargetDb', error);
     throw new Error('Gagal membuat target pengisian.', { cause: error });
   }
 }
@@ -1361,7 +1367,7 @@ export async function updateSubmissionTargetDb(input: {
     };
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in updateSubmissionTargetDb:', error);
+    logDbError('updateSubmissionTargetDb', error);
     throw new Error('Gagal memperbarui target pengisian.', { cause: error });
   }
 }
@@ -1462,7 +1468,7 @@ export async function cancelSubmissionTargetDb(targetId: string, userId: string)
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in cancelSubmissionTargetDb:', error);
+    logDbError('cancelSubmissionTargetDb', error);
     throw new Error('Gagal membatalkan target pengisian.', { cause: error });
   }
 }
@@ -1511,7 +1517,7 @@ export async function listMySubmissionTargetsDb(userId: string) {
     if (isTransientDbError(error) || String(error).includes('Connection terminated') || String(error).includes('ECONNREFUSED') || String(error).includes('not running')) {
       return [];
     }
-    console.error('Database query failed in listMySubmissionTargetsDb:', error);
+    logDbError('listMySubmissionTargetsDb', error);
     throw new Error('Gagal memuat daftar target pengisian Anda.', { cause: error });
   }
 }
@@ -1581,7 +1587,7 @@ export async function listFormSubmissionTargetsDb(formId: string, ownerId: strin
     );
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in listFormSubmissionTargetsDb:', error);
+    logDbError('listFormSubmissionTargetsDb', error);
     throw new Error('Gagal memuat daftar target responden.', { cause: error });
   }
 }
@@ -1672,7 +1678,7 @@ export async function getSharedFormSubmissionTargetsDb(
     );
   } catch (error) {
     if (isAppHttpError(error)) throw error;
-    console.error('Database query failed in getSharedFormSubmissionTargetsDb:', error);
+    logDbError('getSharedFormSubmissionTargetsDb', error);
     throw new Error('Gagal memuat monitoring target responden.', { cause: error });
   }
 }

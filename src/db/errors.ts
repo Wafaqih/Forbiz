@@ -101,12 +101,27 @@ export async function withDbRetry<T>(
   }
 }
 
+function getRootErrorMessage(error: unknown, depth = 0): string {
+  if (!error || depth > 5) return 'Unknown error';
+  if (typeof error === 'object') {
+    const obj = error as { cause?: unknown; message?: unknown; code?: unknown };
+    if (obj.cause && obj.cause !== error) {
+      const nested = getRootErrorMessage(obj.cause, depth + 1);
+      if (nested && nested !== 'Unknown error') return nested;
+    }
+    if (typeof obj.message === 'string' && obj.message.trim()) {
+      return obj.message.trim();
+    }
+    if (typeof obj.code === 'string' && obj.code.trim()) {
+      return obj.code.trim();
+    }
+  }
+  return String(error);
+}
+
 export function logDbError(context: string, error: unknown): void {
   if (isTransientDbError(error)) {
-    console.warn(
-      `Transient DB error in ${context}:`,
-      error instanceof Error ? error.message : error,
-    );
+    console.warn(`Transient DB error in ${context}:`, getRootErrorMessage(error));
   } else {
     console.error(`Database query failed in ${context}:`, error);
   }

@@ -77,9 +77,31 @@ function resolveSslConfig(): false | { rejectUnauthorized: boolean } | undefined
   return { rejectUnauthorized };
 }
 
+function resolveValidDatabaseUrl(raw: string | undefined): string {
+  const trimmed = (raw || '').trim().replace(/^['"]|['"]$/g, '').trim();
+  if (!trimmed || trimmed.startsWith('**') || trimmed.includes('REDACTED')) {
+    return '';
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      (parsed.protocol === 'postgres:' || parsed.protocol === 'postgresql:') &&
+      Boolean(parsed.hostname)
+    ) {
+      return trimmed;
+    }
+  } catch {
+    console.warn(
+      'Ignoring invalid DATABASE_URL format; falling back to SQL_HOST/SQL_USER/SQL_DB_NAME.',
+    );
+  }
+  return '';
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
-    const databaseUrl = (process.env.DATABASE_URL || '').trim();
+    const databaseUrl = resolveValidDatabaseUrl(process.env.DATABASE_URL);
+
     const sqlHost = (process.env.SQL_HOST || '').trim() || '127.0.0.1';
     const rawPort = Number(process.env.SQL_PORT);
     const sqlPort = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 5432;
