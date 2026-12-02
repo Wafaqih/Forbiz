@@ -3780,3 +3780,80 @@ export async function createFormFromTemplateDb(
     throw new Error('Gagal membuat formulir dari template.', { cause: error });
   }
 }
+
+export async function importFormSubmissionsDb(input: {
+  formId: string;
+  ownerUid: string;
+  submissions: Array<{
+    submissionId?: string;
+    userName?: string;
+    submittedAt?: string | Date;
+    answers?: Record<string, unknown>;
+  }>;
+}) {
+  if (!isSafeId(input.formId)) {
+    throw new AppHttpError(400, 'ID formulir tidak valid.');
+  }
+
+  const formRows = await db
+    .select()
+    .from(forms)
+    .where(and(eq(forms.id, input.formId), eq(forms.ownerId, input.ownerUid)))
+    .limit(1);
+
+  const liveForm = formRows[0];
+  if (!liveForm) {
+    throw new AppHttpError(404, 'Formulir tidak ditemukan atau bukan milik Anda.');
+  }
+
+  const now = new Date();
+  let importedCount = 0;
+
+  try {
+    await db.transaction(async (tx) => {
+      for (const sub of (input.submissions ?? []).slice(0, 5000)) {
+        const submissionId = isSafeId(sub.submissionId) ? sub.submissionId : generateId();
+        const userName = (sub.userName ?? 'Responden').trim().slice(0, 80);
+        let submittedAt = now;
+        if (sub.submittedAt) {
+          const parsed = new Date(sub.submittedAt);
+          if (!Number.isNaN(parsed.getTime())) {
+            submittedAt = parsed;
+          }
+        }
+        const answers = sub.answers && typeof sub.answers === 'object' ? sub.answers : {};
+
+        await tx
+          .insert(submissions)
+          .values({
+            id: submissionId,
+            formId: liveForm.id,
+            formTitle: liveForm.title.slice(0, FORM_TITLE_MAX_LENGTH),
+            formOwnerId: liveForm.ownerId,
+            formOwnerName: liveForm.ownerName.slice(0, 80),
+            formVersion: liveForm.currentVersion,
+            userId: liveForm.ownerId,
+            userName,
+            answers,
+            questionSnapshots: [],
+            takeItemListId: null,
+            takeItems: [],
+            approvalStatus: 'approved',
+            approvalNote: 'Diselamatkan dari Live Sheet Export',
+            submittedAt,
+          })
+          .onConflictDoNothing({ target: submissions.id });
+        importedCount += 1;
+      }
+
+      await recomputeFormResponseCountTx(tx, liveForm.id);
+    });
+
+    return { importedCount };
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('importFormSubmissionsDb', error);
+    throw new Error('Gagal mengimpor data respons formulir.', { cause: error });
+  }
+}
+

@@ -35,6 +35,7 @@ import { ShareLiveSheetModal } from '@/src/features/live-sheet/ShareLiveSheetMod
 import { SubmissionInspectorModal } from '@/src/features/live-sheet/SubmissionInspectorModal';
 import { SubmissionTargetStatusView } from '@/src/features/live-sheet/SubmissionTargetStatusView';
 import { TakeItemStatusView } from '@/src/features/live-sheet/TakeItemStatusView';
+import { ImportLiveSheetResponsesModal } from '@/src/features/live-sheet/ImportLiveSheetResponsesModal';
 import {
   subscribeBatchGroup,
   subscribeForm,
@@ -109,6 +110,7 @@ export function LiveSheetPage() {
 
   const [shareSecret, setShareSecret] = useState<LiveSheetSecret | null>(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [isEditingGroupTitle, setIsEditingGroupTitle] = useState(false);
   const [groupTitleInput, setGroupTitleInput] = useState('');
@@ -708,6 +710,16 @@ export function LiveSheetPage() {
           >
             <Share2 className="w-4 h-4" />
             Bagikan
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setImportModalOpen(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            title="Penyelamatan Data Respons dari Ekspor Live Sheet"
+          >
+            <Upload className="w-4 h-4" />
+            Penyelamatan Data
           </button>
 
           <button
@@ -1341,6 +1353,15 @@ export function LiveSheetPage() {
             readOnly={Boolean(form.isArchived)}
             initialTab={vaultSettingsInitialTab}
             onClose={() => setVaultSettingsOpen(false)}
+          />
+
+          <ImportLiveSheetResponsesModal
+            open={importModalOpen}
+            formId={activeFormId ?? formId ?? ''}
+            formTitle={displayForm?.title ?? ''}
+            questions={questions}
+            onClose={() => setImportModalOpen(false)}
+            onSuccess={() => {}}
           />
         </>
       )}

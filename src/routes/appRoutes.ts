@@ -94,6 +94,7 @@ import {
   setFormArchivedDb,
   setFormSensitiveVaultPasswordDb,
   submitFormResponseDb,
+  importFormSubmissionsDb,
   updateBatchGroupTitleDb,
   updateFormApprovementDb,
   updateFormMetadataDb,
@@ -1942,6 +1943,31 @@ export function createAppRoutes(): Router {
       handleRouteError(res, error, 'Gagal mengirim jawaban formulir.');
     }
   });
+
+  router.post(
+    '/forms/:formId/import-submissions',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const result = await importFormSubmissionsDb({
+          formId,
+          ownerUid: req.user!.uid,
+          submissions: req.body?.submissions,
+        });
+        broadcastTopics(
+          `submissions:form:${formId}`,
+          `shared-form-submissions:${formId}`,
+          `form:${formId}`,
+          `forms:mine:${req.user!.uid}`,
+        );
+        res.json(result);
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mengimpor data respons.');
+      }
+    },
+  );
+
 
   router.get(
     '/forms/:formId/my-revision',
