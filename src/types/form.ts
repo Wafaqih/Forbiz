@@ -287,3 +287,47 @@ export interface SubmissionRecord extends SubmissionSummary {
   takeItems?: ClaimedTakeItem[];
   takeSlots?: unknown[];
 }
+
+export interface FormTemplateQuestionSnapshot {
+  type: QuestionType;
+  title: string;
+  description: string;
+  required: boolean;
+  order: number;
+  choiceSettings?: ChoiceSettings;
+  uploadSettings?: UploadSettings;
+  teamChoiceSettings?: TeamChoiceSettings;
+  socialMediaSettings?: SocialMediaQuestionSettings;
+  readOnlyTextSettings?: ReadOnlyTextSettings;
+  contentBlockSettings?: ContentBlockSettings;
+}
+
+export interface FormTemplateSettingsSnapshot {
+  responseLimit?: number | null;
+  takeItemListId?: string | null;
+  takeItemListTitle?: string | null;
+  fee?: number;
+  approvementEnabled?: boolean;
+  approvementRoles?: ApprovementRole[];
+  submissionTargetEnabled?: boolean;
+  submissionTargetDescription?: string;
+  submissionTargetDeadlineEnabled?: boolean;
+  submissionTargetDeadlineMode?: SubmissionTargetDeadlineMode;
+  bannerUrl?: string;
+}
+
+export interface FormTemplateSummary {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  name: string;
+  description: string;
+  sourceFormId?: string | null;
+  sourceFormStatus?: string | null;
+  questionCount: number;
+  usageCount: number;
+  settings: FormTemplateSettingsSnapshot;
+  questions: FormTemplateQuestionSnapshot[];
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}

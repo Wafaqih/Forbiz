@@ -188,7 +188,7 @@ export function AccountPage() {
   const [copiedContactKey, setCopiedContactKey] = useState<string | null>(null);
 
   const [savingVisibilityField, setSavingVisibilityField] = useState<
-    'contact' | 'payment' | null
+    'contact' | 'payment' | 'otherInfo' | 'all' | null
   >(null);
   const [visibilityFeedback, setVisibilityFeedback] = useState<{
     type: 'error';
@@ -949,28 +949,65 @@ export function AccountPage() {
   };
 
   const handleChangeVisibility = async (
-    field: 'contact' | 'payment',
+    field: 'contact' | 'payment' | 'otherInfo',
     scope: VisibilityScope,
   ) => {
     const current =
       field === 'contact'
         ? profile.contactVisibility ?? 'team'
-        : profile.paymentVisibility ?? 'team';
+        : field === 'payment'
+          ? profile.paymentVisibility ?? 'team'
+          : profile.otherInfoVisibility ?? 'team';
     if (savingVisibilityField || current === scope) return;
 
     setVisibilityFeedback(null);
     setSavingVisibilityField(field);
+    const scopeLabel =
+      scope === 'private' ? 'Privat' : scope === 'public' ? 'Publik' : 'Tim Terhubung';
     try {
       await updateVisibilitySettings(
         field === 'contact'
           ? { contactVisibility: scope }
-          : { paymentVisibility: scope },
+          : field === 'payment'
+            ? { paymentVisibility: scope }
+            : { otherInfoVisibility: scope },
       );
       showSuccessToast(
         field === 'contact'
-          ? `Visibilitas kontak diubah menjadi ${scope === 'public' ? 'Publik' : 'Tim Terhubung'}.`
-          : `Visibilitas payment diubah menjadi ${scope === 'public' ? 'Publik' : 'Tim Terhubung'}.`,
+          ? `Visibilitas kontak diubah menjadi ${scopeLabel}.`
+          : field === 'payment'
+            ? `Visibilitas payment diubah menjadi ${scopeLabel}.`
+            : `Visibilitas info lainnya diubah menjadi ${scopeLabel}.`,
       );
+    } catch (error) {
+      setVisibilityFeedback({
+        type: 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Gagal memperbarui pengaturan visibilitas.',
+      });
+    } finally {
+      setSavingVisibilityField(null);
+    }
+  };
+
+  const handleMakeAllPrivate = async () => {
+    const allPrivate =
+      (profile.contactVisibility ?? 'team') === 'private' &&
+      (profile.paymentVisibility ?? 'team') === 'private' &&
+      (profile.otherInfoVisibility ?? 'team') === 'private';
+    if (savingVisibilityField || allPrivate) return;
+
+    setVisibilityFeedback(null);
+    setSavingVisibilityField('all');
+    try {
+      await updateVisibilitySettings({
+        contactVisibility: 'private',
+        paymentVisibility: 'private',
+        otherInfoVisibility: 'private',
+      });
+      showSuccessToast('Semua visibilitas akun diubah menjadi Privat.');
     } catch (error) {
       setVisibilityFeedback({
         type: 'error',
@@ -2200,7 +2237,12 @@ export function AccountPage() {
                     Informasi Kontak
                   </h2>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md">
-                    {profile.contactVisibility === 'public' ? (
+                    {profile.contactVisibility === 'private' ? (
+                      <>
+                        <Lock className="w-3 h-3" />
+                        Privat
+                      </>
+                    ) : profile.contactVisibility === 'public' ? (
                       <>
                         <Globe className="w-3 h-3" />
                         Publik
@@ -2403,13 +2445,32 @@ export function AccountPage() {
 
           {/* Privasi & Visibilitas Informasi */}
           <section className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Privasi &amp; Visibilitas Informasi
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Atur siapa yang dapat melihat informasi kontak dan payment Anda, serta lihat ringkasan privasi akun.
-              </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Privasi &amp; Visibilitas Informasi
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Atur siapa yang dapat melihat info kontak, payment, dan profil Anda.
+                </p>
+              </div>
+              {((profile.contactVisibility ?? 'team') !== 'private' ||
+                (profile.paymentVisibility ?? 'team') !== 'private' ||
+                (profile.otherInfoVisibility ?? 'team') !== 'private') && (
+                <button
+                  type="button"
+                  disabled={savingVisibilityField !== null}
+                  onClick={() => void handleMakeAllPrivate()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto disabled:opacity-50"
+                >
+                  {savingVisibilityField === 'all' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5" />
+                  )}
+                  Privatkan Semua
+                </button>
+              )}
             </div>
 
             {visibilityFeedback && (
@@ -2422,165 +2483,132 @@ export function AccountPage() {
               </div>
             )}
 
-            {/* Controls for Contact & Payment visibility */}
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-              <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
+              {(
+                [
+                  {
+                    field: 'contact' as const,
+                    title: 'Info Kontak (WhatsApp & Telegram)',
+                    ariaLabel: 'Visibilitas info kontak',
+                    value: profile.contactVisibility ?? 'team',
+                    descriptions: {
+                      private: 'Hanya dapat dilihat oleh Anda sendiri.',
+                      team: 'Hanya dapat dilihat oleh pengguna atau tim yang terhubung.',
+                      public: 'Dapat dilihat oleh siapa pun melalui tautan profil.',
+                    },
+                  },
+                  {
+                    field: 'payment' as const,
+                    title: 'Info Payment',
+                    ariaLabel: 'Visibilitas info payment',
+                    value: profile.paymentVisibility ?? 'team',
+                    descriptions: {
+                      private: 'Hanya dapat dilihat oleh Anda sendiri.',
+                      team: 'Hanya dapat dilihat oleh pengguna atau tim yang terhubung.',
+                      public:
+                        'Dapat dilihat secara publik pada tautan profil (nama pemilik disamarkan).',
+                    },
+                  },
+                  {
+                    field: 'otherInfo' as const,
+                    title: 'Info Lainnya (Tanggal Bergabung & Media Sosial)',
+                    ariaLabel: 'Visibilitas info lainnya',
+                    value: profile.otherInfoVisibility ?? 'team',
+                    descriptions: {
+                      private:
+                        'Hanya dapat dilihat oleh Anda sendiri. Jika semua privat, profil publik ikut dikunci.',
+                      team: 'Hanya dapat dilihat oleh pengguna atau tim yang terhubung.',
+                      public: 'Dapat dilihat oleh siapa pun melalui tautan profil.',
+                    },
+                  },
+                ] as const
+              ).map((item) => {
+                const isBusy =
+                  savingVisibilityField === item.field ||
+                  savingVisibilityField === 'all';
+                return (
+                  <div
+                    key={item.field}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900">
+                        {item.title}
+                      </p>
+                      <p className="text-xs text-slate-500">
+                        {item.descriptions[item.value]}
+                      </p>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label={item.ariaLabel}
+                      className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-xl shrink-0 self-start sm:self-center"
+                    >
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleChangeVisibility(item.field, 'private')
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                          item.value === 'private'
+                            ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        Privat
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleChangeVisibility(item.field, 'team')
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                          item.value === 'team'
+                            ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        Tim
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void handleChangeVisibility(item.field, 'public')
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                          item.value === 'public'
+                            ? 'bg-white text-brand-700 shadow-xs font-semibold'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <Globe className="w-3.5 h-3.5" />
+                        Publik
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
                 <div className="min-w-0">
                   <p className="text-sm font-semibold text-slate-900">
-                    Visibilitas Info Kontak (WhatsApp &amp; Telegram)
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {profile.contactVisibility === 'public'
-                      ? 'Dapat dilihat oleh siapa pun melalui halaman profil publik Anda.'
-                      : 'Hanya dapat dilihat oleh pengguna atau tim yang terhubung.'}
-                  </p>
-                </div>
-
-                <div
-                  role="group"
-                  aria-label="Visibilitas info kontak"
-                  className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-xl shrink-0 self-start sm:self-center"
-                >
-                  <button
-                    type="button"
-                    disabled={savingVisibilityField === 'contact'}
-                    onClick={() => void handleChangeVisibility('contact', 'team')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                      (profile.contactVisibility ?? 'team') === 'team'
-                        ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    Tim
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingVisibilityField === 'contact'}
-                    onClick={() => void handleChangeVisibility('contact', 'public')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                      profile.contactVisibility === 'public'
-                        ? 'bg-white text-brand-700 shadow-xs font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Globe className="w-3.5 h-3.5" />
-                    Publik
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900">
-                    Visibilitas Info Payment
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {profile.paymentVisibility === 'public'
-                      ? 'Dapat dilihat secara publik pada tautan profil Anda (nama pemilik disamarkan).'
-                      : 'Hanya dapat dilihat oleh pengguna atau tim yang terhubung.'}
-                  </p>
-                </div>
-
-                <div
-                  role="group"
-                  aria-label="Visibilitas info payment"
-                  className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-xl shrink-0 self-start sm:self-center"
-                >
-                  <button
-                    type="button"
-                    disabled={savingVisibilityField === 'payment'}
-                    onClick={() => void handleChangeVisibility('payment', 'team')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                      (profile.paymentVisibility ?? 'team') === 'team'
-                        ? 'bg-white text-slate-900 shadow-xs font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Users className="w-3.5 h-3.5" />
-                    Tim
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingVisibilityField === 'payment'}
-                    onClick={() => void handleChangeVisibility('payment', 'public')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                      profile.paymentVisibility === 'public'
-                        ? 'bg-white text-brand-700 shadow-xs font-semibold'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Globe className="w-3.5 h-3.5" />
-                    Publik
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Who can see what summary */}
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Siapa yang Dapat Melihat Info Anda
-              </p>
-              <dl className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden text-xs">
-                <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 bg-slate-50/50">
-                  <dt className="font-medium text-slate-700">
-                    Info Kontak (WhatsApp &amp; Telegram)
-                  </dt>
-                  <dd className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
-                    {profile.contactVisibility === 'public' ? (
-                      <>
-                        <Globe className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-                        <span>Publik (semua pengunjung profil)</span>
-                      </>
-                    ) : (
-                      <>
-                        <Users className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>Pengguna / tim yang terhubung</span>
-                      </>
-                    )}
-                  </dd>
-                </div>
-
-                <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 bg-slate-50/50">
-                  <dt className="font-medium text-slate-700">
-                    Info Payment (Metode Pembayaran Utama)
-                  </dt>
-                  <dd className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
-                    {profile.paymentVisibility === 'public' ? (
-                      <>
-                        <Globe className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-                        <span>Publik (semua pengunjung profil)</span>
-                      </>
-                    ) : (
-                      <>
-                        <Users className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        <span>Pengguna / tim yang terhubung</span>
-                      </>
-                    )}
-                  </dd>
-                </div>
-
-                <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 bg-slate-50/50">
-                  <dt className="font-medium text-slate-700">
-                    Info Lainnya (Nama, Username, Peran, Tanggal Bergabung, Media Sosial)
-                  </dt>
-                  <dd className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
-                    <Users className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Pengguna / tim yang terhubung</span>
-                  </dd>
-                </div>
-
-                <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 bg-slate-50/50">
-                  <dt className="font-medium text-slate-700">
                     Email &amp; Akun Gmail
-                  </dt>
-                  <dd className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
-                    <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                    <span>Tidak dapat dilihat oleh siapa pun</span>
-                  </dd>
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Selalu disembunyikan dan tidak dapat dilihat oleh siapa pun.
+                  </p>
                 </div>
-              </dl>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-xl shrink-0 self-start sm:self-center">
+                  <Lock className="w-3.5 h-3.5 text-slate-500" />
+                  Privat
+                </span>
+              </div>
             </div>
           </section>
         </div>
@@ -3358,9 +3386,11 @@ export function AccountPage() {
                     Informasi Payment
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    {profile.paymentVisibility === 'public'
-                      ? 'Pilih satu metode utama. Saat ini info payment Anda dapat dilihat secara Publik (nama pemilik disamarkan).'
-                      : 'Pilih satu metode utama yang ditampilkan kepada pengguna/tim yang terhubung setelah undangan bergabung disetujui.'}
+                    {profile.paymentVisibility === 'private'
+                      ? 'Pilih satu metode utama. Saat ini info payment Anda bersifat Privat.'
+                      : profile.paymentVisibility === 'public'
+                        ? 'Pilih satu metode utama. Saat ini info payment Anda dapat dilihat secara Publik (nama pemilik disamarkan).'
+                        : 'Pilih satu metode utama yang ditampilkan kepada pengguna/tim yang terhubung setelah undangan bergabung disetujui.'}
                   </p>
                 </div>
               </div>
@@ -3383,9 +3413,11 @@ export function AccountPage() {
                   Siapa yang dapat melihat Info Payment Anda?
                 </p>
                 <p className="text-xs text-slate-500">
-                  {profile.paymentVisibility === 'public'
-                    ? 'Publik — siapa pun yang membuka tautan profil Anda dapat melihat metode payment utama.'
-                    : 'Tim Terhubung — hanya pengguna atau tim yang terhubung yang dapat melihatnya.'}
+                  {profile.paymentVisibility === 'private'
+                    ? 'Privat — hanya Anda sendiri yang dapat melihatnya.'
+                    : profile.paymentVisibility === 'public'
+                      ? 'Publik — siapa pun yang membuka tautan profil Anda dapat melihat metode payment utama.'
+                      : 'Tim Terhubung — hanya pengguna atau tim yang terhubung yang dapat melihatnya.'}
                 </p>
               </div>
               <div
@@ -3395,7 +3427,20 @@ export function AccountPage() {
               >
                 <button
                   type="button"
-                  disabled={savingVisibilityField === 'payment'}
+                  disabled={savingVisibilityField !== null}
+                  onClick={() => void handleChangeVisibility('payment', 'private')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    profile.paymentVisibility === 'private'
+                      ? 'bg-slate-900 text-white font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  Privat
+                </button>
+                <button
+                  type="button"
+                  disabled={savingVisibilityField !== null}
                   onClick={() => void handleChangeVisibility('payment', 'team')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                     (profile.paymentVisibility ?? 'team') === 'team'
@@ -3408,7 +3453,7 @@ export function AccountPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={savingVisibilityField === 'payment'}
+                  disabled={savingVisibilityField !== null}
                   onClick={() => void handleChangeVisibility('payment', 'public')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                     profile.paymentVisibility === 'public'
@@ -4354,6 +4399,11 @@ export function AccountPage() {
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       <span>Memuat kontak...</span>
                     </div>
+                  ) : inspectedPublicProfile && inspectedPublicProfile.contact === null ? (
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-2 text-xs text-slate-600">
+                      <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span>Informasi kontak bersifat privat</span>
+                    </div>
                   ) : (
                     <dl className="divide-y divide-slate-100 border border-slate-200 rounded-xl text-xs">
                       <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
@@ -4447,6 +4497,11 @@ export function AccountPage() {
                           </>
                         )}
                       </button>
+                    </div>
+                  ) : inspectedPublicProfile?.paymentVisibility === 'private' ? (
+                    <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center gap-2 text-xs text-slate-600">
+                      <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span>Informasi payment bersifat privat</span>
                     </div>
                   ) : (
                     <p className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500">

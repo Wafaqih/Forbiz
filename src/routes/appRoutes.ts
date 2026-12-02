@@ -62,20 +62,26 @@ import {
   closeFormDb,
   createDraftFormDb,
   createFormBatchDb,
+  createFormFromTemplateDb,
+  createFormTemplateDb,
+  createFormTemplateFromFormDb,
   deleteFormQuestionDb,
   deleteFormSubmissionDb,
+  deleteFormTemplateDb,
   deleteFormWithQuestionsDb,
   duplicateFormQuestionDb,
   getBatchGroupDb,
   getFormByIdDb,
   getFormPrivateFeeDb,
   getFormSensitiveVaultMetaDb,
+  getFormTemplateByIdDb,
   getSubmissionByIdDb,
   getSubmissionSensitiveFileForOwnerDb,
   getUserRevisionSubmissionForFormDb,
   listFormQuestionsDb,
   listFormSubmissionsDb,
   listSensitiveFileAccessLogsDb,
+  listUserFormTemplatesDb,
   listUserFormsDb,
   listUserSubmissionsDb,
   publishFormDb,
@@ -88,13 +94,14 @@ import {
   setFormArchivedDb,
   setFormSensitiveVaultPasswordDb,
   submitFormResponseDb,
+  updateBatchGroupTitleDb,
   updateFormApprovementDb,
   updateFormMetadataDb,
   updateFormPrivateFeeDb,
   updateFormResponseLimitDb,
   updateFormScheduleDb,
   updateFormTakeItemConfigDb,
-  updateBatchGroupTitleDb,
+  updateFormTemplateDb,
   updateSubmissionApprovalDb,
   verifyFormSensitiveVaultPasswordDb,
 } from '../db/formsAndSubmissions.ts';
@@ -481,6 +488,7 @@ export function createAppRoutes(): Router {
         const profile = await updateUserVisibilityDb(req.user!.uid, {
           contactVisibility: req.body?.contactVisibility,
           paymentVisibility: req.body?.paymentVisibility,
+          otherInfoVisibility: req.body?.otherInfoVisibility,
         });
         res.json({ profile });
       } catch (error) {
@@ -1539,6 +1547,147 @@ export function createAppRoutes(): Router {
         res.json({ id: result.id });
       } catch (error) {
         handleRouteError(res, error, 'Gagal membuat sheet baru.');
+      }
+    },
+  );
+
+  // ==========================================================================
+  // Form Templates
+  // ==========================================================================
+  router.get(
+    '/form-templates/mine',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const templates = await listUserFormTemplatesDb(req.user!.uid);
+        res.json({ templates });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat daftar template formulir.');
+      }
+    },
+  );
+
+  router.post(
+    '/form-templates',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const template = await createFormTemplateDb(
+          req.user!.uid,
+          String(req.body?.ownerName ?? req.user!.name ?? 'Pengguna'),
+          {
+            name: req.body?.name,
+            description: req.body?.description,
+            questions: req.body?.questions,
+            settings: req.body?.settings,
+          },
+        );
+        broadcastTopics(`form-templates:mine:${req.user!.uid}`);
+        res.json({ template });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal membuat template formulir.');
+      }
+    },
+  );
+
+  router.get(
+    '/form-templates/:templateId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const template = await getFormTemplateByIdDb(
+          String(req.params.templateId || ''),
+          req.user!.uid,
+        );
+        res.json({ template });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat template formulir.');
+      }
+    },
+  );
+
+  router.post(
+    '/forms/:formId/template',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const template = await createFormTemplateFromFormDb(
+          formId,
+          req.user!.uid,
+          String(req.body?.ownerName ?? req.user!.name ?? 'Pengguna'),
+          {
+            name: req.body?.name,
+            description: req.body?.description,
+          },
+        );
+        broadcastTopics(`form-templates:mine:${req.user!.uid}`);
+        res.json({ template });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menyimpan formulir sebagai template.');
+      }
+    },
+  );
+
+  router.patch(
+    '/form-templates/:templateId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const templateId = String(req.params.templateId || '');
+        const template = await updateFormTemplateDb(templateId, req.user!.uid, {
+          name: req.body?.name,
+          description: req.body?.description,
+          questions: req.body?.questions,
+          settings: req.body?.settings,
+        });
+        broadcastTopics(`form-templates:mine:${req.user!.uid}`);
+        res.json({ template });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui template formulir.');
+      }
+    },
+  );
+
+  router.delete(
+    '/form-templates/:templateId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const templateId = String(req.params.templateId || '');
+        await deleteFormTemplateDb(templateId, req.user!.uid);
+        broadcastTopics(`form-templates:mine:${req.user!.uid}`);
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menghapus template formulir.');
+      }
+    },
+  );
+
+  router.post(
+    '/form-templates/:templateId/use',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const templateId = String(req.params.templateId || '');
+        const rawLimit = req.body?.initialResponseLimit;
+        const limit =
+          typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+            ? rawLimit
+            : null;
+        const result = await createFormFromTemplateDb(
+          templateId,
+          req.user!.uid,
+          String(req.body?.ownerName ?? req.user!.name ?? 'Pengguna'),
+          limit,
+        );
+        broadcastTopics(
+          `forms:mine:${req.user!.uid}`,
+          `form-templates:mine:${req.user!.uid}`,
+        );
+        res.json({ id: result.id });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal membuat formulir dari template.');
       }
     },
   );

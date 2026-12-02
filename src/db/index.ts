@@ -1,10 +1,12 @@
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { createRequire } from 'node:module';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { withDbRetry } from './errors.ts';
 import * as schema from './schema.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
+  var _dummyPgDatabase: NodePgDatabase<typeof schema> | undefined;
 }
 
 function extractSqlText(queryTextOrConfig: unknown): string {
@@ -98,7 +100,39 @@ function resolveValidDatabaseUrl(raw: string | undefined): string {
   return '';
 }
 
+function shouldUseDummyDb(): boolean {
+  // Never activate in-memory dummy DB in production (VPS PostgreSQL).
+  if (process.env.NODE_ENV === 'production') {
+    return false;
+  }
+  const explicit = (process.env.USE_DUMMY_DB || '').trim().toLowerCase();
+  if (explicit === 'true' || explicit === '1') {
+    return true;
+  }
+  if (explicit === 'false' || explicit === '0') {
+    return false;
+  }
+  if (resolveValidDatabaseUrl(process.env.DATABASE_URL)) {
+    return false;
+  }
+  const sqlHost = (process.env.SQL_HOST || '').trim();
+  const sqlDbName = (process.env.SQL_DB_NAME || '').trim();
+  // Disconnect from legacy stopped Cloud SQL socket in AI Studio workspace.
+  if (!sqlHost || !sqlDbName || sqlHost.startsWith('/app/cloudsql/')) {
+    return true;
+  }
+  return false;
+}
+
+const useDummyDb = shouldUseDummyDb();
+
 export const createPool = () => {
+  if (useDummyDb) {
+    return {
+      end: async () => {},
+    } as unknown as Pool;
+  }
+
   if (!global._postgresPool) {
     const databaseUrl = resolveValidDatabaseUrl(process.env.DATABASE_URL);
 
@@ -180,6 +214,43 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-const pool = createPool();
+async function createDummyDatabase(): Promise<NodePgDatabase<typeof schema>> {
+  if (global._dummyPgDatabase) {
+    return global._dummyPgDatabase;
+  }
 
-export const db = drizzle(pool, { schema });
+  const [{ PGlite }, { drizzle: drizzlePglite }, { seedDummyDatabaseIfEmpty }] =
+    await Promise.all([
+      import('@electric-sql/pglite'),
+      import('drizzle-orm/pglite'),
+      import('./dummySeed.ts'),
+    ]);
+
+  const require = createRequire(import.meta.url);
+  const { generateDrizzleJson, generateMigration } = require('drizzle-kit/api') as {
+    generateDrizzleJson: (imports: Record<string, unknown>) => unknown;
+    generateMigration: (prev: unknown, curr: unknown) => Promise<string[]>;
+  };
+
+  const client = new PGlite();
+  const statements = await generateMigration(
+    generateDrizzleJson({}),
+    generateDrizzleJson(schema),
+  );
+  if (statements.length > 0) {
+    await client.exec(statements.join('\n'));
+  }
+
+  const dummyDb = drizzlePglite(client, { schema }) as unknown as NodePgDatabase<
+    typeof schema
+  >;
+  await seedDummyDatabaseIfEmpty(dummyDb);
+  global._dummyPgDatabase = dummyDb;
+  console.log('Initialized in-memory dummy PostgreSQL database (Cloud SQL bypassed).');
+  return dummyDb;
+}
+
+export const db: NodePgDatabase<typeof schema> = useDummyDb
+  ? await createDummyDatabase()
+  : drizzle(createPool(), { schema });
+

@@ -82,6 +82,7 @@ interface AuthContextValue {
   updateVisibilitySettings: (input: {
     contactVisibility?: VisibilityScope;
     paymentVisibility?: VisibilityScope;
+    otherInfoVisibility?: VisibilityScope;
   }) => Promise<UserProfile | null>;
   setAccountPassword: (newPassword: string, currentPassword?: string) => Promise<UserProfile | null>;
   updateAccountType: (accountType: AccountType) => Promise<void>;
@@ -474,6 +475,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (input: {
       contactVisibility?: VisibilityScope;
       paymentVisibility?: VisibilityScope;
+      otherInfoVisibility?: VisibilityScope;
     }): Promise<UserProfile | null> => {
       const currentUid = profileRef.current?.uid;
       if (!currentUid) return null;

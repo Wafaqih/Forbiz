@@ -3772,6 +3772,12 @@ export async function authorizeRealtimeTopicsDb(
         continue;
       }
 
+      if (topic === 'form-templates:mine' || topic.startsWith('form-templates:mine:')) {
+        if (!viewerUid) continue;
+        addReg(`form-templates:mine:${viewerUid}`);
+        continue;
+      }
+
       if (topic === 'forms:mine' || topic.startsWith('forms:mine:')) {
         if (!viewerUid) continue;
         addReg(`forms:mine:${viewerUid}`);

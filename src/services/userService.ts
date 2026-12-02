@@ -142,6 +142,7 @@ export async function updateUserVisibility(
   input: {
     contactVisibility?: VisibilityScope;
     paymentVisibility?: VisibilityScope;
+    otherInfoVisibility?: VisibilityScope;
   },
 ): Promise<UserProfile> {
   const res = await apiFetch<{ profile: UserProfile }>('/api/users/me/visibility', {

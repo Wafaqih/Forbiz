@@ -21,13 +21,17 @@ import {
 import {
   batchGroups,
   formQuestions,
+  formTemplates,
   forms,
   liveSheetShares,
   sensitiveFileAccessLogs,
   submissionTargets,
   submissions,
+  takeItemLists,
   takeItems,
   users,
+  type FormTemplateQuestionSnapshot,
+  type FormTemplateSettingsSnapshot,
 } from './schema.ts';
 import {
   hashVaultPassword,
@@ -3061,4 +3065,718 @@ export async function getSubmissionSensitiveFileForOwnerDb(
     fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
     storagePath,
   };
+}
+
+// ============================================================================
+// Form Templates
+// ============================================================================
+
+let formTemplatesTableReadyPromise: Promise<void> | null = null;
+
+async function ensureFormTemplatesTableReady(): Promise<void> {
+  if (!formTemplatesTableReadyPromise) {
+    formTemplatesTableReadyPromise = (async () => {
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS "form_templates" (
+          "id" text PRIMARY KEY NOT NULL,
+          "owner_id" text NOT NULL,
+          "owner_name" text NOT NULL,
+          "name" text NOT NULL,
+          "description" text DEFAULT '' NOT NULL,
+          "source_form_id" text,
+          "source_form_status" text,
+          "settings" jsonb NOT NULL,
+          "questions" jsonb NOT NULL,
+          "usage_count" integer DEFAULT 0 NOT NULL,
+          "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+          "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+        );
+      `);
+      await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS "form_templates_owner_idx" ON "form_templates" ("owner_id");
+      `);
+    })().catch((err) => {
+      formTemplatesTableReadyPromise = null;
+      throw err;
+    });
+  }
+  return formTemplatesTableReadyPromise;
+}
+
+function serializeFormTemplate(row: typeof formTemplates.$inferSelect) {
+  const questions = Array.isArray(row.questions) ? row.questions : [];
+  const settings = (row.settings as FormTemplateSettingsSnapshot) ?? {};
+  return {
+    id: row.id,
+    ownerId: row.ownerId,
+    ownerName: row.ownerName,
+    name: row.name,
+    description: row.description ?? '',
+    sourceFormId: row.sourceFormId ?? null,
+    sourceFormStatus: row.sourceFormStatus ?? null,
+    questionCount: questions.length,
+    usageCount: row.usageCount ?? 0,
+    settings,
+    questions,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function sanitizeTemplateQuestionSnapshots(
+  rawQuestions: unknown,
+): FormTemplateQuestionSnapshot[] {
+  const arr = Array.isArray(rawQuestions) ? rawQuestions : [];
+  const sanitized: FormTemplateQuestionSnapshot[] = [];
+
+  for (const raw of arr.slice(0, 100)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    const qType = typeof item.type === 'string' ? item.type : '';
+    if (!VALID_QUESTION_TYPES.has(qType as QuestionType)) continue;
+    const nonInput = isNonInputQuestionType(qType);
+    const rawTitle = typeof item.title === 'string' ? item.title.trim() : '';
+    const title = nonInput
+      ? rawTitle.slice(0, QUESTION_TITLE_MAX_LENGTH)
+      : (rawTitle || 'Pertanyaan Tanpa Judul').slice(0, QUESTION_TITLE_MAX_LENGTH);
+    const description =
+      typeof item.description === 'string'
+        ? item.description.slice(0, QUESTION_DESC_MAX_LENGTH)
+        : '';
+
+    const snapshot: FormTemplateQuestionSnapshot = {
+      type: qType,
+      title,
+      description,
+      required: nonInput ? false : Boolean(item.required),
+      order: sanitized.length,
+    };
+
+    if (qType === 'choice') {
+      snapshot.choiceSettings = sanitizeChoiceSettings(
+        item.choiceSettings as Partial<ChoiceSettings>,
+      );
+    } else if (qType === 'upload_file') {
+      snapshot.uploadSettings = sanitizeUploadSettings(
+        item.uploadSettings as Partial<UploadSettings>,
+      );
+    } else if (qType === 'choice_team') {
+      snapshot.teamChoiceSettings = sanitizeTeamChoiceSettings(
+        item.teamChoiceSettings as Partial<TeamChoiceSettings>,
+      );
+    } else if (qType === 'social_media') {
+      snapshot.socialMediaSettings = sanitizeSocialMediaSettings(
+        item.socialMediaSettings as Partial<SocialMediaQuestionSettings>,
+      );
+    } else if (qType === 'read_only_text') {
+      snapshot.readOnlyTextSettings = sanitizeReadOnlyTextSettings(
+        item.readOnlyTextSettings as Partial<ReadOnlyTextSettings>,
+      );
+    } else if (qType === 'content_block') {
+      snapshot.contentBlockSettings = sanitizeContentBlockSettings(
+        item.contentBlockSettings as Partial<ContentBlockSettings>,
+      );
+    }
+
+    sanitized.push(snapshot);
+  }
+
+  return sanitized;
+}
+
+function sanitizeTemplateSettingsSnapshot(
+  rawSettings: unknown,
+  fallback?: FormTemplateSettingsSnapshot,
+): FormTemplateSettingsSnapshot {
+  const s =
+    rawSettings && typeof rawSettings === 'object'
+      ? (rawSettings as Record<string, unknown>)
+      : {};
+  const base = fallback ?? {};
+
+  const rawLimit =
+    s.responseLimit !== undefined ? s.responseLimit : base.responseLimit;
+  const responseLimit =
+    typeof rawLimit === 'number' &&
+    Number.isFinite(rawLimit) &&
+    rawLimit >= 1
+      ? Math.min(FORM_RESPONSE_LIMIT_MAX, Math.round(rawLimit))
+      : null;
+
+  const rawBanner =
+    typeof s.bannerUrl === 'string'
+      ? s.bannerUrl.trim()
+      : (base.bannerUrl ?? '').trim();
+  const bannerUrl =
+    isValidContentBlockImageUrl(rawBanner) || rawBanner === '' ? rawBanner : '';
+
+  const rawFee = s.fee !== undefined ? Number(s.fee) : Number(base.fee ?? 0);
+  const fee = Math.min(
+    FORM_FEE_MAX,
+    Math.max(0, Math.round(Number.isFinite(rawFee) ? rawFee : 0)),
+  );
+
+  const rawListId =
+    s.takeItemListId !== undefined ? s.takeItemListId : base.takeItemListId;
+  const takeItemListId =
+    typeof rawListId === 'string' && isSafeId(rawListId.trim())
+      ? rawListId.trim()
+      : null;
+
+  const rawListTitle =
+    s.takeItemListTitle !== undefined
+      ? s.takeItemListTitle
+      : base.takeItemListTitle;
+  const takeItemListTitle =
+    takeItemListId && typeof rawListTitle === 'string' && rawListTitle.trim()
+      ? rawListTitle.trim().slice(0, 200)
+      : null;
+
+  return {
+    responseLimit,
+    takeItemListId,
+    takeItemListTitle,
+    fee,
+    approvementEnabled:
+      s.approvementEnabled !== undefined
+        ? Boolean(s.approvementEnabled)
+        : Boolean(base.approvementEnabled),
+    approvementRoles: sanitizeApprovementRoles(
+      s.approvementRoles !== undefined
+        ? s.approvementRoles
+        : base.approvementRoles,
+    ),
+    submissionTargetEnabled:
+      s.submissionTargetEnabled !== undefined
+        ? Boolean(s.submissionTargetEnabled)
+        : Boolean(base.submissionTargetEnabled),
+    submissionTargetDescription: String(
+      s.submissionTargetDescription !== undefined
+        ? s.submissionTargetDescription
+        : (base.submissionTargetDescription ?? ''),
+    ).slice(0, 1000),
+    submissionTargetDeadlineEnabled:
+      s.submissionTargetDeadlineEnabled !== undefined
+        ? Boolean(s.submissionTargetDeadlineEnabled)
+        : Boolean(base.submissionTargetDeadlineEnabled),
+    submissionTargetDeadlineMode:
+      (s.submissionTargetDeadlineMode ?? base.submissionTargetDeadlineMode) ===
+      'owner'
+        ? 'owner'
+        : 'respondent',
+    bannerUrl,
+  };
+}
+
+export async function listUserFormTemplatesDb(ownerId: string) {
+  try {
+    await ensureFormTemplatesTableReady();
+    const rows = await db
+      .select()
+      .from(formTemplates)
+      .where(eq(formTemplates.ownerId, ownerId))
+      .orderBy(desc(formTemplates.updatedAt));
+    return rows.map(serializeFormTemplate);
+  } catch (error) {
+    if (
+      isTransientDbError(error) ||
+      String(error).includes('Connection terminated') ||
+      String(error).includes('ECONNREFUSED') ||
+      String(error).includes('not running')
+    ) {
+      return [];
+    }
+    logDbError('listUserFormTemplatesDb', error);
+    throw new Error('Gagal memuat daftar template formulir.', { cause: error });
+  }
+}
+
+export async function getFormTemplateByIdDb(
+  templateId: string,
+  ownerId: string,
+) {
+  if (!isSafeId(templateId)) {
+    throw new AppHttpError(400, 'ID template tidak valid.');
+  }
+  try {
+    await ensureFormTemplatesTableReady();
+    const rows = await db
+      .select()
+      .from(formTemplates)
+      .where(eq(formTemplates.id, templateId))
+      .limit(1);
+    const row = rows[0];
+    if (!row) {
+      throw new AppHttpError(404, 'Template formulir tidak ditemukan.');
+    }
+    if (row.ownerId !== ownerId) {
+      throw new AppHttpError(
+        403,
+        'Anda tidak memiliki izin mengakses template ini.',
+        'PERMISSION_DENIED',
+      );
+    }
+    return serializeFormTemplate(row);
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('getFormTemplateByIdDb', error);
+    throw new Error('Gagal memuat template formulir.', { cause: error });
+  }
+}
+
+export async function createFormTemplateDb(
+  ownerId: string,
+  ownerName: string,
+  input: {
+    name?: unknown;
+    description?: unknown;
+    questions?: unknown;
+    settings?: unknown;
+  },
+) {
+  try {
+    await ensureFormTemplatesTableReady();
+    const rawName = typeof input.name === 'string' ? input.name.trim() : '';
+    const templateName = (rawName || 'Template Formulir').slice(
+      0,
+      FORM_TITLE_MAX_LENGTH,
+    );
+    const templateDescription =
+      typeof input.description === 'string'
+        ? input.description.slice(0, FORM_DESC_MAX_LENGTH)
+        : '';
+
+    const questionSnapshots = sanitizeTemplateQuestionSnapshots(input.questions);
+    const settingsSnapshot = sanitizeTemplateSettingsSnapshot(input.settings);
+
+    const id = generateId();
+    const now = new Date();
+    const cleanOwnerName = (ownerName.trim() || 'Pengguna').slice(0, 80);
+
+    const [created] = await db
+      .insert(formTemplates)
+      .values({
+        id,
+        ownerId,
+        ownerName: cleanOwnerName,
+        name: templateName,
+        description: templateDescription,
+        sourceFormId: null,
+        sourceFormStatus: 'Custom',
+        settings: settingsSnapshot,
+        questions: questionSnapshots,
+        usageCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    return serializeFormTemplate(created);
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('createFormTemplateDb', error);
+    throw new Error('Gagal membuat template formulir.', { cause: error });
+  }
+}
+
+export async function createFormTemplateFromFormDb(
+  formId: string,
+  ownerId: string,
+  ownerName: string,
+  input?: { name?: unknown; description?: unknown },
+) {
+  try {
+    await ensureFormTemplatesTableReady();
+    const sourceForm = await assertFormOwner(formId, ownerId);
+    const sourceQuestions = await db
+      .select()
+      .from(formQuestions)
+      .where(eq(formQuestions.formId, sourceForm.id))
+      .orderBy(asc(formQuestions.order));
+
+    const rawName = typeof input?.name === 'string' ? input.name.trim() : '';
+    const templateName = (
+      rawName ||
+      sourceForm.title.trim() ||
+      'Template Formulir'
+    ).slice(0, FORM_TITLE_MAX_LENGTH);
+
+    const rawDesc =
+      typeof input?.description === 'string'
+        ? input.description
+        : sourceForm.description ?? '';
+    const templateDescription = rawDesc.slice(0, FORM_DESC_MAX_LENGTH);
+
+    const settingsSnapshot: FormTemplateSettingsSnapshot = {
+      responseLimit: sourceForm.responseLimit ?? null,
+      takeItemListId: sourceForm.takeItemListId ?? null,
+      takeItemListTitle: sourceForm.takeItemListTitle ?? null,
+      fee: Math.min(FORM_FEE_MAX, Math.max(0, Math.round(sourceForm.fee ?? 0))),
+      approvementEnabled: Boolean(sourceForm.approvementEnabled),
+      approvementRoles: sanitizeApprovementRoles(sourceForm.approvementRoles),
+      submissionTargetEnabled: Boolean(sourceForm.submissionTargetEnabled),
+      submissionTargetDescription: sourceForm.submissionTargetDescription ?? '',
+      submissionTargetDeadlineEnabled: Boolean(
+        sourceForm.submissionTargetDeadlineEnabled,
+      ),
+      submissionTargetDeadlineMode:
+        sourceForm.submissionTargetDeadlineMode === 'owner'
+          ? 'owner'
+          : 'respondent',
+      bannerUrl: sourceForm.bannerUrl ?? '',
+    };
+
+    const questionSnapshots: FormTemplateQuestionSnapshot[] = sourceQuestions.map(
+      (q, idx) => ({
+        type: q.type,
+        title: isNonInputQuestionType(q.type)
+          ? (q.title || '').trim().slice(0, QUESTION_TITLE_MAX_LENGTH)
+          : ((q.title || '').trim() || 'Pertanyaan Tanpa Judul').slice(
+              0,
+              QUESTION_TITLE_MAX_LENGTH,
+            ),
+        description: (q.description || '').slice(0, QUESTION_DESC_MAX_LENGTH),
+        required: isNonInputQuestionType(q.type) ? false : Boolean(q.required),
+        order: idx,
+        ...(q.choiceSettings ? { choiceSettings: q.choiceSettings } : {}),
+        ...(q.uploadSettings ? { uploadSettings: q.uploadSettings } : {}),
+        ...(q.teamChoiceSettings ? { teamChoiceSettings: q.teamChoiceSettings } : {}),
+        ...(q.socialMediaSettings ? { socialMediaSettings: q.socialMediaSettings } : {}),
+        ...(q.readOnlyTextSettings ? { readOnlyTextSettings: q.readOnlyTextSettings } : {}),
+        ...(q.contentBlockSettings ? { contentBlockSettings: q.contentBlockSettings } : {}),
+      }),
+    );
+
+    const id = generateId();
+    const now = new Date();
+    const cleanOwnerName = (
+      ownerName.trim() ||
+      sourceForm.ownerName ||
+      'Pengguna'
+    ).slice(0, 80);
+
+    const sourceStatus = sourceForm.isArchived ? 'Archived' : sourceForm.status;
+
+    const [created] = await db
+      .insert(formTemplates)
+      .values({
+        id,
+        ownerId,
+        ownerName: cleanOwnerName,
+        name: templateName,
+        description: templateDescription,
+        sourceFormId: sourceForm.id,
+        sourceFormStatus: sourceStatus,
+        settings: settingsSnapshot,
+        questions: questionSnapshots,
+        usageCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    return serializeFormTemplate(created);
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('createFormTemplateFromFormDb', error);
+    throw new Error('Gagal menyimpan formulir sebagai template.', {
+      cause: error,
+    });
+  }
+}
+
+export async function updateFormTemplateDb(
+  templateId: string,
+  ownerId: string,
+  input: {
+    name?: unknown;
+    description?: unknown;
+    questions?: unknown;
+    settings?: unknown;
+  },
+) {
+  if (!isSafeId(templateId)) {
+    throw new AppHttpError(400, 'ID template tidak valid.');
+  }
+  try {
+    await ensureFormTemplatesTableReady();
+    const rows = await db
+      .select()
+      .from(formTemplates)
+      .where(eq(formTemplates.id, templateId))
+      .limit(1);
+    const existing = rows[0];
+    if (!existing) {
+      throw new AppHttpError(404, 'Template formulir tidak ditemukan.');
+    }
+    if (existing.ownerId !== ownerId) {
+      throw new AppHttpError(
+        403,
+        'Anda tidak memiliki izin mengubah template ini.',
+        'PERMISSION_DENIED',
+      );
+    }
+
+    const cleanName = (
+      (typeof input.name === 'string' ? input.name.trim() : '') ||
+      existing.name ||
+      'Template Formulir'
+    ).slice(0, FORM_TITLE_MAX_LENGTH);
+    const cleanDescription =
+      typeof input.description === 'string'
+        ? input.description.slice(0, FORM_DESC_MAX_LENGTH)
+        : existing.description;
+
+    const nextQuestions = Array.isArray(input.questions)
+      ? sanitizeTemplateQuestionSnapshots(input.questions)
+      : existing.questions;
+    const nextSettings =
+      input.settings !== undefined
+        ? sanitizeTemplateSettingsSnapshot(
+            input.settings,
+            existing.settings as FormTemplateSettingsSnapshot,
+          )
+        : existing.settings;
+
+    const [updated] = await db
+      .update(formTemplates)
+      .set({
+        name: cleanName,
+        description: cleanDescription,
+        questions: nextQuestions,
+        settings: nextSettings,
+        updatedAt: new Date(),
+      })
+      .where(eq(formTemplates.id, templateId))
+      .returning();
+
+    return serializeFormTemplate(updated);
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('updateFormTemplateDb', error);
+    throw new Error('Gagal memperbarui template formulir.', { cause: error });
+  }
+}
+
+export async function deleteFormTemplateDb(
+  templateId: string,
+  ownerId: string,
+) {
+  if (!isSafeId(templateId)) {
+    throw new AppHttpError(400, 'ID template tidak valid.');
+  }
+  try {
+    await ensureFormTemplatesTableReady();
+    const deleted = await db
+      .delete(formTemplates)
+      .where(
+        and(
+          eq(formTemplates.id, templateId),
+          eq(formTemplates.ownerId, ownerId),
+        ),
+      )
+      .returning({ id: formTemplates.id });
+
+    if (deleted.length === 0) {
+      throw new AppHttpError(
+        404,
+        'Template formulir tidak ditemukan atau Anda tidak memiliki izin.',
+      );
+    }
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('deleteFormTemplateDb', error);
+    throw new Error('Gagal menghapus template formulir.', { cause: error });
+  }
+}
+
+export async function createFormFromTemplateDb(
+  templateId: string,
+  ownerId: string,
+  ownerName: string,
+  initialResponseLimit: number | null = null,
+) {
+  if (!isSafeId(templateId)) {
+    throw new AppHttpError(400, 'ID template tidak valid.');
+  }
+
+  const maxPlanLimit =
+    typeof initialResponseLimit === 'number' &&
+    Number.isFinite(initialResponseLimit) &&
+    initialResponseLimit >= 1
+      ? Math.min(FORM_RESPONSE_LIMIT_MAX, Math.round(initialResponseLimit))
+      : null;
+
+  try {
+    await ensureFormTemplatesTableReady();
+    return await db.transaction(async (tx) => {
+      const templateRows = await tx
+        .select()
+        .from(formTemplates)
+        .where(eq(formTemplates.id, templateId))
+        .for('update');
+
+      const template = templateRows[0];
+      if (!template) {
+        throw new AppHttpError(404, 'Template formulir tidak ditemukan.');
+      }
+      if (template.ownerId !== ownerId) {
+        throw new AppHttpError(
+          403,
+          'Anda tidak memiliki izin menggunakan template ini.',
+          'PERMISSION_DENIED',
+        );
+      }
+
+      const settings = (template.settings as FormTemplateSettingsSnapshot) ?? {};
+      const templateQuestions = Array.isArray(template.questions)
+        ? template.questions
+        : [];
+
+      let resolvedTakeItemListId: string | null = null;
+      let resolvedTakeItemListTitle: string | null = null;
+      if (settings.takeItemListId && isSafeId(settings.takeItemListId)) {
+        const listRows = await tx
+          .select({
+            id: takeItemLists.id,
+            title: takeItemLists.title,
+            ownerId: takeItemLists.ownerId,
+          })
+          .from(takeItemLists)
+          .where(eq(takeItemLists.id, settings.takeItemListId))
+          .limit(1);
+        if (listRows[0] && listRows[0].ownerId === ownerId) {
+          resolvedTakeItemListId = listRows[0].id;
+          resolvedTakeItemListTitle =
+            listRows[0].title || settings.takeItemListTitle || null;
+        }
+      }
+
+      const rawTemplateLimit =
+        typeof settings.responseLimit === 'number' &&
+        Number.isFinite(settings.responseLimit) &&
+        settings.responseLimit >= 1
+          ? Math.min(FORM_RESPONSE_LIMIT_MAX, Math.round(settings.responseLimit))
+          : null;
+
+      const resolvedLimit =
+        maxPlanLimit !== null
+          ? rawTemplateLimit !== null
+            ? Math.min(rawTemplateLimit, maxPlanLimit)
+            : maxPlanLimit
+          : rawTemplateLimit;
+
+      const cleanBannerUrl =
+        typeof settings.bannerUrl === 'string' &&
+        (isValidContentBlockImageUrl(settings.bannerUrl.trim()) ||
+          settings.bannerUrl.trim() === '')
+          ? settings.bannerUrl.trim()
+          : '';
+
+      const newFormId = generateId();
+      const now = new Date();
+      const cleanTitle = (
+        template.name.trim() || 'Formulir Tanpa Judul'
+      ).slice(0, FORM_TITLE_MAX_LENGTH);
+      const cleanDescription = (template.description || '').slice(
+        0,
+        FORM_DESC_MAX_LENGTH,
+      );
+      const cleanOwnerName = (
+        ownerName.trim() ||
+        template.ownerName ||
+        'Pengguna'
+      ).slice(0, 80);
+
+      await tx.insert(forms).values({
+        id: newFormId,
+        title: cleanTitle,
+        description: cleanDescription,
+        ownerId,
+        ownerName: cleanOwnerName,
+        status: 'Draft',
+        isArchived: false,
+        archivedAt: null,
+        currentVersion: 1,
+        responseCount: 0,
+        responseLimit: resolvedLimit,
+        takeItemListId: resolvedTakeItemListId,
+        takeItemListTitle: resolvedTakeItemListTitle,
+        batchGroupId: null,
+        batchNumber: null,
+        fee: Math.min(
+          FORM_FEE_MAX,
+          Math.max(0, Math.round(Number(settings.fee) || 0)),
+        ),
+        submissionOpenAt: null,
+        submissionCloseAt: null,
+        approvementEnabled: Boolean(settings.approvementEnabled),
+        approvementRoles: sanitizeApprovementRoles(settings.approvementRoles),
+        submissionTargetEnabled: Boolean(settings.submissionTargetEnabled),
+        submissionTargetDescription: String(
+          settings.submissionTargetDescription ?? '',
+        ).slice(0, 1000),
+        submissionTargetDeadlineEnabled: Boolean(
+          settings.submissionTargetDeadlineEnabled,
+        ),
+        submissionTargetDeadlineMode:
+          settings.submissionTargetDeadlineMode === 'owner'
+            ? 'owner'
+            : 'respondent',
+        submissionTargetFixedDeadlineAt: null,
+        bannerUrl: cleanBannerUrl,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const validQuestions = templateQuestions.filter((q) =>
+        VALID_QUESTION_TYPES.has(q.type as QuestionType),
+      );
+      if (validQuestions.length > 0) {
+        await tx.insert(formQuestions).values(
+          validQuestions.map((q, idx) => ({
+            id: generateId(),
+            formId: newFormId,
+            type: q.type,
+            title: isNonInputQuestionType(q.type)
+              ? (q.title || '').trim().slice(0, QUESTION_TITLE_MAX_LENGTH)
+              : ((q.title || '').trim() || 'Pertanyaan Tanpa Judul').slice(
+                  0,
+                  QUESTION_TITLE_MAX_LENGTH,
+                ),
+            description: (q.description || '').slice(
+              0,
+              QUESTION_DESC_MAX_LENGTH,
+            ),
+            required: isNonInputQuestionType(q.type)
+              ? false
+              : Boolean(q.required),
+            order: idx,
+            choiceSettings: q.choiceSettings ?? null,
+            uploadSettings: q.uploadSettings ?? null,
+            teamChoiceSettings: q.teamChoiceSettings ?? null,
+            socialMediaSettings: q.socialMediaSettings ?? null,
+            readOnlyTextSettings: q.readOnlyTextSettings ?? null,
+            contentBlockSettings: q.contentBlockSettings ?? null,
+            createdAt: now,
+            updatedAt: now,
+          })),
+        );
+      }
+
+      await tx
+        .update(formTemplates)
+        .set({
+          usageCount: sql`${formTemplates.usageCount} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(formTemplates.id, template.id));
+
+      return { id: newFormId };
+    });
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('createFormFromTemplateDb', error);
+    throw new Error('Gagal membuat formulir dari template.', { cause: error });
+  }
 }

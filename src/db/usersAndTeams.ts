@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, asc, desc, eq, isNull, ne, or } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, ne, or, sql } from 'drizzle-orm';
 import {
   AppHttpError,
   isAppHttpError,
@@ -44,7 +44,17 @@ import {
 
 const VALID_ACCOUNT_TYPES = new Set<AccountType>(['standard', 'pic', 'creator', 'team']);
 const VALID_THEME_MODES = new Set<ThemeMode>(['light', 'dark']);
-const VALID_VISIBILITY_SCOPES = new Set<VisibilityScope>(['team', 'public']);
+const VALID_VISIBILITY_SCOPES = new Set<VisibilityScope>(['private', 'team', 'public']);
+
+function normalizeVisibilityScope(
+  raw: unknown,
+  fallback: VisibilityScope = 'team',
+): VisibilityScope {
+  if (raw === 'private' || raw === 'team' || raw === 'public') {
+    return raw;
+  }
+  return fallback;
+}
 const VALID_PLATFORMS = new Set<SocialPlatform>(SOCIAL_PLATFORMS);
 const USERNAME_REGEX = /^[a-z0-9_]{3,30}$/;
 
@@ -176,9 +186,26 @@ export async function generateUniqueUsernameDb(displayName: string): Promise<str
 }
 
 let bootBackfillDone = false;
+let otherInfoVisibilityColumnEnsured = false;
+
+export async function ensureOtherInfoVisibilityColumnDb(): Promise<void> {
+  if (otherInfoVisibilityColumnEnsured) return;
+  try {
+    await db.execute(
+      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS other_info_visibility text NOT NULL DEFAULT 'team'`,
+    );
+    otherInfoVisibilityColumnEnsured = true;
+  } catch (err) {
+    if (isTransientDbError(err)) return;
+    // Ignore permission errors if managed externally via migrations
+    otherInfoVisibilityColumnEnsured = true;
+  }
+}
 
 export async function backfillLegacyUsersOnBootDb(): Promise<number> {
   if (bootBackfillDone) return 0;
+
+  await ensureOtherInfoVisibilityColumnDb();
 
   const candidates = await withDbRetry(() =>
     db
@@ -191,6 +218,7 @@ export async function backfillLegacyUsersOnBootDb(): Promise<number> {
           isNull(users.googleUid),
           eq(users.contactVisibility, ''),
           eq(users.paymentVisibility, ''),
+          eq(users.otherInfoVisibility, ''),
         ),
       ),
   );
@@ -237,6 +265,11 @@ export async function backfillLegacyUsersOnBootDb(): Promise<number> {
       needsUpdate = true;
     }
 
+    if (!row.otherInfoVisibility || !row.otherInfoVisibility.trim()) {
+      patch.otherInfoVisibility = 'team';
+      needsUpdate = true;
+    }
+
     if (!needsUpdate) continue;
 
     patch.updatedAt = new Date();
@@ -263,12 +296,9 @@ export function serializeUser(row: typeof users.$inferSelect) {
     themePreference: (row.themePreference === 'dark' ? 'dark' : 'light') as ThemeMode,
     whatsapp: row.whatsapp ?? '',
     telegram: row.telegram ?? '',
-    contactVisibility: (row.contactVisibility === 'public'
-      ? 'public'
-      : 'team') as VisibilityScope,
-    paymentVisibility: (row.paymentVisibility === 'public'
-      ? 'public'
-      : 'team') as VisibilityScope,
+    contactVisibility: normalizeVisibilityScope(row.contactVisibility),
+    paymentVisibility: normalizeVisibilityScope(row.paymentVisibility),
+    otherInfoVisibility: normalizeVisibilityScope(row.otherInfoVisibility),
     hasPassword: Boolean(row.passwordHash),
     hasGoogleLinked: Boolean(row.googleUid),
     ...(row.googleEmail ? { googleEmail: row.googleEmail } : {}),
@@ -300,6 +330,7 @@ export async function getUserAuthRecordByUid(uid: string) {
         telegram: '',
         contactVisibility: 'team',
         paymentVisibility: 'team',
+        otherInfoVisibility: 'team',
         upgradedAt: null,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -329,6 +360,7 @@ export async function getUserByUid(uid: string) {
         telegram: '',
         contactVisibility: 'team' as const,
         paymentVisibility: 'team' as const,
+        otherInfoVisibility: 'team' as const,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -383,6 +415,7 @@ export async function instantRegisterUserDb(rawName: string) {
           telegram: '',
           contactVisibility: 'team',
           paymentVisibility: 'team',
+          otherInfoVisibility: 'team',
           upgradedAt: null,
           createdAt: now,
           updatedAt: now,
@@ -580,6 +613,7 @@ export async function loginOrRegisterWithGoogleDb(input: {
         telegram: '',
         contactVisibility: 'team',
         paymentVisibility: 'team',
+        otherInfoVisibility: 'team',
         upgradedAt: isPermAgency ? now : null,
         createdAt: now,
         updatedAt: now,
@@ -911,6 +945,7 @@ export async function createUserProfileDb(input: {
           telegram: '',
           contactVisibility: 'team',
           paymentVisibility: 'team',
+          otherInfoVisibility: 'team',
           upgradedAt: isPermAgency ? now : null,
           createdAt: now,
           updatedAt: now,
@@ -1071,11 +1106,16 @@ export async function updateUserContactDb(
 
 export async function updateUserVisibilityDb(
   uid: string,
-  input: { contactVisibility?: unknown; paymentVisibility?: unknown },
+  input: {
+    contactVisibility?: unknown;
+    paymentVisibility?: unknown;
+    otherInfoVisibility?: unknown;
+  },
 ) {
   const updates: {
     contactVisibility?: VisibilityScope;
     paymentVisibility?: VisibilityScope;
+    otherInfoVisibility?: VisibilityScope;
     updatedAt: Date;
   } = {
     updatedAt: new Date(),
@@ -1101,7 +1141,21 @@ export async function updateUserVisibilityDb(
     updates.paymentVisibility = input.paymentVisibility as VisibilityScope;
   }
 
-  if (!updates.contactVisibility && !updates.paymentVisibility) {
+  if (input.otherInfoVisibility !== undefined) {
+    if (
+      typeof input.otherInfoVisibility !== 'string' ||
+      !VALID_VISIBILITY_SCOPES.has(input.otherInfoVisibility as VisibilityScope)
+    ) {
+      throw new AppHttpError(400, 'Pilihan visibilitas info lainnya tidak valid.');
+    }
+    updates.otherInfoVisibility = input.otherInfoVisibility as VisibilityScope;
+  }
+
+  if (
+    !updates.contactVisibility &&
+    !updates.paymentVisibility &&
+    !updates.otherInfoVisibility
+  ) {
     throw new AppHttpError(400, 'Tidak ada pengaturan visibilitas yang diubah.');
   }
 
@@ -1163,10 +1217,32 @@ export async function getPublicUserProfileDb(
         ? await hasActiveTeamConnectionDb(viewerUid, targetRow.uid)
         : false;
 
-    const contactVisibility: VisibilityScope =
-      targetRow.contactVisibility === 'public' ? 'public' : 'team';
-    const paymentVisibility: VisibilityScope =
-      targetRow.paymentVisibility === 'public' ? 'public' : 'team';
+    const contactVisibility = normalizeVisibilityScope(targetRow.contactVisibility);
+    const paymentVisibility = normalizeVisibilityScope(targetRow.paymentVisibility);
+    const otherInfoVisibility = normalizeVisibilityScope(targetRow.otherInfoVisibility);
+
+    const isAllPrivate =
+      contactVisibility === 'private' &&
+      paymentVisibility === 'private' &&
+      otherInfoVisibility === 'private';
+
+    if (isAllPrivate && !isSelf && !isConnectedTeam) {
+      return {
+        uid: targetRow.uid,
+        name: 'Akun Privat',
+        username: targetRow.username ?? '',
+        photoURL: '',
+        accountType: 'standard' as AccountType,
+        viewerRelation: 'public' as const,
+        isPrivateProfile: true,
+        contactVisibility,
+        paymentVisibility,
+        otherInfoVisibility,
+        contact: null,
+        payment: null,
+        otherInfo: null,
+      };
+    }
 
     const canViewContact =
       isSelf ||
@@ -1176,7 +1252,10 @@ export async function getPublicUserProfileDb(
       isSelf ||
       paymentVisibility === 'public' ||
       (paymentVisibility === 'team' && isConnectedTeam);
-    const canViewOtherInfo = isSelf || isConnectedTeam;
+    const canViewOtherInfo =
+      isSelf ||
+      otherInfoVisibility === 'public' ||
+      (otherInfoVisibility === 'team' && isConnectedTeam);
 
     const [paymentRows, socialRows] = await Promise.all([
       canViewPayment
@@ -1217,8 +1296,10 @@ export async function getPublicUserProfileDb(
       photoURL: targetRow.photoUrl ?? '',
       accountType,
       viewerRelation: isSelf ? 'self' : isConnectedTeam ? 'team' : 'public',
+      isPrivateProfile: false,
       contactVisibility,
       paymentVisibility,
+      otherInfoVisibility,
       contact: canViewContact
         ? {
             whatsapp: targetRow.whatsapp ?? '',
@@ -1314,7 +1395,15 @@ export async function getPaymentInfoForViewerDb(
         .where(eq(users.uid, targetUid))
         .limit(1);
 
-      const paymentVisibility = targetUsers[0]?.paymentVisibility ?? 'team';
+      const paymentVisibility = normalizeVisibilityScope(targetUsers[0]?.paymentVisibility);
+
+      if (paymentVisibility === 'private') {
+        throw new AppHttpError(
+          403,
+          'Informasi pembayaran pengguna ini bersifat privat.',
+          'PERMISSION_DENIED',
+        );
+      }
 
       if (paymentVisibility !== 'public') {
         const isConnected = viewerUid

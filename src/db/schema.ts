@@ -65,7 +65,7 @@ export const billingTransactionsRelations = relations(
 );
 
 // ============================================================================
-// Core App Entities (Migrated from Firestore to Cloud SQL PostgreSQL)
+// Core App Entities (PostgreSQL)
 // ============================================================================
 
 export const users = pgTable(
@@ -86,6 +86,7 @@ export const users = pgTable(
     telegram: text('telegram').notNull().default(''),
     contactVisibility: text('contact_visibility').notNull().default('team'),
     paymentVisibility: text('payment_visibility').notNull().default('team'),
+    otherInfoVisibility: text('other_info_visibility').notNull().default('team'),
     upgradedAt: timestamp('upgraded_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -341,6 +342,57 @@ export const formQuestions = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index('form_questions_form_idx').on(table.formId)],
+);
+
+export interface FormTemplateSettingsSnapshot {
+  responseLimit?: number | null;
+  takeItemListId?: string | null;
+  takeItemListTitle?: string | null;
+  fee?: number;
+  approvementEnabled?: boolean;
+  approvementRoles?: Array<'owner' | 'partner' | 'client'>;
+  submissionTargetEnabled?: boolean;
+  submissionTargetDescription?: string;
+  submissionTargetDeadlineEnabled?: boolean;
+  submissionTargetDeadlineMode?: 'respondent' | 'owner';
+  bannerUrl?: string;
+}
+
+export interface FormTemplateQuestionSnapshot {
+  type: string;
+  title: string;
+  description: string;
+  required: boolean;
+  order: number;
+  choiceSettings?: unknown;
+  uploadSettings?: unknown;
+  teamChoiceSettings?: unknown;
+  socialMediaSettings?: unknown;
+  readOnlyTextSettings?: unknown;
+  contentBlockSettings?: unknown;
+}
+
+export const formTemplates = pgTable(
+  'form_templates',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    ownerName: text('owner_name').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    sourceFormId: text('source_form_id'),
+    sourceFormStatus: text('source_form_status'),
+    settings: jsonb('settings')
+      .$type<FormTemplateSettingsSnapshot>()
+      .notNull(),
+    questions: jsonb('questions')
+      .$type<FormTemplateQuestionSnapshot[]>()
+      .notNull(),
+    usageCount: integer('usage_count').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('form_templates_owner_idx').on(table.ownerId)],
 );
 
 export const submissions = pgTable(

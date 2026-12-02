@@ -41,9 +41,6 @@ import {
   backfillLegacyUsersOnBootDb,
 } from './src/db/usersAndTeams.ts';
 import { getUploadQuestionForFormUploadDb } from './src/db/formsAndSubmissions.ts';
-import { db } from './src/db/index.ts';
-import { takeItemLists, forms, liveSheetShares, teamInvites } from './src/db/schema.ts';
-import { eq, or } from 'drizzle-orm';
 import {
   storeEncryptedSensitiveFile,
   validateSensitiveUploadAgainstSettings,
@@ -53,6 +50,11 @@ import {
   getCloudinaryCredentials,
   isStorageAlertRecipientEmail,
 } from './src/lib/storageMonitor.ts';
+import {
+  injectOgMetadataIntoHtml,
+  resolveSharePageMetadata,
+  type SharePreviewType,
+} from './src/lib/ogMetadata.ts';
 
 function cleanEnv(value: string | undefined): string {
   if (!value) return '';
@@ -421,138 +423,31 @@ function isRawResourceType(fileName: string, contentType: string): boolean {
   return true;
 }
 
-function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
 async function renderPublicSharePage(
   req: Request,
   res: Response,
-  type: 'take' | 'form' | 'share' | 'invite',
+  type: SharePreviewType,
   id: string,
+  transformDevHtml?: (url: string, html: string) => Promise<string>,
 ) {
+  const indexPath =
+    process.env.NODE_ENV === 'production'
+      ? path.resolve(process.cwd(), 'dist', 'index.html')
+      : path.resolve(process.cwd(), 'index.html');
+
   try {
-    let title = 'Forbuz – Work Smarter, Manage Better';
-    let description =
-      'Solusi digital untuk menyederhanakan pengelolaan pekerjaan, koordinasi tim, pengumpulan data, dan pelaporan.';
-    let imageUrl = `${req.protocol}://${req.get('host') || 'localhost:3000'}/assets/logo/Forbuz-logo-new.png`;
-
-    if (type === 'take') {
-      const [list] = await db
-        .select()
-        .from(takeItemLists)
-        .where(eq(takeItemLists.id, id))
-        .limit(1);
-      if (list) {
-        title = `Pilih Item: ${list.title} - Forbuz`;
-        description = list.description
-          ? list.description
-          : `Daftar item untuk dipilih dan dikelola bersama di Forbuz. Dibuat oleh ${list.ownerName}.`;
-      }
-    } else if (type === 'form') {
-      const [form] = await db
-        .select()
-        .from(forms)
-        .where(eq(forms.id, id))
-        .limit(1);
-      if (form) {
-        title = `Formulir: ${form.title} - Forbuz`;
-        description = form.description
-          ? form.description
-          : `Formulir pengumpulan data / pendaftaran digital. Dibuat oleh ${form.ownerName}.`;
-      }
-    } else if (type === 'share') {
-      const [share] = await db
-        .select()
-        .from(liveSheetShares)
-        .where(
-          or(
-            eq(liveSheetShares.activeShareToken, id),
-            eq(liveSheetShares.clientShareToken, id),
-          ),
-        )
-        .limit(1);
-      if (share) {
-        const isClient = Boolean(share.clientShareToken && share.clientShareToken === id);
-        const modeLabel = isClient ? 'Klien' : 'Publik';
-        title = `Live Sheet (${modeLabel}): ${share.formTitle} - Forbuz`;
-        description = `Pantau respons dan data Live Sheet (${modeLabel}) secara real-time untuk ${share.formTitle}.`;
-      }
-    } else if (type === 'invite') {
-      const [invite] = await db
-        .select()
-        .from(teamInvites)
-        .where(eq(teamInvites.inviteToken, id))
-        .limit(1);
-      if (invite) {
-        const relationLabel = invite.relationType === 'partner' ? 'Partner' : 'Anggota Tim';
-        title = `Undangan ${relationLabel}: ${invite.inviterName} - Forbuz`;
-        description = invite.teamLabel
-          ? `Anda diundang bergabung ke tim "${invite.teamLabel}" oleh ${invite.inviterName} di Forbuz.`
-          : `Anda diundang bergabung sebagai ${relationLabel} oleh ${invite.inviterName} di Forbuz.`;
-      }
-    }
-
-    const indexPath =
-      process.env.NODE_ENV === 'production'
-        ? path.resolve(process.cwd(), 'dist', 'index.html')
-        : path.resolve(process.cwd(), 'index.html');
-
-    let html = fs.readFileSync(indexPath, 'utf-8');
-
-    html = html.replace(/<title>.*?<\/title>/, `<title>${escapeHtml(title)}</title>`);
-    html = html.replace(
-      /<meta name="description" content=".*?" \/>/,
-      `<meta name="description" content="${escapeHtml(description)}" />`,
-    );
-    html = html.replace(
-      /<meta property="og:title" content=".*?" \/>/,
-      `<meta property="og:title" content="${escapeHtml(title)}" />`,
-    );
-    html = html.replace(
-      /<meta property="og:description" content=".*?" \/>/,
-      `<meta property="og:description" content="${escapeHtml(description)}" />`,
-    );
-    html = html.replace(
-      /<meta property="og:url" content=".*?" \/>/,
-      `<meta property="og:url" content="${escapeHtml(
-        req.protocol + '://' + req.get('host') + req.originalUrl,
-      )}" />`,
-    );
-    html = html.replace(
-      /<meta property="og:image" content=".*?" \/>/,
-      `<meta property="og:image" content="${escapeHtml(imageUrl)}" />`,
-    );
-    html = html.replace(
-      /<meta name="twitter:title" content=".*?" \/>/,
-      `<meta name="twitter:title" content="${escapeHtml(title)}" />`,
-    );
-    html = html.replace(
-      /<meta name="twitter:description" content=".*?" \/>/,
-      `<meta name="twitter:description" content="${escapeHtml(description)}" />`,
-    );
-
-    if (!html.includes('property="og:image"')) {
-      html = html.replace(
-        '</head>',
-        `  <meta property="og:image" content="${escapeHtml(imageUrl)}" />\n</head>`,
-      );
+    const meta = await resolveSharePageMetadata(req, type, id);
+    const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+    let html = injectOgMetadataIntoHtml(rawHtml, meta);
+    if (transformDevHtml) {
+      html = await transformDevHtml(req.originalUrl, html);
     }
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);
   } catch (err) {
     console.error('Error rendering public share page:', err);
-    res.sendFile(
-      process.env.NODE_ENV === 'production'
-        ? path.resolve(process.cwd(), 'dist', 'index.html')
-        : path.resolve(process.cwd(), 'index.html'),
-    );
+    res.sendFile(indexPath);
   }
 }
 
@@ -569,18 +464,30 @@ async function startServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', 1);
   const port = Number(process.env.PORT || 3000);
+  let viteServer: { transformIndexHtml: (url: string, html: string) => Promise<string> } | null = null;
+  const transformDevHtml = async (url: string, html: string) =>
+    viteServer ? viteServer.transformIndexHtml(url, html) : html;
 
   app.get('/take/:listId', (req, res) => {
-    void renderPublicSharePage(req, res, 'take', req.params.listId);
+    void renderPublicSharePage(req, res, 'take', req.params.listId, transformDevHtml);
   });
   app.get('/f/:formId', (req, res) => {
-    void renderPublicSharePage(req, res, 'form', req.params.formId);
+    void renderPublicSharePage(req, res, 'form', req.params.formId, transformDevHtml);
   });
   app.get('/share/:shareToken', (req, res) => {
-    void renderPublicSharePage(req, res, 'share', req.params.shareToken);
+    void renderPublicSharePage(req, res, 'share', req.params.shareToken, transformDevHtml);
   });
   app.get('/invite/:inviteToken', (req, res) => {
-    void renderPublicSharePage(req, res, 'invite', req.params.inviteToken);
+    void renderPublicSharePage(req, res, 'invite', req.params.inviteToken, transformDevHtml);
+  });
+  app.get('/u/:username', (req, res) => {
+    void renderPublicSharePage(req, res, 'profile', req.params.username, transformDevHtml);
+  });
+  app.get('/forms/:formId/preview', (req, res) => {
+    void renderPublicSharePage(req, res, 'preview', req.params.formId, transformDevHtml);
+  });
+  app.get('/forms/:formId/sheet', (req, res) => {
+    void renderPublicSharePage(req, res, 'sheet', req.params.formId, transformDevHtml);
   });
 
   app.post(
@@ -1333,6 +1240,7 @@ async function startServer(): Promise<void> {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    viteServer = vite;
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');

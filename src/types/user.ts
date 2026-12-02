@@ -2,7 +2,7 @@ import type { CompatTimestamp as Timestamp } from '@/src/types/timestamp';
 
 export type AccountType = 'standard' | 'pic' | 'creator' | 'team';
 export type ThemeMode = 'light' | 'dark';
-export type VisibilityScope = 'team' | 'public';
+export type VisibilityScope = 'private' | 'team' | 'public';
 
 export interface UserProfile {
   uid: string;
@@ -16,6 +16,7 @@ export interface UserProfile {
   telegram: string;
   contactVisibility: VisibilityScope;
   paymentVisibility: VisibilityScope;
+  otherInfoVisibility: VisibilityScope;
   hasPassword: boolean;
   hasGoogleLinked: boolean;
   googleEmail?: string;
@@ -31,8 +32,10 @@ export interface PublicUserProfile {
   photoURL: string;
   accountType: AccountType;
   viewerRelation: 'self' | 'team' | 'public';
+  isPrivateProfile?: boolean;
   contactVisibility: VisibilityScope;
   paymentVisibility: VisibilityScope;
+  otherInfoVisibility: VisibilityScope;
   contact: {
     whatsapp: string;
     telegram: string;
