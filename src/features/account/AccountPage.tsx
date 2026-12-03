@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   Check,
@@ -64,29 +64,20 @@ import { notifyTopic } from '@/src/utils/apiClient';
 import {
   acceptTeamInvite,
   activateTeamInviteLink,
-  addMyPaymentMethod,
   createTeamInvite,
   declineTeamInvite,
-  deleteMyPaymentMethod,
   deleteTeamInvite,
   disableTeamInviteLink,
   downgradePartnerToMember,
   getPaymentInfo,
-  PAYMENT_HOLDER_MAX_LENGTH,
-  PAYMENT_NUMBER_MAX_LENGTH,
-  PAYMENT_PROVIDER_MAX_LENGTH,
   promoteConnectionToPartner,
   regenerateTeamInviteLink,
   removeTeamConnection,
   revokeTeamInvite,
-  selectDisplayedPaymentMethod,
   subscribeIncomingTeamInvites,
   subscribeJoinedTeamConnections,
-  subscribeMyPaymentInfo,
-  subscribeMyPaymentMethods,
   subscribeMyTeamConnections,
   subscribeSentTeamInvites,
-  updateMyPaymentMethod,
 } from '@/src/services/teamService';
 import { getPublicUserProfile } from '@/src/services/userService';
 import {
@@ -108,7 +99,6 @@ import {
   maskAccountHolder,
   type AccountType,
   type PaymentInfo,
-  type PaymentMethod,
   type PublicUserProfile,
   type TeamConnection,
   type TeamInvite,
@@ -135,7 +125,7 @@ import {
   WHATSAPP_MAX_LENGTH,
 } from '@/src/utils/validation';
 
-type AccountSettingsTab = 'profil' | 'sosial' | 'keamanan' | 'pembayaran' | 'tim';
+type AccountSettingsTab = 'profil' | 'sosial' | 'keamanan' | 'tim';
 type AccountTeamTab = 'member' | 'partner' | 'incoming' | 'joined';
 
 function formatShortPassDate(ms: number): string {
@@ -161,6 +151,7 @@ export function AccountPage() {
     logout,
   } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
 
   const [settingsTab, setSettingsTab] = useState<AccountSettingsTab>('profil');
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
@@ -188,7 +179,7 @@ export function AccountPage() {
   const [copiedContactKey, setCopiedContactKey] = useState<string | null>(null);
 
   const [savingVisibilityField, setSavingVisibilityField] = useState<
-    'contact' | 'payment' | 'otherInfo' | 'all' | null
+    'contact' | 'otherInfo' | 'all' | null
   >(null);
   const [visibilityFeedback, setVisibilityFeedback] = useState<{
     type: 'error';
@@ -236,23 +227,6 @@ export function AccountPage() {
   const [maintenanceMessageInput, setMaintenanceMessageInput] = useState('');
   const [maintenanceBusy, setMaintenanceBusy] = useState(false);
   const [maintenanceError, setMaintenanceError] = useState<string | null>(null);
-
-  // Payment Info State
-  const [myPayment, setMyPayment] = useState<PaymentInfo | null>(null);
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
-  const [paymentMethodsLoaded, setPaymentMethodsLoaded] = useState(false);
-  const [paymentFormMode, setPaymentFormMode] = useState<'closed' | 'add' | 'edit'>('closed');
-  const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
-  const [providerInput, setProviderInput] = useState('');
-  const [numberInput, setNumberInput] = useState('');
-  const [holderInput, setHolderInput] = useState('');
-  const [savingPayment, setSavingPayment] = useState(false);
-  const [selectingPaymentId, setSelectingPaymentId] = useState<string | null>(null);
-  const [paymentFeedback, setPaymentFeedback] = useState<{
-    type: 'error';
-    message: string;
-  } | null>(null);
-  const legacyMigratedRef = useRef(false);
 
   // Social Media State
   const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
@@ -345,11 +319,11 @@ export function AccountPage() {
         socialSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 120);
     } else if (location.hash === '#pembayaran') {
-      setSettingsTab('pembayaran');
+      navigate('/finance?tab=pendapatan', { replace: true });
     } else if (location.hash === '#tim') {
       setSettingsTab('tim');
     }
-  }, [location.hash, profileUid]);
+  }, [location.hash, navigate, profileUid]);
 
   useEffect(() => {
     if (!successToast) return;
@@ -361,23 +335,11 @@ export function AccountPage() {
 
   useEffect(() => {
     if (!profileUid) {
-      setMyPayment(null);
-      setPaymentMethods([]);
-      setPaymentMethodsLoaded(false);
       setSocialAccounts([]);
       setJoinedConnections([]);
       setMyConnections([]);
       return;
     }
-
-    const unsubPayment = subscribeMyPaymentInfo(profileUid, (info) => {
-      setMyPayment(info);
-    });
-
-    const unsubMethods = subscribeMyPaymentMethods(profileUid, (methods) => {
-      setPaymentMethods(methods);
-      setPaymentMethodsLoaded(true);
-    });
 
     const unsubSocial = subscribeSocialAccounts(profileUid, (accs) => {
       setSocialAccounts(accs);
@@ -390,8 +352,6 @@ export function AccountPage() {
     const unsubConnections = subscribeMyTeamConnections(profileUid, setMyConnections);
 
     return () => {
-      unsubPayment();
-      unsubMethods();
       unsubSocial();
       unsubJoined();
       unsubConnections();
@@ -517,33 +477,6 @@ export function AccountPage() {
       setMaintenanceBusy(false);
     }
   };
-
-  useEffect(() => {
-    if (
-      !profile ||
-      !paymentMethodsLoaded ||
-      legacyMigratedRef.current ||
-      paymentMethods.length > 0 ||
-      !myPayment ||
-      myPayment.activeMethodId
-    ) {
-      return;
-    }
-
-    legacyMigratedRef.current = true;
-    void addMyPaymentMethod(
-      profile.uid,
-      {
-        providerName: myPayment.providerName,
-        accountNumber: myPayment.accountNumber,
-        accountHolder: myPayment.accountHolder,
-      },
-      true,
-    ).catch((err) => {
-      console.error('Legacy payment migration failed:', err);
-      legacyMigratedRef.current = false;
-    });
-  }, [myPayment, paymentMethods.length, paymentMethodsLoaded, profile]);
 
   const memberIdsKey = useMemo(
     () =>
@@ -704,7 +637,7 @@ export function AccountPage() {
   if (!profile) {
     return (
       <div className="max-w-md mx-auto py-8">
-        <AuthFormCard reason="Masuk atau daftar akun Forbuz untuk mengelola profil, payment, dan tim." />
+        <AuthFormCard reason="Masuk atau daftar akun Forbuz untuk mengelola profil, keamanan, dan tim Anda." />
       </div>
     );
   }
@@ -720,8 +653,6 @@ export function AccountPage() {
   const isUsernameChanged = normalizedUsernameInput !== profile.username;
   const isEmailChanged = normalizedEmailInput !== (profile.email || '').toLowerCase();
   const isProfileUnchanged = !isNameChanged && !isUsernameChanged && !isEmailChanged;
-
-  const activePaymentId = myPayment?.activeMethodId ?? paymentMethods[0]?.id ?? null;
 
   const maxFormsTotal = entitlement.limits.maxFormsTotal;
   const formQuotaPercent =
@@ -949,15 +880,13 @@ export function AccountPage() {
   };
 
   const handleChangeVisibility = async (
-    field: 'contact' | 'payment' | 'otherInfo',
+    field: 'contact' | 'otherInfo',
     scope: VisibilityScope,
   ) => {
     const current =
       field === 'contact'
         ? profile.contactVisibility ?? 'team'
-        : field === 'payment'
-          ? profile.paymentVisibility ?? 'team'
-          : profile.otherInfoVisibility ?? 'team';
+        : profile.otherInfoVisibility ?? 'team';
     if (savingVisibilityField || current === scope) return;
 
     setVisibilityFeedback(null);
@@ -968,16 +897,12 @@ export function AccountPage() {
       await updateVisibilitySettings(
         field === 'contact'
           ? { contactVisibility: scope }
-          : field === 'payment'
-            ? { paymentVisibility: scope }
-            : { otherInfoVisibility: scope },
+          : { otherInfoVisibility: scope },
       );
       showSuccessToast(
         field === 'contact'
           ? `Visibilitas kontak diubah menjadi ${scopeLabel}.`
-          : field === 'payment'
-            ? `Visibilitas payment diubah menjadi ${scopeLabel}.`
-            : `Visibilitas info lainnya diubah menjadi ${scopeLabel}.`,
+          : `Visibilitas info lainnya diubah menjadi ${scopeLabel}.`,
       );
     } catch (error) {
       setVisibilityFeedback({
@@ -995,7 +920,6 @@ export function AccountPage() {
   const handleMakeAllPrivate = async () => {
     const allPrivate =
       (profile.contactVisibility ?? 'team') === 'private' &&
-      (profile.paymentVisibility ?? 'team') === 'private' &&
       (profile.otherInfoVisibility ?? 'team') === 'private';
     if (savingVisibilityField || allPrivate) return;
 
@@ -1004,10 +928,9 @@ export function AccountPage() {
     try {
       await updateVisibilitySettings({
         contactVisibility: 'private',
-        paymentVisibility: 'private',
         otherInfoVisibility: 'private',
       });
-      showSuccessToast('Semua visibilitas akun diubah menjadi Privat.');
+      showSuccessToast('Visibilitas kontak dan info profil diubah menjadi Privat.');
     } catch (error) {
       setVisibilityFeedback({
         type: 'error',
@@ -1094,127 +1017,6 @@ export function AccountPage() {
       });
     } finally {
       setLinkingGoogle(false);
-    }
-  };
-
-  const openAddPaymentForm = () => {
-    setPaymentFeedback(null);
-    setEditingPaymentId(null);
-    setProviderInput('');
-    setNumberInput('');
-    setHolderInput('');
-    setPaymentFormMode('add');
-  };
-
-  const openEditPaymentForm = (method: PaymentMethod) => {
-    setPaymentFeedback(null);
-    setEditingPaymentId(method.id);
-    setProviderInput(method.providerName);
-    setNumberInput(method.accountNumber);
-    setHolderInput(method.accountHolder);
-    setPaymentFormMode('edit');
-  };
-
-  const closePaymentForm = () => {
-    setPaymentFormMode('closed');
-    setEditingPaymentId(null);
-    setProviderInput('');
-    setNumberInput('');
-    setHolderInput('');
-  };
-
-  const handleSavePayment = async (e: FormEvent) => {
-    e.preventDefault();
-    setPaymentFeedback(null);
-    setSavingPayment(true);
-    try {
-      if (paymentFormMode === 'edit' && editingPaymentId) {
-        const isDisplayed =
-          activePaymentId === editingPaymentId || paymentMethods.length === 1;
-        await updateMyPaymentMethod(
-          profile.uid,
-          editingPaymentId,
-          {
-            providerName: providerInput,
-            accountNumber: numberInput,
-            accountHolder: holderInput,
-          },
-          isDisplayed,
-        );
-        showSuccessToast('Informasi payment diperbarui.');
-      } else {
-        const shouldDisplay = paymentMethods.length === 0 || !myPayment;
-        await addMyPaymentMethod(
-          profile.uid,
-          {
-            providerName: providerInput,
-            accountNumber: numberInput,
-            accountHolder: holderInput,
-          },
-          shouldDisplay,
-        );
-        showSuccessToast('Informasi payment ditambahkan.');
-      }
-      closePaymentForm();
-    } catch (error) {
-      setPaymentFeedback({
-        type: 'error',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Gagal menyimpan informasi payment.',
-      });
-    } finally {
-      setSavingPayment(false);
-    }
-  };
-
-  const handleSelectDisplayedPayment = async (method: PaymentMethod) => {
-    if (selectingPaymentId || activePaymentId === method.id) return;
-    setPaymentFeedback(null);
-    setSelectingPaymentId(method.id);
-    try {
-      await selectDisplayedPaymentMethod(profile.uid, method);
-      showSuccessToast('Metode payment utama diperbarui.');
-    } catch (error) {
-      setPaymentFeedback({
-        type: 'error',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Gagal memilih payment yang ditampilkan.',
-      });
-    } finally {
-      setSelectingPaymentId(null);
-    }
-  };
-
-  const handleDeletePaymentMethod = async (method: PaymentMethod) => {
-    setPaymentFeedback(null);
-    setSavingPayment(true);
-    try {
-      const remaining = paymentMethods.filter((m) => m.id !== method.id);
-      const wasDisplayed = activePaymentId === method.id;
-      await deleteMyPaymentMethod(
-        profile.uid,
-        method.id,
-        wasDisplayed,
-        remaining[0] ?? null,
-      );
-      if (editingPaymentId === method.id) {
-        closePaymentForm();
-      }
-      showSuccessToast('Informasi payment dihapus.');
-    } catch (error) {
-      setPaymentFeedback({
-        type: 'error',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Gagal menghapus informasi payment.',
-      });
-    } finally {
-      setSavingPayment(false);
     }
   };
 
@@ -1781,7 +1583,6 @@ export function AccountPage() {
     { id: 'profil', label: 'Profil', icon: User },
     { id: 'sosial', label: 'Media Sosial', icon: Share2 },
     { id: 'keamanan', label: 'Keamanan', icon: ShieldCheck },
-    { id: 'pembayaran', label: 'Pembayaran', icon: CreditCard },
     {
       id: 'tim',
       label: 'Tim & Undangan',
@@ -1798,7 +1599,7 @@ export function AccountPage() {
           Akun
         </h1>
         <p className="mt-1 text-sm text-slate-500">
-          Kelola profil, keamanan akses, metode pembayaran, dan jaringan tim Anda.
+          Kelola profil, keamanan akses, media sosial, dan jaringan tim Anda.
         </p>
       </div>
 
@@ -1812,7 +1613,7 @@ export function AccountPage() {
                 Akun ini baru tersimpan di browser Anda
               </h2>
               <p className="text-xs text-amber-800 leading-relaxed">
-                Buat password atau kaitkan akun Google agar data formulir dan penghasilan Anda tetap aman saat pindah perangkat.
+                Buat password atau kaitkan akun Google agar data formulir dan akun Anda tetap aman saat pindah perangkat.
               </p>
             </div>
           </div>
@@ -2451,11 +2252,10 @@ export function AccountPage() {
                   Privasi &amp; Visibilitas Informasi
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Atur siapa yang dapat melihat info kontak, payment, dan profil Anda.
+                  Atur siapa yang dapat melihat info kontak dan profil Anda.
                 </p>
               </div>
               {((profile.contactVisibility ?? 'team') !== 'private' ||
-                (profile.paymentVisibility ?? 'team') !== 'private' ||
                 (profile.otherInfoVisibility ?? 'team') !== 'private') && (
                 <button
                   type="button"
@@ -2495,18 +2295,6 @@ export function AccountPage() {
                       private: 'Hanya dapat dilihat oleh Anda sendiri.',
                       team: 'Hanya dapat dilihat oleh pengguna atau tim yang terhubung.',
                       public: 'Dapat dilihat oleh siapa pun melalui tautan profil.',
-                    },
-                  },
-                  {
-                    field: 'payment' as const,
-                    title: 'Info Payment',
-                    ariaLabel: 'Visibilitas info payment',
-                    value: profile.paymentVisibility ?? 'team',
-                    descriptions: {
-                      private: 'Hanya dapat dilihat oleh Anda sendiri.',
-                      team: 'Hanya dapat dilihat oleh pengguna atau tim yang terhubung.',
-                      public:
-                        'Dapat dilihat secara publik pada tautan profil (nama pemilik disamarkan).',
                     },
                   },
                   {
@@ -3364,329 +3152,6 @@ export function AccountPage() {
               })()}
             </section>
           )}
-        </div>
-      )}
-
-      {/* 7. TAB PEMBAYARAN */}
-      {settingsTab === 'pembayaran' && (
-        <div
-          id="account-panel-pembayaran"
-          role="tabpanel"
-          aria-labelledby="account-tab-pembayaran"
-          className="space-y-6"
-        >
-          <section className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-blue-50 text-brand-600 flex items-center justify-center shrink-0">
-                  <CreditCard className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900">
-                    Informasi Payment
-                  </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {profile.paymentVisibility === 'private'
-                      ? 'Pilih satu metode utama. Saat ini info payment Anda bersifat Privat.'
-                      : profile.paymentVisibility === 'public'
-                        ? 'Pilih satu metode utama. Saat ini info payment Anda dapat dilihat secara Publik (nama pemilik disamarkan).'
-                        : 'Pilih satu metode utama yang ditampilkan kepada pengguna/tim yang terhubung setelah undangan bergabung disetujui.'}
-                  </p>
-                </div>
-              </div>
-
-              {isAccountSecured && paymentMethods.length > 0 && paymentFormMode === 'closed' && (
-                <button
-                  type="button"
-                  onClick={openAddPaymentForm}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Tambah Payment
-                </button>
-              )}
-            </div>
-
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-800">
-                  Siapa yang dapat melihat Info Payment Anda?
-                </p>
-                <p className="text-xs text-slate-500">
-                  {profile.paymentVisibility === 'private'
-                    ? 'Privat — hanya Anda sendiri yang dapat melihatnya.'
-                    : profile.paymentVisibility === 'public'
-                      ? 'Publik — siapa pun yang membuka tautan profil Anda dapat melihat metode payment utama.'
-                      : 'Tim Terhubung — hanya pengguna atau tim yang terhubung yang dapat melihatnya.'}
-                </p>
-              </div>
-              <div
-                role="group"
-                aria-label="Visibilitas info payment"
-                className="inline-flex items-center p-0.5 bg-white border border-slate-200 rounded-xl shrink-0 self-start sm:self-center"
-              >
-                <button
-                  type="button"
-                  disabled={savingVisibilityField !== null}
-                  onClick={() => void handleChangeVisibility('payment', 'private')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    profile.paymentVisibility === 'private'
-                      ? 'bg-slate-900 text-white font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  Privat
-                </button>
-                <button
-                  type="button"
-                  disabled={savingVisibilityField !== null}
-                  onClick={() => void handleChangeVisibility('payment', 'team')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    (profile.paymentVisibility ?? 'team') === 'team'
-                      ? 'bg-slate-900 text-white font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  Tim
-                </button>
-                <button
-                  type="button"
-                  disabled={savingVisibilityField !== null}
-                  onClick={() => void handleChangeVisibility('payment', 'public')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    profile.paymentVisibility === 'public'
-                      ? 'bg-brand-600 text-white font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Globe className="w-3.5 h-3.5" />
-                  Publik
-                </button>
-              </div>
-            </div>
-
-            {/* Saved Payment Methods List */}
-            {paymentMethods.length > 0 && (
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                {paymentMethods.map((method) => {
-                  const isSelected = activePaymentId === method.id;
-                  const isSelecting = selectingPaymentId === method.id;
-
-                  return (
-                    <div
-                      key={method.id}
-                      className={`px-4 py-3.5 flex items-center justify-between gap-3 transition-colors ${
-                        isSelected ? 'bg-brand-50/40' : 'bg-white hover:bg-slate-50/60'
-                      }`}
-                    >
-                      <label className="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="active-payment-method"
-                          checked={isSelected}
-                          disabled={Boolean(selectingPaymentId)}
-                          onChange={() => void handleSelectDisplayedPayment(method)}
-                          className="text-brand-600 focus:ring-brand-600 shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-semibold text-slate-900">
-                              {method.providerName}
-                            </span>
-                            <span className="text-sm font-mono tabular-nums text-slate-700">
-                              {method.accountNumber}
-                            </span>
-                            {isSelected && (
-                              <span className="text-xs font-semibold text-brand-700">
-                                · Utama
-                              </span>
-                            )}
-                            {isSelecting && (
-                              <Loader2 className="w-3.5 h-3.5 text-brand-600 animate-spin" />
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-500 truncate">
-                            a.n. {maskAccountHolder(method.accountHolder)}
-                          </p>
-                        </div>
-                      </label>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {isAccountSecured && (
-                          <button
-                            type="button"
-                            disabled={savingPayment}
-                            onClick={() => openEditPaymentForm(method)}
-                            aria-label={`Ubah ${method.providerName}`}
-                            title="Ubah"
-                            className="p-1.5 text-slate-400 hover:text-slate-800 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={savingPayment}
-                          onClick={() => void handleDeletePaymentMethod(method)}
-                          aria-label={`Hapus ${method.providerName}`}
-                          title="Hapus"
-                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Security Gate, Empty Display Row, or Add/Edit Payment Form */}
-            {!isAccountSecured ? (
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Buat password atau kaitkan akun Google terlebih dahulu di tab <strong>Keamanan</strong> sebelum menyimpan atau mengubah metode payment.
-                </p>
-                <button
-                  type="button"
-                  onClick={scrollToSecuritySection}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
-                >
-                  Amankan Akun
-                </button>
-              </div>
-            ) : paymentFormMode !== 'closed' ? (
-              <form
-                onSubmit={handleSavePayment}
-                className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-4"
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label
-                      htmlFor="payment-provider"
-                      className="block text-xs font-medium text-slate-700 mb-1.5"
-                    >
-                      Bank / E-Wallet
-                    </label>
-                    <input
-                      id="payment-provider"
-                      type="text"
-                      required
-                      maxLength={PAYMENT_PROVIDER_MAX_LENGTH}
-                      value={providerInput}
-                      onChange={(e) => {
-                        setProviderInput(e.target.value);
-                        if (paymentFeedback) setPaymentFeedback(null);
-                      }}
-                      placeholder="BCA, Mandiri, GoPay..."
-                      className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="payment-number"
-                      className="block text-xs font-medium text-slate-700 mb-1.5"
-                    >
-                      Nomor Rekening / Akun
-                    </label>
-                    <input
-                      id="payment-number"
-                      type="text"
-                      required
-                      maxLength={PAYMENT_NUMBER_MAX_LENGTH}
-                      value={numberInput}
-                      onChange={(e) => {
-                        setNumberInput(e.target.value);
-                        if (paymentFeedback) setPaymentFeedback(null);
-                      }}
-                      placeholder="1234567890"
-                      className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="payment-holder"
-                      className="block text-xs font-medium text-slate-700 mb-1.5"
-                    >
-                      Atas Nama
-                    </label>
-                    <input
-                      id="payment-holder"
-                      type="text"
-                      required
-                      maxLength={PAYMENT_HOLDER_MAX_LENGTH}
-                      value={holderInput}
-                      onChange={(e) => {
-                        setHolderInput(e.target.value);
-                        if (paymentFeedback) setPaymentFeedback(null);
-                      }}
-                      placeholder="Nama pemilik rekening"
-                      className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="submit"
-                    disabled={savingPayment}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    {savingPayment && <Loader2 className="w-4 h-4 animate-spin" />}
-                    {paymentFormMode === 'edit' ? 'Perbarui Payment' : 'Simpan Payment'}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={savingPayment}
-                    onClick={closePaymentForm}
-                    className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                </div>
-              </form>
-            ) : paymentMethods.length === 0 ? (
-              !paymentMethodsLoaded ? (
-                <div className="space-y-3">
-                  <div className="h-16 bg-slate-50 border border-slate-200 rounded-xl animate-pulse" />
-                </div>
-              ) : (
-                <div className="p-6 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold text-slate-800">
-                      Belum ada informasi payment tersimpan
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      Tambahkan rekening bank atau e-wallet untuk menerima pencairan fee.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openAddPaymentForm}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Tambah Payment
-                  </button>
-                </div>
-              )
-            ) : null}
-
-            {paymentFeedback && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 p-3.5 rounded-xl border text-sm bg-red-50 border-red-200 text-red-700"
-              >
-                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                <span>{paymentFeedback.message}</span>
-              </div>
-            )}
-          </section>
         </div>
       )}
 

@@ -7,7 +7,6 @@ export interface FormBriefData {
   fullTitle: string;
   dayDate: string;
   quotaLabel: string;
-  feeLabel: string;
   description: string;
   takeItemUrl: string | null;
   formFillUrl: string;
@@ -18,7 +17,7 @@ export interface FormBriefData {
 
 export function extractFormBriefData(input: {
   form: FormSummary;
-  fee: number;
+  fee?: number;
   shareSecret: LiveSheetSecret | null;
 }): FormBriefData {
   const { form, fee, shareSecret } = input;
@@ -36,11 +35,6 @@ export function extractFormBriefData(input: {
     typeof form.responseLimit === 'number' && form.responseLimit >= 1
       ? `${form.responseLimit}`
       : 'Tanpa batas';
-
-  const feeLabel =
-    typeof fee === 'number' && fee > 0
-      ? `Rp ${new Intl.NumberFormat('id-ID').format(fee)}`
-      : '-';
 
   const description = form.description?.trim() || '-';
 
@@ -61,11 +55,17 @@ export function extractFormBriefData(input: {
     `*${fullTitle}*`,
     `*Hari/Tanggal:* ${dayDate}`,
     `*Kuota:* ${quotaLabel}`,
-    `*Fee:* ${feeLabel}`,
+  ];
+
+  if (typeof fee === 'number' && fee > 0) {
+    lines.push(`*Fee:* Rp ${fee.toLocaleString('id-ID')}`);
+  }
+
+  lines.push(
     '',
     '*Deskripsi:*',
     description,
-  ];
+  );
 
   if (takeItemUrl) {
     lines.push('', '*Link Ambil Item:*', takeItemUrl);
@@ -84,7 +84,6 @@ export function extractFormBriefData(input: {
     fullTitle,
     dayDate,
     quotaLabel,
-    feeLabel,
     description,
     takeItemUrl,
     formFillUrl,

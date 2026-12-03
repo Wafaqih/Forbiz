@@ -62,6 +62,7 @@ import {
   closeFormDb,
   createDraftFormDb,
   createFormBatchDb,
+  createFormFromSystemPresetDb,
   createFormFromTemplateDb,
   createFormTemplateDb,
   createFormTemplateFromFormDb,
@@ -71,6 +72,7 @@ import {
   deleteFormWithQuestionsDb,
   duplicateFormQuestionDb,
   getBatchGroupDb,
+  getDashboardPerformanceSummaryDb,
   getFormByIdDb,
   getFormPrivateFeeDb,
   getFormSensitiveVaultMetaDb,
@@ -105,6 +107,10 @@ import {
   updateFormTemplateDb,
   updateSubmissionApprovalDb,
   verifyFormSensitiveVaultPasswordDb,
+  distributeFormDb,
+  listSharedFormsForUserDb,
+  listFormDistributionsDb,
+  deleteFormDistributionDb,
 } from '../db/formsAndSubmissions.ts';
 import {
   addTakeItemsDb,
@@ -190,6 +196,8 @@ import {
   updateMaintenanceStateDb,
 } from '../db/maintenance.ts';
 import { broadcastTopics, registerSseClient } from '../realtime/sseHub.ts';
+import { db, isDummyDbMode } from '../db/index.ts';
+import { seedRecapAndFinanceDummyForUserDb } from '../db/dummySeed.ts';
 
 function handleRouteError(res: Response, error: unknown, fallbackMessage: string) {
   if (isAppHttpError(error)) {
@@ -1012,6 +1020,23 @@ export function createAppRoutes(): Router {
     },
   );
 
+  router.get(
+    '/dashboard/performance-summary',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const includeArchived =
+          req.query.includeArchived === '1' || req.query.includeArchived === 'true';
+        const summary = await getDashboardPerformanceSummaryDb(req.user!.uid, {
+          includeArchived,
+        });
+        res.json({ summary });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat ringkasan kinerja.');
+      }
+    },
+  );
+
   // ==========================================================================
   // Forms, Batch Groups & Questions
   // ==========================================================================
@@ -1031,6 +1056,51 @@ export function createAppRoutes(): Router {
     }
   });
 
+  router.get('/forms/shared-to-me', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const items = await listSharedFormsForUserDb(req.user!.uid);
+      res.json({ forms: items });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal memuat daftar formulir yang dibagikan.');
+    }
+  });
+
+  router.post('/forms/:formId/distribute', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const formId = String(req.params.formId || '');
+      await distributeFormDb({
+        formId,
+        ownerId: req.user!.uid,
+        ownerName: String(req.body?.ownerName ?? req.user!.name ?? 'Kreator'),
+        recipients: Array.isArray(req.body?.recipients) ? req.body.recipients : [],
+      });
+      broadcastTopics(`form:${formId}:distributions`);
+      res.json({ ok: true });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal membagikan formulir.');
+    }
+  });
+
+  router.get('/forms/:formId/distributions', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const formId = String(req.params.formId || '');
+      const distributions = await listFormDistributionsDb(formId, req.user!.uid);
+      res.json({ distributions });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal memuat daftar distribusi formulir.');
+    }
+  });
+
+  router.delete('/form-distributions/:distributionId', requireAuth, async (req: AuthRequest, res: Response) => {
+    try {
+      const distId = String(req.params.distributionId || '');
+      await deleteFormDistributionDb(distId, req.user!.uid);
+      res.json({ ok: true });
+    } catch (error) {
+      handleRouteError(res, error, 'Gagal membatalkan distribusi formulir.');
+    }
+  });
+
   router.post('/forms', requireAuth, async (req: AuthRequest, res: Response) => {
     try {
       const rawLimit = req.body?.initialResponseLimit;
@@ -1041,7 +1111,10 @@ export function createAppRoutes(): Router {
         String(req.body?.ownerName ?? req.user!.name ?? 'Pengguna'),
         limit,
       );
-      broadcastTopics(`forms:mine:${req.user!.uid}`);
+      broadcastTopics(
+        `forms:mine:${req.user!.uid}`,
+        `dashboard:performance:${req.user!.uid}`,
+      );
       res.json({ id });
     } catch (error) {
       handleRouteError(res, error, 'Gagal membuat draf formulir.');
@@ -1069,7 +1142,11 @@ export function createAppRoutes(): Router {
       try {
         const formId = String(req.params.formId || '');
         await updateFormMetadataDb(formId, req.user!.uid, req.body ?? {});
-        broadcastTopics(`form:${formId}`, `forms:mine:${req.user!.uid}`);
+        broadcastTopics(
+          `form:${formId}`,
+          `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
+        );
         res.json({ ok: true });
       } catch (error) {
         handleRouteError(res, error, 'Gagal memperbarui detail formulir.');
@@ -1128,7 +1205,11 @@ export function createAppRoutes(): Router {
           approvementEnabled: req.body?.approvementEnabled,
           approvementRoles: req.body?.approvementRoles,
         });
-        broadcastTopics(`form:${formId}`, `forms:mine:${req.user!.uid}`);
+        broadcastTopics(
+          `form:${formId}`,
+          `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
+        );
         res.json({ ok: true });
       } catch (error) {
         handleRouteError(res, error, 'Gagal memperbarui pengaturan Approvement formulir.');
@@ -1240,7 +1321,7 @@ export function createAppRoutes(): Router {
         if (batchGroupId) {
           topics.push(`batch-group:${batchGroupId}`);
         }
-        broadcastTopics(...topics);
+        broadcastTopics(...topics, `dashboard:performance:${req.user!.uid}`);
         res.json({ ok: true });
       } catch (error) {
         handleRouteError(res, error, 'Gagal menerbitkan formulir.');
@@ -1255,7 +1336,11 @@ export function createAppRoutes(): Router {
       try {
         const formId = String(req.params.formId || '');
         const batchGroupId = await closeFormDb(formId, req.user!.uid);
-        const topics = [`form:${formId}`, `forms:mine:${req.user!.uid}`];
+        const topics = [
+          `form:${formId}`,
+          `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
+        ];
         if (batchGroupId) {
           topics.push(`batch-group:${batchGroupId}`);
         }
@@ -1275,7 +1360,11 @@ export function createAppRoutes(): Router {
         const formId = String(req.params.formId || '');
         const archived = req.body?.archived !== false;
         const batchGroupId = await setFormArchivedDb(formId, req.user!.uid, archived);
-        const topics = [`form:${formId}`, `forms:mine:${req.user!.uid}`];
+        const topics = [
+          `form:${formId}`,
+          `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
+        ];
         if (batchGroupId) {
           topics.push(`batch-group:${batchGroupId}`);
         }
@@ -1298,6 +1387,7 @@ export function createAppRoutes(): Router {
           `form:${formId}`,
           `batch-group:${formId}`,
           `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
         );
         void deleteCloudinaryAssetsForForm(formId);
         void deleteSensitiveFilesForForm(formId);
@@ -1544,6 +1634,7 @@ export function createAppRoutes(): Router {
           `batch-group:${result.groupId}`,
           `form:${sourceFormId}`,
           `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
         );
         res.json({ id: result.id });
       } catch (error) {
@@ -1666,6 +1757,33 @@ export function createAppRoutes(): Router {
   );
 
   router.post(
+    '/form-templates/presets/:presetKey/use',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const presetKey = String(req.params.presetKey || '');
+        const result = await createFormFromSystemPresetDb({
+          presetKey,
+          ownerId: req.user!.uid,
+          ownerEmail: req.user!.email ?? '',
+          ownerName: String(req.body?.ownerName ?? req.user!.name ?? 'Pengguna'),
+        });
+        broadcastTopics(
+          `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
+        );
+        res.json({ id: result.id });
+      } catch (error) {
+        handleRouteError(
+          res,
+          error,
+          'Gagal membuat formulir dari template bawaan.',
+        );
+      }
+    },
+  );
+
+  router.post(
     '/form-templates/:templateId/use',
     requireAuth,
     async (req: AuthRequest, res: Response) => {
@@ -1685,6 +1803,7 @@ export function createAppRoutes(): Router {
         broadcastTopics(
           `forms:mine:${req.user!.uid}`,
           `form-templates:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
         );
         res.json({ id: result.id });
       } catch (error) {
@@ -1733,6 +1852,7 @@ export function createAppRoutes(): Router {
         broadcastTopics(
           `batch-group:${groupId}`,
           `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
           ...formIds.map((id) => `form:${id}`),
         );
         res.json({ ok: true });
@@ -1928,6 +2048,8 @@ export function createAppRoutes(): Router {
         `form:${result.formId}`,
         `forms:mine:${result.formOwnerId}`,
         `submissions:mine:${req.user!.uid}`,
+        `dashboard:performance:${result.formOwnerId}`,
+        `dashboard:performance:${req.user!.uid}`,
         ...(result.submissionTargetId
           ? [
               `submission-targets:form:${result.formId}`,
@@ -1960,6 +2082,7 @@ export function createAppRoutes(): Router {
           `shared-form-submissions:${formId}`,
           `form:${formId}`,
           `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
         );
         res.json(result);
       } catch (error) {
@@ -2003,6 +2126,8 @@ export function createAppRoutes(): Router {
           `form:${result.formId}`,
           `forms:mine:${result.formOwnerId}`,
           `submissions:mine:${req.user!.uid}`,
+          `dashboard:performance:${result.formOwnerId}`,
+          `dashboard:performance:${req.user!.uid}`,
         );
         void checkStorageAndNotifyIfNeeded();
         res.json({ submissionId: result.submissionId });
@@ -2031,6 +2156,8 @@ export function createAppRoutes(): Router {
           `form:${result.formId}`,
           `forms:mine:${result.formOwnerId}`,
           `submissions:mine:${result.respondentUid}`,
+          `dashboard:performance:${result.formOwnerId}`,
+          `dashboard:performance:${result.respondentUid}`,
           ...(result.submissionTargetId
             ? [
                 `submission-targets:form:${result.formId}`,
@@ -2064,6 +2191,8 @@ export function createAppRoutes(): Router {
             `form:${deleted.formId}`,
             `forms:mine:${deleted.formOwnerId}`,
             `submissions:mine:${deleted.userId}`,
+            `dashboard:performance:${deleted.formOwnerId}`,
+            `dashboard:performance:${deleted.userId}`,
             ...(deleted.submissionTargetId
               ? [
                   `submission-targets:form:${deleted.formId}`,
@@ -2158,6 +2287,8 @@ export function createAppRoutes(): Router {
           `shared-submission-targets:${formId}`,
           `submission-targets:mine:${req.user!.uid}`,
           `my-submission-target:${formId}:${req.user!.uid}`,
+          `dashboard:performance:${created.formOwnerId}`,
+          `dashboard:performance:${req.user!.uid}`,
         );
         res.json({ target: created.target });
       } catch (error) {
@@ -2184,6 +2315,8 @@ export function createAppRoutes(): Router {
           `shared-submission-targets:${formId}`,
           `submission-targets:mine:${req.user!.uid}`,
           `my-submission-target:${formId}:${req.user!.uid}`,
+          `dashboard:performance:${updated.formOwnerId}`,
+          `dashboard:performance:${req.user!.uid}`,
         );
         res.json({ target: updated.target });
       } catch (error) {
@@ -2204,6 +2337,10 @@ export function createAppRoutes(): Router {
           `shared-submission-targets:${cancelled.formId}`,
           `submission-targets:mine:${req.user!.uid}`,
           `my-submission-target:${cancelled.formId}:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
+          ...(cancelled.formOwnerId
+            ? [`dashboard:performance:${cancelled.formOwnerId}`]
+            : []),
         );
         res.json({ target: cancelled.target });
       } catch (error) {
@@ -2361,8 +2498,10 @@ export function createAppRoutes(): Router {
                   `submission-targets:form:${t.formId}`,
                   `shared-submission-targets:${t.formId}`,
                   `my-submission-target:${t.formId}:${result.affectedUserId}`,
+                  `dashboard:performance:${t.formOwnerId}`,
                 ]),
                 `submission-targets:mine:${result.affectedUserId}`,
+                `dashboard:performance:${result.affectedUserId}`,
               ]
             : [];
         broadcastTopics(`take-item:${listId}:items`, ...targetTopics);
@@ -2391,8 +2530,10 @@ export function createAppRoutes(): Router {
                   `submission-targets:form:${t.formId}`,
                   `shared-submission-targets:${t.formId}`,
                   `my-submission-target:${t.formId}:${result.releasedUserId}`,
+                  `dashboard:performance:${t.formOwnerId}`,
                 ]),
                 `submission-targets:mine:${result.releasedUserId}`,
+                `dashboard:performance:${result.releasedUserId}`,
               ]
             : [];
         broadcastTopics(`take-item:${listId}:items`, ...targetTopics);
@@ -2424,9 +2565,13 @@ export function createAppRoutes(): Router {
           `submission-targets:form:${t.formId}`,
           `shared-submission-targets:${t.formId}`,
           `my-submission-target:${t.formId}:${req.user!.uid}`,
+          `dashboard:performance:${t.formOwnerId}`,
         ]);
         if (result.updatedTargets.length > 0) {
-          targetTopics.push(`submission-targets:mine:${req.user!.uid}`);
+          targetTopics.push(
+            `submission-targets:mine:${req.user!.uid}`,
+            `dashboard:performance:${req.user!.uid}`,
+          );
         }
         broadcastTopics(`take-item:${listId}:items`, ...targetTopics);
         res.json({ ok: true, updatedTargets: result.updatedTargets });
@@ -2451,9 +2596,13 @@ export function createAppRoutes(): Router {
           `submission-targets:form:${t.formId}`,
           `shared-submission-targets:${t.formId}`,
           `my-submission-target:${t.formId}:${req.user!.uid}`,
+          `dashboard:performance:${t.formOwnerId}`,
         ]);
         if (result.updatedTargets.length > 0) {
-          targetTopics.push(`submission-targets:mine:${req.user!.uid}`);
+          targetTopics.push(
+            `submission-targets:mine:${req.user!.uid}`,
+            `dashboard:performance:${req.user!.uid}`,
+          );
         }
         broadcastTopics(`take-item:${listId}:items`, ...targetTopics);
         res.json({ ok: true, updatedTargets: result.updatedTargets });
@@ -2692,6 +2841,8 @@ export function createAppRoutes(): Router {
           `form:${result.formId}`,
           `forms:mine:${result.formOwnerId}`,
           `submissions:mine:${result.respondentUid}`,
+          `dashboard:performance:${result.formOwnerId}`,
+          `dashboard:performance:${result.respondentUid}`,
           ...(result.submissionTargetId
             ? [
                 `submission-targets:form:${result.formId}`,
@@ -3132,6 +3283,38 @@ export function createAppRoutes(): Router {
         res.json({ status });
       } catch (error) {
         handleRouteError(res, error, 'Gagal memperbarui mode pemeliharaan.');
+      }
+    },
+  );
+
+  // ==========================================================================
+  // Dev-Only Dummy Seed (In-Memory Dummy DB Mode Only)
+  // ==========================================================================
+  router.post(
+    '/dev/seed-recap-finance',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      if (!isDummyDbMode() || process.env.NODE_ENV === 'production') {
+        res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
+        return;
+      }
+      try {
+        const uid = req.user!.uid;
+        const result = await seedRecapAndFinanceDummyForUserDb(db, {
+          uid,
+          name: typeof req.user?.name === 'string' && req.user.name.trim()
+            ? req.user.name
+            : 'Kreator',
+          email: req.user?.email ?? '',
+        });
+        broadcastTopics(
+          `forms:mine:${uid}`,
+          `dashboard:performance:${uid}`,
+          `notifications:${uid}`,
+        );
+        res.json({ ok: true, seeded: result.seeded });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mengisi data dummy rekapitulasi dan keuangan.');
       }
     },
   );

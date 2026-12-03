@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
@@ -13,6 +13,7 @@ import {
   Layers,
   Loader2,
   Plus,
+  Share2,
   Sparkles,
   Target,
   Users,
@@ -24,33 +25,38 @@ import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import { getNextUpgradeTier } from '@/src/config/plans';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
+import { ShareFormModal } from '@/src/features/forms/ShareFormModal';
+import { PerformanceSummaryCard } from '@/src/features/dashboard/PerformanceSummaryCard';
 import { checkAndIncrementFormQuotaOnServer } from '@/src/services/billingService';
 import {
+  subscribeDashboardPerformanceSummary,
   subscribeUserForms,
   subscribeUserSubmissions,
 } from '@/src/services/dashboardService';
 import {
   createDraftForm,
   subscribeBatchGroup,
+  subscribeSharedFormsToMe,
 } from '@/src/services/formBuilderService';
-import { subscribeUserEarningsSummary } from '@/src/services/recapService';
-import { subscribeSocialAccounts } from '@/src/services/socialMediaService';
 import {
   SUBMISSION_TARGET_STATUS_META,
   subscribeMySubmissionTargets,
 } from '@/src/services/submissionTargetService';
 import { subscribeUserTakeItemLists } from '@/src/services/takeItemService';
-import { subscribeMyPaymentInfo } from '@/src/services/teamService';
+import { subscribeMyTeamConnections } from '@/src/services/teamService';
 import type {
   FormSummary,
+  SharedFormRecord,
   SubmissionSummary,
   SubmissionTargetRecord,
   SubmissionTargetStatus,
   TakeItemList,
 } from '@/src/types/form';
-import type { EarningsLedgerItem } from '@/src/types/recap';
-import type { SocialAccount } from '@/src/types/socialMedia';
-import type { PaymentInfo, UserProfile } from '@/src/types/user';
+import type {
+  DashboardPerformanceContext,
+  DashboardPerformanceSummary,
+} from '@/src/types/dashboard';
+import type { TeamConnection, UserProfile } from '@/src/types/user';
 import { formatIndonesianDate, formatIndonesianDateTime } from '@/src/utils/date';
 
 const RECENT_LIMIT = 5;
@@ -289,16 +295,20 @@ export function DashboardPage() {
   const [recentSubmissions, setRecentSubmissions] = useState<SubmissionSummary[]>([]);
   const [submissionsLoading, setSubmissionsLoading] = useState(true);
 
-  // Additional data for new dashboard widgets
-  const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null>(null);
-  const [paymentLoaded, setPaymentLoaded] = useState(false);
-  const [socialAccounts, setSocialAccounts] = useState<SocialAccount[]>([]);
-  const [socialLoaded, setSocialLoaded] = useState(false);
+  // Additional data for dashboard widgets
   const [takeItemLists, setTakeItemLists] = useState<TakeItemList[]>([]);
   const [mySubmissionTargets, setMySubmissionTargets] = useState<SubmissionTargetRecord[]>([]);
-  const [totalEarnings, setTotalEarnings] = useState<number>(0);
-  const [earningsItems, setEarningsItems] = useState<EarningsLedgerItem[]>([]);
-  const [earningsDetailOpen, setEarningsDetailOpen] = useState(false);
+  const [sharedForms, setSharedForms] = useState<SharedFormRecord[]>([]);
+  const [myConnections, setMyConnections] = useState<TeamConnection[]>([]);
+  const [forwardShareTarget, setForwardShareTarget] = useState<SharedFormRecord | null>(null);
+  const [performanceSummary, setPerformanceSummary] =
+    useState<DashboardPerformanceSummary | null>(null);
+  const [performanceLoading, setPerformanceLoading] = useState(true);
+  const [performanceError, setPerformanceError] = useState<string | null>(null);
+  const [performanceIncludeArchived, setPerformanceIncludeArchived] = useState(false);
+  const [performanceContext, setPerformanceContext] =
+    useState<DashboardPerformanceContext>('managed');
+  const hasManualContextChoiceRef = useRef(false);
   const [notifPermission, setNotifPermission] = useState<NotificationPermission>(
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
@@ -370,14 +380,11 @@ export function DashboardPage() {
       setUserForms([]);
       setBatchGroupTitles({});
       setRecentSubmissions([]);
-      setPaymentInfo(null);
-      setPaymentLoaded(false);
-      setSocialAccounts([]);
-      setSocialLoaded(false);
       setTakeItemLists([]);
       setMySubmissionTargets([]);
-      setTotalEarnings(0);
-      setEarningsItems([]);
+      setSharedForms([]);
+      setMyConnections([]);
+      setForwardShareTarget(null);
       setFormsLoading(false);
       setSubmissionsLoading(false);
       return;
@@ -385,8 +392,6 @@ export function DashboardPage() {
 
     setFormsLoading(true);
     setSubmissionsLoading(true);
-    setPaymentLoaded(false);
-    setSocialLoaded(false);
 
     const unsubForms = subscribeUserForms(
       profileUid,
@@ -405,16 +410,6 @@ export function DashboardPage() {
       RECENT_LIMIT,
     );
 
-    const unsubPayment = subscribeMyPaymentInfo(profileUid, (info) => {
-      setPaymentInfo(info);
-      setPaymentLoaded(true);
-    });
-
-    const unsubSocial = subscribeSocialAccounts(profileUid, (accs) => {
-      setSocialAccounts(accs);
-      setSocialLoaded(true);
-    });
-
     const unsubTakeLists = subscribeUserTakeItemLists(profileUid, (lists) => {
       setTakeItemLists(lists);
     });
@@ -423,21 +418,66 @@ export function DashboardPage() {
       setMySubmissionTargets(targets);
     });
 
-    const unsubEarnings = subscribeUserEarningsSummary(profileUid, (summary) => {
-      setTotalEarnings(summary.totalEarnings);
-      setEarningsItems(summary.items);
+    const unsubSharedForms = subscribeSharedFormsToMe(profileUid, (items) => {
+      setSharedForms(items);
+    });
+
+    const unsubConnections = subscribeMyTeamConnections(profileUid, (conns) => {
+      setMyConnections(conns);
     });
 
     return () => {
       unsubForms();
       unsubSubmissions();
-      unsubPayment();
-      unsubSocial();
       unsubTakeLists();
       unsubTargets();
-      unsubEarnings();
+      unsubSharedForms();
+      unsubConnections();
     };
   }, [profileUid]);
+
+  useEffect(() => {
+    if (!profileUid) {
+      setPerformanceSummary(null);
+      setPerformanceLoading(false);
+      setPerformanceError(null);
+      setPerformanceIncludeArchived(false);
+      setPerformanceContext('managed');
+      hasManualContextChoiceRef.current = false;
+      return;
+    }
+
+    setPerformanceLoading(true);
+    setPerformanceError(null);
+
+    const unsubPerformance = subscribeDashboardPerformanceSummary(
+      profileUid,
+      (summary) => {
+        setPerformanceSummary(summary);
+        setPerformanceLoading(false);
+        setPerformanceError(null);
+        if (
+          !hasManualContextChoiceRef.current &&
+          summary.managed.formsTotal === 0 &&
+          (summary.assigned.submissionsTotal > 0 ||
+            summary.assigned.targets.totalTargets > 0)
+        ) {
+          setPerformanceContext('assigned');
+        }
+      },
+      {
+        includeArchived: performanceIncludeArchived,
+        onError: () => {
+          setPerformanceLoading(false);
+          setPerformanceError('Gagal memuat ringkasan kinerja.');
+        },
+      },
+    );
+
+    return () => {
+      unsubPerformance();
+    };
+  }, [performanceIncludeArchived, profileUid]);
 
   useEffect(() => {
     if (!profileUid || !activeGroupIdsKey) return;
@@ -522,12 +562,6 @@ export function DashboardPage() {
     profile?.hasPassword || profile?.hasGoogleLinked,
   );
   const isEmailComplete = Boolean(profile?.email?.trim());
-  const isPaymentComplete = Boolean(
-    paymentInfo && paymentInfo.accountNumber?.trim(),
-  );
-  const isSocialComplete = socialAccounts.length > 0;
-  const accountCompletenessLoading =
-    Boolean(profile) && (!paymentLoaded || !socialLoaded);
 
   const completenessSteps = useMemo(() => {
     if (!profile) return [];
@@ -563,34 +597,12 @@ export function DashboardPage() {
         completed: isEmailComplete,
         priorityWarning: false,
       },
-      {
-        key: 'payment',
-        label: 'Pembayaran',
-        detail: isPaymentComplete
-          ? paymentInfo?.providerName || 'Rekening tersimpan'
-          : 'Belum diisi',
-        completed: isPaymentComplete,
-        priorityWarning: false,
-      },
-      {
-        key: 'social',
-        label: 'Media Sosial',
-        detail: isSocialComplete
-          ? `${socialAccounts.length} akun terhubung`
-          : 'Belum ditambahkan',
-        completed: isSocialComplete,
-        priorityWarning: false,
-      },
     ];
   }, [
     isEmailComplete,
     isIdentityComplete,
-    isPaymentComplete,
     isSecurityComplete,
-    isSocialComplete,
-    paymentInfo?.providerName,
     profile,
-    socialAccounts.length,
   ]);
 
   const completedStepsCount = completenessSteps.filter((s) => s.completed).length;
@@ -604,9 +616,7 @@ export function DashboardPage() {
 
   const nextIncompletePath = !isSecurityComplete
     ? '/account#keamanan'
-    : !isEmailComplete || !isPaymentComplete
-      ? '/account'
-      : '/account#sosial';
+    : '/account';
 
   const isNotifPromptNeeded = Boolean(profile) && notifPermission === 'default';
   const isUpgradeNeeded = Boolean(profile) && !entitlement.isActivePass;
@@ -643,10 +653,10 @@ export function DashboardPage() {
           <div className="lg:col-span-7 space-y-5">
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 leading-tight">
-                Kelola formulir, tugas tim, dan rekap dalam satu tempat.
+                Kelola formulir, progres kerja, dan keuangan tim dalam satu alur.
               </h1>
               <p className="mt-3 text-base text-slate-600 leading-relaxed">
-                Mulai buat formulir, pantau pengisian secara langsung, atur target tim, hingga hitung rekap pembayaran tanpa proses pendaftaran yang rumit.
+                Buat formulir tugas, pantau pengisian secara langsung, susun rekapitulasi kerja tim, hingga kelola pembayaran dan pendapatan di satu tempat.
               </p>
             </div>
 
@@ -657,16 +667,16 @@ export function DashboardPage() {
                   <span>Formulir &amp; Live Sheet</span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Bagikan tautan formulir dan pantau respons yang masuk secara real-time.
+                  Bagikan tautan formulir, tinjau review &amp; approval, dan pantau respons secara real-time.
                 </p>
               </div>
               <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-1">
                 <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                   <Wallet className="w-4 h-4 text-brand-600 shrink-0" />
-                  <span>Rekap &amp; Pembayaran</span>
+                  <span>Rekapitulasi &amp; Keuangan</span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Hitung fee anggota atau partner dan bagikan rekap keuangan dengan rapi.
+                  Konsolidasikan hasil kerja di Rekapitulasi dan kelola fee maupun pencairan di Keuangan.
                 </p>
               </div>
             </div>
@@ -695,7 +705,7 @@ export function DashboardPage() {
             />
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            Ringkasan aktivitas, formulir, tugas, dan rekap keuangan Anda.
+            Ringkasan formulir, progres pekerjaan, dan aktivitas tim Anda.
           </p>
         </div>
 
@@ -723,47 +733,9 @@ export function DashboardPage() {
         </div>
       )}
 
-      {/* Ringkasan Pendapatan (Earnings Summary Card) */}
-      <div className="revenue-banner">
-        <div className="revenue-banner-content">
-          <div className="revenue-banner-label">
-            <Wallet className="w-4 h-4 text-[#58739e]" />
-            <span>Ringkasan Pendapatan</span>
-          </div>
-          <div className="revenue-banner-amount">
-            Rp {totalEarnings.toLocaleString('id-ID')}
-          </div>
-          <p className="revenue-banner-description">
-            Akumulasi pendapatan bersih yang tercatat dari seluruh rekapitulasi.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setEarningsDetailOpen(true)}
-          className="revenue-banner-action"
-        >
-          <span>Detail Pendapatan</span>
-          <ArrowRight className="w-4 h-4" />
-        </button>
-      </div>
-
       {/* Status Kelengkapan Akun */}
       {!completenessBannerDismissed &&
-        (accountCompletenessLoading ? (
-          <section
-            aria-label="Status Kelengkapan Akun"
-            className="bg-white border border-slate-200 rounded-xl p-6 space-y-4"
-          >
-            <div className="flex items-center justify-between gap-4">
-              <div className="space-y-2">
-                <div className="h-5 w-48 bg-slate-100 rounded animate-pulse" />
-                <div className="h-4 w-72 bg-slate-100 rounded animate-pulse" />
-              </div>
-              <div className="h-9 w-32 bg-slate-100 rounded-lg animate-pulse shrink-0" />
-            </div>
-            <div className="h-2 w-full bg-slate-100 rounded-full animate-pulse" />
-          </section>
-        ) : isAccountComplete ? (
+        (isAccountComplete ? (
           <section
             aria-label="Status Kelengkapan Akun"
             className="relative bg-white border border-slate-200 rounded-xl px-6 py-4 pr-12 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
@@ -790,7 +762,7 @@ export function DashboardPage() {
               </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-600">
-              Profil, keamanan, email, pembayaran, dan media sosial sudah lengkap.
+              Profil, keamanan, dan email sudah lengkap.
             </p>
           </section>
         ) : (
@@ -813,44 +785,44 @@ export function DashboardPage() {
                   <h2 className="text-base font-semibold text-slate-900">
                     Status Kelengkapan Akun
                   </h2>
-                <span aria-hidden="true" className="text-slate-300">
-                  ·
-                </span>
-                <span className="text-sm font-mono tabular-nums font-semibold text-brand-700">
-                  {completedStepsCount}/{totalStepsCount} ({accountCompletionPercent}%)
-                </span>
+                  <span aria-hidden="true" className="text-slate-300">
+                    ·
+                  </span>
+                  <span className="text-sm font-mono tabular-nums font-semibold text-brand-700">
+                    {completedStepsCount}/{totalStepsCount} ({accountCompletionPercent}%)
+                  </span>
+                </div>
+                <p className="mt-1 text-sm text-slate-600">
+                  {!isSecurityComplete
+                    ? 'Tambahkan password atau kaitkan Google agar akun aman dan bisa dibuka di perangkat lain.'
+                    : 'Lengkapi data dasar akun Anda. Media sosial di Akun serta rekening di Keuangan bersifat opsional.'}
+                </p>
               </div>
-              <p className="mt-1 text-sm text-slate-600">
-                {!isSecurityComplete
-                  ? 'Tambahkan password atau kaitkan Google agar akun aman dan bisa dibuka di perangkat lain.'
-                  : 'Lengkapi data akun Anda agar undangan tim dan pencairan fee berjalan lancar.'}
-              </p>
+
+              <Link
+                to={nextIncompletePath}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
+              >
+                <span>Lengkapi Akun</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
             </div>
 
-            <Link
-              to={nextIncompletePath}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto"
-            >
-              <span>Lengkapi Akun</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-          </div>
-
-          <div
-            role="progressbar"
-            aria-label="Persentase kelengkapan akun"
-            aria-valuenow={accountCompletionPercent}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-2 w-full bg-slate-100 rounded-full overflow-hidden"
-          >
             <div
-              className="h-full bg-brand-600 rounded-full transition-all duration-300"
-              style={{ width: `${accountCompletionPercent}%` }}
-            />
-          </div>
+              role="progressbar"
+              aria-label="Persentase kelengkapan akun"
+              aria-valuenow={accountCompletionPercent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="h-2 w-full bg-slate-100 rounded-full overflow-hidden"
+            >
+              <div
+                className="h-full bg-brand-600 rounded-full transition-all duration-300"
+                style={{ width: `${accountCompletionPercent}%` }}
+              />
+            </div>
 
-          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-x-4 gap-y-3 pt-4 border-t border-slate-100">
+            <ul className="grid grid-cols-1 sm:grid-cols-3 gap-x-4 gap-y-3 pt-4 border-t border-slate-100">
             {completenessSteps.map((step) => (
               <li key={step.key} className="flex items-start gap-2.5 min-w-0">
                 {step.completed ? (
@@ -946,6 +918,79 @@ export function DashboardPage() {
           )}
         </div>
       )}
+
+      {/* Widget: Formulir Dibagikan (Relation Form) */}
+      {sharedForms.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-xl p-6">
+          <div className="mb-4">
+            <h2 className="text-base font-semibold text-slate-900">
+              Formulir Dibagikan
+            </h2>
+          </div>
+
+          <ul className="divide-y divide-slate-100">
+            {sharedForms.map((item) => {
+              const fillUrl = `/f/${item.formId}?sharedBy=${encodeURIComponent(item.ownerId)}${
+                item.connectionId ? `&conn=${encodeURIComponent(item.connectionId)}` : ''
+              }`;
+              const subCount = item.mySubmissionCount ?? 0;
+              const canForward = myConnections.length > 0;
+
+              return (
+                <li
+                  key={item.id}
+                  className="py-3.5 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-sm text-slate-900 truncate">
+                      {item.formTitle}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 truncate">
+                      oleh {item.ownerName}
+                      {subCount > 0 ? ` · Sudah diisi ${subCount} kali` : ''}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    {canForward && (
+                      <button
+                        type="button"
+                        onClick={() => setForwardShareTarget(item)}
+                        title="Bagikan ke Tim"
+                        aria-label={`Bagikan ${item.formTitle} ke tim`}
+                        className="p-1.5 text-slate-500 hover:text-brand-600 hover:bg-brand-50 rounded-lg transition-colors cursor-pointer"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+                    )}
+                    <Link
+                      to={fillUrl}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors"
+                    >
+                      <span>{subCount > 0 ? 'Isi Lagi' : 'Isi Formulir'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </Link>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* Ringkasan Kinerja */}
+      <PerformanceSummaryCard
+        summary={performanceSummary}
+        loading={performanceLoading}
+        error={performanceError}
+        context={performanceContext}
+        onContextChange={(next) => {
+          hasManualContextChoiceRef.current = true;
+          setPerformanceContext(next);
+        }}
+        includeArchived={performanceIncludeArchived}
+        onIncludeArchivedChange={setPerformanceIncludeArchived}
+      />
 
       {/* Two concise sections */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
@@ -1345,17 +1390,17 @@ export function DashboardPage() {
           <div>
             <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
               <Layers className="w-5 h-5 text-brand-600" />
-              <span>Ringkasan Ambil Item (Take Items)</span>
+              <span>Ringkasan Item</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Kelola daftar pengambilan item dan tugas lapangan Anda.
+              Kelola daftar pembagian item dan penugasan tim Anda.
             </p>
           </div>
           <Link
             to="/take-items"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors self-start sm:self-auto"
           >
-            <span>Kelola Ambil Item</span>
+            <span>Kelola Item</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>
@@ -1393,77 +1438,14 @@ export function DashboardPage() {
         )}
       </section>
 
-      {earningsDetailOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
-          <div
-            className="fixed inset-0"
-            onClick={() => setEarningsDetailOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-lg w-full border border-slate-200 max-h-[85vh] flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">
-                Detail Pendapatan
-              </h2>
-              <button
-                type="button"
-                onClick={() => setEarningsDetailOpen(false)}
-                aria-label="Tutup detail pendapatan"
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto px-6 py-4">
-              {earningsItems.length === 0 ? (
-                <p className="text-sm text-slate-500 text-center py-8">
-                  Belum ada pendapatan yang masuk. Atur fee lalu tekan Submit pada Rekap & Payment.
-                </p>
-              ) : (
-                <ul className="divide-y divide-slate-100">
-                  {earningsItems.map((item) => {
-                    const roleText =
-                      item.role === 'partner'
-                        ? `Partner${item.ownerName ? ` · Dari ${item.ownerName}` : ''}`
-                        : 'Pembuat Rekap';
-                    return (
-                      <li
-                        key={item.id}
-                        className="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-4"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 truncate">
-                            {item.sourceTitle}
-                          </p>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            {roleText}
-                            {item.isRecapDeleted ? ' · Rekap dihapus' : ''} ·{' '}
-                            {formatIndonesianDate(item.updatedAt)}
-                          </p>
-                        </div>
-                        <span
-                          className={`text-sm font-mono tabular-nums font-semibold shrink-0 ${
-                            item.amount >= 0 ? 'text-emerald-700' : 'text-red-600'
-                          }`}
-                        >
-                          Rp {item.amount.toLocaleString('id-ID')}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-
-            <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-sm">
-              <span className="font-medium text-slate-600">Total Pendapatan</span>
-              <span className="font-mono tabular-nums font-bold text-slate-900">
-                Rp {totalEarnings.toLocaleString('id-ID')}
-              </span>
-            </div>
-          </div>
-        </div>
+      {forwardShareTarget && profile && (
+        <ShareFormModal
+          formId={forwardShareTarget.formId}
+          formTitle={forwardShareTarget.formTitle}
+          ownerId={profile.uid}
+          ownerName={profile.name}
+          onClose={() => setForwardShareTarget(null)}
+        />
       )}
 
       <UpgradePassModal

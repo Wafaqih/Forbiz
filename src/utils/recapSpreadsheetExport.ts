@@ -41,7 +41,7 @@ export function exportRecapToSpreadsheet(
     wsData.push([`Dibagikan oleh: ${input.ownerName}`]);
   }
   if (input.teamFilterLabel) {
-    wsData.push([`Filter Tim: ${input.teamFilterLabel}`]);
+    wsData.push([`Filter: ${input.teamFilterLabel}`]);
   }
   wsData.push([]);
 

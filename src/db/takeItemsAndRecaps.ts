@@ -3249,7 +3249,7 @@ export async function updateRecapPaymentStatusesDb(
             category: 'recap',
             title: 'Status pembayaran rekap diperbarui',
             message: `${ownerDisplay} memperbarui status pembayaran pada rekap "${existing.title}".`,
-            link: '/recap',
+            link: '/finance',
           })),
         );
       }
@@ -3787,6 +3787,15 @@ export async function authorizeRealtimeTopicsDb(
       if (topic === 'submissions:mine' || topic.startsWith('submissions:mine:')) {
         if (!viewerUid) continue;
         addReg(`submissions:mine:${viewerUid}`);
+        continue;
+      }
+
+      if (
+        topic === 'dashboard:performance' ||
+        topic.startsWith('dashboard:performance:')
+      ) {
+        if (!viewerUid) continue;
+        addReg(`dashboard:performance:${viewerUid}`);
         continue;
       }
 

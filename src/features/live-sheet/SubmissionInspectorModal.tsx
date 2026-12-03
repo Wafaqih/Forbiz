@@ -96,7 +96,7 @@ export function SubmissionInspectorModal({
               return (
                 <div className="pb-4 border-b border-slate-100 space-y-1.5">
                   <p className="text-xs font-medium text-slate-500">
-                    Status Approvement
+                    Status Review &amp; Approval
                   </p>
                   <span
                     className={`inline-flex items-center px-2.5 py-1 text-xs font-medium border rounded-lg ${meta.badgeClass}`}

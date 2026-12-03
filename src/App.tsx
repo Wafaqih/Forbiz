@@ -20,6 +20,7 @@ import { SharedLiveSheetPage } from '@/src/features/live-sheet/SharedLiveSheetPa
 import { TakeItemEditorPage } from '@/src/features/take-item/TakeItemEditorPage';
 import { TakeItemPublicPage } from '@/src/features/take-item/TakeItemPublicPage';
 import { TakeItemsPage } from '@/src/features/take-item/TakeItemsPage';
+import { FinancePage } from '@/src/features/finance/FinancePage';
 import { RecapPage } from '@/src/features/recap/RecapPage';
 import { AppLayout } from '@/src/layouts/AppLayout';
 
@@ -70,6 +71,7 @@ function AppRoutes() {
                         element={<SubmissionDetailPage />}
                       />
                       <Route path="/recap" element={<RecapPage />} />
+                      <Route path="/finance" element={<FinancePage />} />
                       <Route path="/account" element={<AccountPage />} />
                       <Route
                         path="/u/:username"

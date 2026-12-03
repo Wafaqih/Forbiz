@@ -356,7 +356,7 @@ export function exportSubmissionsToCsv(
     'Nama Pengguna',
     'Waktu Pengiriman',
     ...columns.map((c) => (c.isArchived ? `${c.title} (Versi Lama)` : c.title)),
-    ...(includeApprovement ? ['Status Approvement', 'Catatan Approvement'] : []),
+    ...(includeApprovement ? ['Status Review & Approval', 'Catatan Review & Approval'] : []),
   ];
 
   const rows = submissions.map((sub) => {
@@ -514,7 +514,7 @@ export async function exportBatchGroupToExcel(
       'Nama Pengguna',
       'Waktu Pengiriman',
       ...columns.map((c) => (c.isArchived ? `${c.title} (Versi Lama)` : c.title)),
-      ...(includeApprovement ? ['Status Approvement', 'Catatan Approvement'] : []),
+      ...(includeApprovement ? ['Status Review & Approval', 'Catatan Review & Approval'] : []),
     ];
 
     const rows = visibleSubmissions.map((sub) => {

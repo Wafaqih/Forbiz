@@ -971,7 +971,7 @@ export function FormBuilderPage() {
     e.preventDefault();
     if (!formId || isClosed || savingApprovement) return;
     if (approvementEnabledDraft && approvementRolesDraft.length === 0) {
-      setApprovementError('Pilih minimal satu peran yang berhak melakukan Approvement.');
+      setApprovementError('Pilih minimal satu peran yang berhak melakukan Review & Approval.');
       return;
     }
 
@@ -991,7 +991,7 @@ export function FormBuilderPage() {
       setApprovementError(
         error instanceof Error
           ? error.message
-          : 'Gagal menyimpan pengaturan Approvement.',
+          : 'Gagal menyimpan pengaturan Review & Approval.',
       );
     } finally {
       setSavingApprovement(false);
@@ -1455,11 +1455,11 @@ export function FormBuilderPage() {
                     <button
                       type="button"
                       onClick={handleOpenApprovementModal}
-                      aria-label="Approvement"
+                      aria-label="Review & Approval"
                       title={
                         hasApprovement
-                          ? `Approvement: ${roleLabels || 'Aktif'}`
-                          : 'Approvement'
+                          ? `Review & Approval: ${roleLabels || 'Aktif'}`
+                          : 'Review & Approval'
                       }
                       className={
                         hasApprovement
@@ -1473,7 +1473,7 @@ export function FormBuilderPage() {
                         }`}
                       />
                       {hasApprovement && (
-                        <span className="truncate">{roleLabels || 'Approvement'}</span>
+                        <span className="truncate">{roleLabels || 'Review & Approval'}</span>
                       )}
                     </button>
                   );
@@ -2078,11 +2078,11 @@ export function FormBuilderPage() {
             className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4"
           >
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">Approvement</h2>
+              <h2 className="text-base font-bold text-slate-900">Review &amp; Approval</h2>
               <button
                 type="button"
                 onClick={() => setActiveSettingModal(null)}
-                aria-label="Tutup pengaturan approvement"
+                aria-label="Tutup pengaturan review & approval"
                 className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -2092,7 +2092,7 @@ export function FormBuilderPage() {
             <div className="space-y-3">
               <label className="flex items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
                 <span className="text-sm font-medium text-slate-900">
-                  Aktifkan Approvement
+                  Aktifkan Review &amp; Approval
                 </span>
                 <input
                   type="checkbox"

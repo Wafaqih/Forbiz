@@ -62,7 +62,7 @@ export function ApprovementReviewModal({
               id="approvement-review-title"
               className="text-base font-bold text-slate-900"
             >
-              Review Approvement
+              Review &amp; Approval
             </h2>
             <p className="text-xs text-slate-500 truncate mt-0.5">
               {submission.userName}
@@ -72,7 +72,7 @@ export function ApprovementReviewModal({
             type="button"
             disabled={saving}
             onClick={onClose}
-            aria-label="Tutup review approvement"
+            aria-label="Tutup review & approval"
             className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer disabled:opacity-50"
           >
             <X className="w-4 h-4" />

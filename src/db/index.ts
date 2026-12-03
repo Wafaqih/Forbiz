@@ -126,6 +126,10 @@ function shouldUseDummyDb(): boolean {
 
 const useDummyDb = shouldUseDummyDb();
 
+export function isDummyDbMode(): boolean {
+  return useDummyDb;
+}
+
 export const createPool = () => {
   if (useDummyDb) {
     return {

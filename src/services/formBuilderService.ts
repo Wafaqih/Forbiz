@@ -12,6 +12,7 @@ import type {
   UploadSettings,
   ReadOnlyTextSettings,
   ContentBlockSettings,
+  SharedFormRecord,
 } from '@/src/types/form';
 import type { SocialMediaQuestionSettings } from '@/src/types/socialMedia';
 import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
@@ -732,6 +733,86 @@ export async function createFormFromTemplate(
     `forms:mine:${ownerId}`,
     'form-templates:mine',
     `form-templates:mine:${ownerId}`,
+    'dashboard:performance',
+    `dashboard:performance:${ownerId}`,
   );
   return res.id;
 }
+
+export async function createFormFromSystemPreset(
+  presetKey: string,
+  ownerId: string,
+  ownerName: string,
+): Promise<string> {
+  const res = await apiFetch<{ id: string }>(
+    `/api/form-templates/presets/${encodeURIComponent(presetKey)}/use`,
+    {
+      method: 'POST',
+      body: {
+        ownerName: (ownerName.trim() || 'Pengguna').slice(0, 80),
+      },
+    },
+  );
+
+  notifyTopic(
+    'forms:mine',
+    `forms:mine:${ownerId}`,
+    'dashboard:performance',
+    `dashboard:performance:${ownerId}`,
+  );
+  return res.id;
+}
+
+export async function distributeForm(
+  formId: string,
+  ownerName: string,
+  recipients: Array<{ recipientId: string; recipientName: string; connectionId?: string | null }>,
+): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/distribute`, {
+    method: 'POST',
+    body: { ownerName, recipients },
+  });
+  notifyTopic(`form:${formId}:distributions`, 'forms:shared');
+}
+
+export function subscribeSharedFormsToMe(
+  userId: string,
+  onData: (forms: SharedFormRecord[]) => void,
+): Unsubscribe {
+  return createPollingSubscription(
+    [`forms:shared:${userId}`, 'forms:shared'],
+    async () => {
+      const res = await apiFetch<{ forms: SharedFormRecord[] }>('/api/forms/shared-to-me');
+      return hydrateTimestamps(res.forms ?? []);
+    },
+    onData,
+    undefined,
+    8000,
+  );
+}
+
+export function subscribeFormDistributions(
+  formId: string,
+  onData: (distributions: SharedFormRecord[]) => void,
+): Unsubscribe {
+  return createPollingSubscription(
+    [`form:${formId}:distributions`],
+    async () => {
+      const res = await apiFetch<{ distributions: SharedFormRecord[] }>(
+        `/api/forms/${encodeURIComponent(formId)}/distributions`,
+      );
+      return hydrateTimestamps(res.distributions ?? []);
+    },
+    onData,
+    undefined,
+    8000,
+  );
+}
+
+export async function deleteFormDistribution(distributionId: string): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/form-distributions/${encodeURIComponent(distributionId)}`, {
+    method: 'DELETE',
+  });
+  notifyTopic('forms:shared');
+}
+

@@ -1,6 +1,31 @@
+import type { DashboardPerformanceSummary } from '@/src/types/dashboard';
 import type { FormSummary, SubmissionSummary } from '@/src/types/form';
 import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
 import { apiFetch, createRealtimeSubscription } from '@/src/utils/apiClient';
+
+export function subscribeDashboardPerformanceSummary(
+  uid: string,
+  onData: (summary: DashboardPerformanceSummary) => void,
+  options?: {
+    includeArchived?: boolean;
+    onError?: (error: unknown) => void;
+  },
+): Unsubscribe {
+  const includeArchived = Boolean(options?.includeArchived);
+  const queryStr = includeArchived ? '?includeArchived=1' : '';
+
+  return createRealtimeSubscription(
+    ['dashboard:performance', `dashboard:performance:${uid}`],
+    async () => {
+      const res = await apiFetch<{ summary: DashboardPerformanceSummary }>(
+        `/api/dashboard/performance-summary${queryStr}`,
+      );
+      return res.summary;
+    },
+    onData,
+    options?.onError,
+  );
+}
 
 export function subscribeUserForms(
   uid: string,

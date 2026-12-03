@@ -724,6 +724,7 @@ export async function createSubmissionTargetDb(input: {
 
 export interface TakeItemTargetUpdateSummary {
   formId: string;
+  formOwnerId: string;
   formTitle: string;
   targetQuantity: number;
   action: 'created' | 'incremented' | 'decremented' | 'cancelled';
@@ -855,6 +856,7 @@ export async function syncUserTakeItemSubmissionTargetTx(
       return {
         summary: {
           formId: form.id,
+          formOwnerId: form.ownerId,
           formTitle: form.title,
           targetQuantity: 0,
           action: 'cancelled',
@@ -907,6 +909,7 @@ export async function syncUserTakeItemSubmissionTargetTx(
       summary: qtyChanged
         ? {
             formId: form.id,
+            formOwnerId: form.ownerId,
             formTitle: form.title,
             targetQuantity: desiredQty,
             action: desiredQty > prevQty ? 'incremented' : 'decremented',
@@ -963,6 +966,7 @@ export async function syncUserTakeItemSubmissionTargetTx(
       return {
         summary: {
           formId: form.id,
+          formOwnerId: form.ownerId,
           formTitle: form.title,
           targetQuantity: desiredQty,
           action: 'incremented',
@@ -1023,6 +1027,7 @@ export async function syncUserTakeItemSubmissionTargetTx(
   return {
     summary: {
       formId: form.id,
+      formOwnerId: form.ownerId,
       formTitle: form.title,
       targetQuantity: desiredQty,
       action: 'created',
@@ -1400,6 +1405,7 @@ export async function cancelSubmissionTargetDb(targetId: string, userId: string)
 
       const formRows = await tx
         .select({
+          ownerId: forms.ownerId,
           takeItemListId: forms.takeItemListId,
           submissionTargetEnabled: forms.submissionTargetEnabled,
         })
@@ -1464,6 +1470,7 @@ export async function cancelSubmissionTargetDb(targetId: string, userId: string)
       return {
         target: serializeSubmissionTarget(updatedRows[0] ?? target),
         formId: target.formId,
+        formOwnerId: formRows[0]?.ownerId ?? null,
       };
     });
   } catch (error) {

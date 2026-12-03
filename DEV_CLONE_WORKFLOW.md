@@ -2,6 +2,8 @@
 
 Dokumen ini digunakan saat men-clone / meng-import repository **Forbiz** ke **Akun AI Studio ke-2** untuk pengembangan fitur, UI/tampilan, dan perbaikan kode **tanpa mengganggu database maupun proses yang sedang berjalan di Akun ke-1 (Produksi)**.
 
+> *Untuk panduan teknis langkah demi langkah perintah Git push/pull harian, lihat juga dokumen: [`PANDUAN_PUSH_PULL.md`](./PANDUAN_PUSH_PULL.md).*
+
 ---
 
 ## 1. Pemisahan Branch di GitHub

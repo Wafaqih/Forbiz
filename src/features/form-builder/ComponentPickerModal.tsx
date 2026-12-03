@@ -88,7 +88,7 @@ export const COMPONENT_CATEGORIES: ComponentCategoryConfig[] = [
         id: 'social_media',
         type: 'social_media',
         label: 'Media Sosial',
-        description: 'Input akun atau tautan profil media sosial.',
+        description: 'Input akun atau tautan profil media sosial (khusus kampanye media sosial).',
         icon: Share2,
         available: true,
       },

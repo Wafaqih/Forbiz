@@ -241,7 +241,7 @@ export async function exportRecapToPdf(
   doc.setFontSize(10.5);
   doc.setTextColor(15, 23, 42);
   const detailHeading = input.teamFilterLabel
-    ? `Detail Rekap · ${input.groupByLabel} (Tim: ${input.teamFilterLabel})`
+    ? `Detail Rekap · ${input.groupByLabel} (Filter: ${input.teamFilterLabel})`
     : `Detail Rekap · ${input.groupByLabel}`;
   const detailHeadingLines = doc.splitTextToSize(detailHeading, contentWidth);
   doc.text(detailHeadingLines, margin, cursorY);

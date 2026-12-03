@@ -115,6 +115,8 @@ export function FormFillPage() {
   const { formId } = useParams<{ formId: string }>();
   const [searchParams] = useSearchParams();
   const reviseSubmissionId = searchParams.get('revise');
+  const sharedByUid = searchParams.get('sharedBy');
+  const sharedConnId = searchParams.get('conn');
   const { profile, authStatus, openAuthPrompt } = useAuth();
 
   const [loading, setLoading] = useState(true);
@@ -167,6 +169,7 @@ export function FormFillPage() {
   const [targetWarningNotice, setTargetWarningNotice] = useState<string | null>(null);
   const autoPromptedTargetFormRef = useRef<string | null>(null);
   const autoPromptedAuthTargetFormRef = useRef<string | null>(null);
+  const autoSelectedTeamRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!formId) return;
@@ -461,6 +464,34 @@ export function FormFillPage() {
     setSubmitError(null);
   }, [questions, revisionTarget]);
 
+  useEffect(() => {
+    if (!form?.id || questions.length === 0 || reviseSubmissionId || revisionTarget) return;
+    if (!sharedByUid && !sharedConnId) return;
+    const key = `${form.id}:${sharedByUid ?? ''}:${sharedConnId ?? ''}`;
+    if (autoSelectedTeamRef.current === key) return;
+    autoSelectedTeamRef.current = key;
+
+    setAnswers((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const q of questions) {
+        if (q.type !== 'choice_team') continue;
+        if (typeof next[q.id] === 'string' && String(next[q.id]).trim().length > 0) continue;
+        const teams = q.teamChoiceSettings?.teams ?? [];
+        const matched = teams.find(
+          (t) =>
+            (sharedByUid && t.memberId === sharedByUid) ||
+            (sharedConnId && t.connectionId === sharedConnId),
+        );
+        if (matched) {
+          next[q.id] = matched.connectionId;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [form?.id, questions, reviseSubmissionId, revisionTarget, sharedByUid, sharedConnId]);
+
   const clearFieldError = (questionId: string) => {
     setFieldErrors((prev) => {
       if (!prev[questionId]) return prev;
@@ -534,6 +565,7 @@ export function FormFillPage() {
     setSubmittedWasRevision(false);
     setRevisionTarget(null);
     hydratedRevisionIdRef.current = null;
+    autoSelectedTeamRef.current = null;
   };
 
   const openQuickSocialRegister = (question: FormQuestion) => {

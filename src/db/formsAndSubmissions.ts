@@ -10,8 +10,11 @@ import {
   sanitizeExternalUrl,
   sanitizeHttpOnlyUrl,
 } from './errors.ts';
+import { consumeFormQuotaTx } from './billing.ts';
 import { db } from './index.ts';
 import { createNotificationDb } from './notifications.ts';
+import { getSystemFormPresetByKey } from '../config/formPresets.ts';
+import { PLAN_DEFINITIONS } from '../config/plans.ts';
 import {
   notifySubmissionTargetOutcome,
   reconcileSubmissionTargetProgressTx,
@@ -20,6 +23,7 @@ import {
 } from './submissionTargets.ts';
 import {
   batchGroups,
+  formDistributions,
   formQuestions,
   formTemplates,
   forms,
@@ -55,6 +59,11 @@ import type {
   UploadSettings,
 } from '../types/form.ts';
 import type { SocialMediaQuestionSettings, SocialPlatform } from '../types/socialMedia.ts';
+import type {
+  DashboardPerformanceSummary,
+  DashboardRoleSummary,
+  DashboardTargetSummary,
+} from '../types/dashboard.ts';
 import { isValidContentBlockImageUrl } from '../utils/imageCompression.ts';
 import {
   sanitizeRichHtml,
@@ -3232,11 +3241,58 @@ function sanitizeTemplateSettingsSnapshot(
       ? rawListTitle.trim().slice(0, 200)
       : null;
 
+  const parseOptionalIsoString = (
+    raw: unknown,
+    fallbackValue?: string | null,
+  ): string | null => {
+    const candidate = raw !== undefined ? raw : fallbackValue;
+    if (typeof candidate !== 'string' || !candidate.trim()) return null;
+    const parsed = new Date(candidate);
+    if (Number.isNaN(parsed.getTime())) return null;
+    return parsed.toISOString();
+  };
+
+  const submissionOpenAt = parseOptionalIsoString(
+    s.submissionOpenAt,
+    base.submissionOpenAt,
+  );
+  let submissionCloseAt = parseOptionalIsoString(
+    s.submissionCloseAt,
+    base.submissionCloseAt,
+  );
+  if (
+    submissionOpenAt &&
+    submissionCloseAt &&
+    new Date(submissionCloseAt).getTime() <= new Date(submissionOpenAt).getTime()
+  ) {
+    submissionCloseAt = null;
+  }
+
+  const submissionTargetEnabled =
+    s.submissionTargetEnabled !== undefined
+      ? Boolean(s.submissionTargetEnabled)
+      : Boolean(base.submissionTargetEnabled);
+  const submissionTargetFixedDeadlineAt = submissionTargetEnabled
+    ? parseOptionalIsoString(
+        s.submissionTargetFixedDeadlineAt,
+        base.submissionTargetFixedDeadlineAt,
+      )
+    : null;
+  const submissionTargetDeadlineEnabled = Boolean(
+    submissionTargetEnabled &&
+      (submissionTargetFixedDeadlineAt !== null ||
+        (s.submissionTargetDeadlineEnabled !== undefined
+          ? Boolean(s.submissionTargetDeadlineEnabled)
+          : Boolean(base.submissionTargetDeadlineEnabled))),
+  );
+
   return {
     responseLimit,
     takeItemListId,
     takeItemListTitle,
     fee,
+    submissionOpenAt,
+    submissionCloseAt,
     approvementEnabled:
       s.approvementEnabled !== undefined
         ? Boolean(s.approvementEnabled)
@@ -3246,24 +3302,20 @@ function sanitizeTemplateSettingsSnapshot(
         ? s.approvementRoles
         : base.approvementRoles,
     ),
-    submissionTargetEnabled:
-      s.submissionTargetEnabled !== undefined
-        ? Boolean(s.submissionTargetEnabled)
-        : Boolean(base.submissionTargetEnabled),
+    submissionTargetEnabled,
     submissionTargetDescription: String(
       s.submissionTargetDescription !== undefined
         ? s.submissionTargetDescription
         : (base.submissionTargetDescription ?? ''),
     ).slice(0, 1000),
-    submissionTargetDeadlineEnabled:
-      s.submissionTargetDeadlineEnabled !== undefined
-        ? Boolean(s.submissionTargetDeadlineEnabled)
-        : Boolean(base.submissionTargetDeadlineEnabled),
+    submissionTargetDeadlineEnabled,
     submissionTargetDeadlineMode:
+      submissionTargetFixedDeadlineAt !== null ||
       (s.submissionTargetDeadlineMode ?? base.submissionTargetDeadlineMode) ===
-      'owner'
+        'owner'
         ? 'owner'
         : 'respondent',
+    submissionTargetFixedDeadlineAt,
     bannerUrl,
   };
 }
@@ -3412,6 +3464,12 @@ export async function createFormTemplateFromFormDb(
       takeItemListId: sourceForm.takeItemListId ?? null,
       takeItemListTitle: sourceForm.takeItemListTitle ?? null,
       fee: Math.min(FORM_FEE_MAX, Math.max(0, Math.round(sourceForm.fee ?? 0))),
+      submissionOpenAt: sourceForm.submissionOpenAt
+        ? sourceForm.submissionOpenAt.toISOString()
+        : null,
+      submissionCloseAt: sourceForm.submissionCloseAt
+        ? sourceForm.submissionCloseAt.toISOString()
+        : null,
       approvementEnabled: Boolean(sourceForm.approvementEnabled),
       approvementRoles: sanitizeApprovementRoles(sourceForm.approvementRoles),
       submissionTargetEnabled: Boolean(sourceForm.submissionTargetEnabled),
@@ -3423,6 +3481,9 @@ export async function createFormTemplateFromFormDb(
         sourceForm.submissionTargetDeadlineMode === 'owner'
           ? 'owner'
           : 'respondent',
+      submissionTargetFixedDeadlineAt: sourceForm.submissionTargetFixedDeadlineAt
+        ? sourceForm.submissionTargetFixedDeadlineAt.toISOString()
+        : null,
       bannerUrl: sourceForm.bannerUrl ?? '',
     };
 
@@ -3688,6 +3749,26 @@ export async function createFormFromTemplateDb(
         'Pengguna'
       ).slice(0, 80);
 
+      const parseOptionalDate = (raw?: string | null): Date | null => {
+        if (typeof raw !== 'string' || !raw.trim()) return null;
+        const parsed = new Date(raw);
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
+      };
+      const restoredOpenAt = parseOptionalDate(settings.submissionOpenAt);
+      const rawCloseAt = parseOptionalDate(settings.submissionCloseAt);
+      const restoredCloseAt =
+        restoredOpenAt && rawCloseAt && rawCloseAt.getTime() <= restoredOpenAt.getTime()
+          ? null
+          : rawCloseAt;
+      const restoredFixedDeadlineAt = Boolean(settings.submissionTargetEnabled)
+        ? parseOptionalDate(settings.submissionTargetFixedDeadlineAt)
+        : null;
+      const restoredTargetDeadlineEnabled = Boolean(
+        settings.submissionTargetEnabled &&
+          (restoredFixedDeadlineAt !== null ||
+            settings.submissionTargetDeadlineEnabled),
+      );
+
       await tx.insert(forms).values({
         id: newFormId,
         title: cleanTitle,
@@ -3708,22 +3789,21 @@ export async function createFormFromTemplateDb(
           FORM_FEE_MAX,
           Math.max(0, Math.round(Number(settings.fee) || 0)),
         ),
-        submissionOpenAt: null,
-        submissionCloseAt: null,
+        submissionOpenAt: restoredOpenAt,
+        submissionCloseAt: restoredCloseAt,
         approvementEnabled: Boolean(settings.approvementEnabled),
         approvementRoles: sanitizeApprovementRoles(settings.approvementRoles),
         submissionTargetEnabled: Boolean(settings.submissionTargetEnabled),
         submissionTargetDescription: String(
           settings.submissionTargetDescription ?? '',
         ).slice(0, 1000),
-        submissionTargetDeadlineEnabled: Boolean(
-          settings.submissionTargetDeadlineEnabled,
-        ),
+        submissionTargetDeadlineEnabled: restoredTargetDeadlineEnabled,
         submissionTargetDeadlineMode:
+          restoredFixedDeadlineAt !== null ||
           settings.submissionTargetDeadlineMode === 'owner'
             ? 'owner'
             : 'respondent',
-        submissionTargetFixedDeadlineAt: null,
+        submissionTargetFixedDeadlineAt: restoredFixedDeadlineAt,
         bannerUrl: cleanBannerUrl,
         createdAt: now,
         updatedAt: now,
@@ -3778,6 +3858,144 @@ export async function createFormFromTemplateDb(
     if (isAppHttpError(error)) throw error;
     logDbError('createFormFromTemplateDb', error);
     throw new Error('Gagal membuat formulir dari template.', { cause: error });
+  }
+}
+
+export async function createFormFromSystemPresetDb(input: {
+  presetKey: string;
+  ownerId: string;
+  ownerEmail: string;
+  ownerName: string;
+}) {
+  const preset = getSystemFormPresetByKey(input.presetKey.trim());
+  if (!preset) {
+    throw new AppHttpError(404, 'Template bawaan tidak ditemukan.');
+  }
+  if (!isSafeId(input.ownerId)) {
+    throw new AppHttpError(400, 'ID pengguna tidak valid.');
+  }
+
+  try {
+    return await db.transaction(async (tx) => {
+      const existingFormsRows = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(forms)
+        .where(eq(forms.ownerId, input.ownerId));
+      const existingFormsCount = Math.max(0, existingFormsRows[0]?.count ?? 0);
+
+      const quota = await consumeFormQuotaTx(
+        tx,
+        input.ownerId,
+        input.ownerEmail,
+        existingFormsCount,
+      );
+      if (!quota.allowed) {
+        throw new AppHttpError(
+          403,
+          quota.message || 'Kuota pembuatan formulir Anda telah tercapai.',
+          'QUOTA_EXCEEDED',
+        );
+      }
+
+      const limits = PLAN_DEFINITIONS[quota.effectiveTier].limits;
+      const resolvedLimit =
+        limits.maxResponsesPerForm < FORM_RESPONSE_LIMIT_MAX
+          ? limits.maxResponsesPerForm
+          : null;
+
+      const newFormId = generateId();
+      const now = new Date();
+      const cleanOwnerName = (input.ownerName.trim() || 'Pengguna').slice(0, 80);
+
+      await tx.insert(forms).values({
+        id: newFormId,
+        title: preset.name.slice(0, FORM_TITLE_MAX_LENGTH),
+        description: preset.description.slice(0, FORM_DESC_MAX_LENGTH),
+        ownerId: input.ownerId,
+        ownerName: cleanOwnerName,
+        status: 'Draft',
+        isArchived: false,
+        archivedAt: null,
+        currentVersion: 1,
+        responseCount: 0,
+        responseLimit: resolvedLimit,
+        takeItemListId: null,
+        takeItemListTitle: null,
+        batchGroupId: null,
+        batchNumber: null,
+        fee: 0,
+        submissionOpenAt: null,
+        submissionCloseAt: null,
+        approvementEnabled: Boolean(preset.settings.approvementEnabled),
+        approvementRoles: sanitizeApprovementRoles(
+          preset.settings.approvementRoles,
+        ),
+        submissionTargetEnabled: Boolean(
+          preset.settings.submissionTargetEnabled,
+        ),
+        submissionTargetDescription: String(
+          preset.settings.submissionTargetDescription ?? '',
+        ).slice(0, 1000),
+        submissionTargetDeadlineEnabled: false,
+        submissionTargetDeadlineMode: 'owner',
+        submissionTargetFixedDeadlineAt: null,
+        bannerUrl: '',
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const validQuestions = preset.questions.filter((q) =>
+        VALID_QUESTION_TYPES.has(q.type as QuestionType),
+      );
+      if (validQuestions.length > 0) {
+        await tx.insert(formQuestions).values(
+          validQuestions.map((q, idx) => ({
+            id: generateId(),
+            formId: newFormId,
+            type: q.type,
+            title: isNonInputQuestionType(q.type)
+              ? (q.title || '').trim().slice(0, QUESTION_TITLE_MAX_LENGTH)
+              : ((q.title || '').trim() || 'Pertanyaan Tanpa Judul').slice(
+                  0,
+                  QUESTION_TITLE_MAX_LENGTH,
+                ),
+            description: (q.description || '').slice(
+              0,
+              QUESTION_DESC_MAX_LENGTH,
+            ),
+            required: isNonInputQuestionType(q.type)
+              ? false
+              : Boolean(q.required),
+            order: idx,
+            choiceSettings: q.choiceSettings ?? null,
+            uploadSettings:
+              q.type === 'upload_file' && q.uploadSettings
+                ? {
+                    ...q.uploadSettings,
+                    maxSizeMB: Math.min(
+                      limits.maxUploadSizeMB,
+                      Math.max(1, q.uploadSettings.maxSizeMB || 2),
+                    ),
+                  }
+                : (q.uploadSettings ?? null),
+            teamChoiceSettings: q.teamChoiceSettings ?? null,
+            socialMediaSettings: q.socialMediaSettings ?? null,
+            readOnlyTextSettings: q.readOnlyTextSettings ?? null,
+            contentBlockSettings: q.contentBlockSettings ?? null,
+            createdAt: now,
+            updatedAt: now,
+          })),
+        );
+      }
+
+      return { id: newFormId };
+    });
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('createFormFromSystemPresetDb', error);
+    throw new Error('Gagal membuat formulir dari template bawaan.', {
+      cause: error,
+    });
   }
 }
 
@@ -3856,4 +4074,583 @@ export async function importFormSubmissionsDb(input: {
     throw new Error('Gagal mengimpor data respons formulir.', { cause: error });
   }
 }
+
+// ============================================================================
+// Form Distributions (Relation Form)
+// ============================================================================
+
+let formDistributionsTableReadyPromise: Promise<void> | null = null;
+
+async function ensureFormDistributionsTableReady(): Promise<void> {
+  if (!formDistributionsTableReadyPromise) {
+    formDistributionsTableReadyPromise = (async () => {
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS "form_distributions" (
+          "id" text PRIMARY KEY NOT NULL,
+          "form_id" text NOT NULL,
+          "form_title" text NOT NULL,
+          "form_description" text DEFAULT '' NOT NULL,
+          "owner_id" text NOT NULL,
+          "owner_name" text NOT NULL,
+          "recipient_id" text NOT NULL,
+          "recipient_name" text NOT NULL,
+          "connection_id" text,
+          "created_at" timestamp with time zone DEFAULT now() NOT NULL
+        );
+      `);
+      await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS "form_distributions_form_idx" ON "form_distributions" ("form_id");
+      `);
+      await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS "form_distributions_recipient_idx" ON "form_distributions" ("recipient_id");
+      `);
+      await db.execute(sql`
+        CREATE INDEX IF NOT EXISTS "form_distributions_owner_idx" ON "form_distributions" ("owner_id");
+      `);
+    })().catch((err) => {
+      formDistributionsTableReadyPromise = null;
+      throw err;
+    });
+  }
+  return formDistributionsTableReadyPromise;
+}
+
+export async function distributeFormDb(input: {
+  formId: string;
+  ownerId: string;
+  ownerName: string;
+  recipients: Array<{
+    recipientId: unknown;
+    recipientName: unknown;
+    connectionId?: unknown;
+  }>;
+}) {
+  if (!isSafeId(input.formId)) {
+    throw new AppHttpError(400, 'ID formulir tidak valid.');
+  }
+  if (!Array.isArray(input.recipients) || input.recipients.length === 0) {
+    throw new AppHttpError(400, 'Pilih minimal satu penerima.');
+  }
+
+  await ensureFormDistributionsTableReady();
+
+  try {
+    const formRows = await db
+      .select()
+      .from(forms)
+      .where(eq(forms.id, input.formId))
+      .limit(1);
+
+    const form = formRows[0];
+    if (!form) {
+      throw new AppHttpError(404, 'Formulir tidak ditemukan.');
+    }
+
+    if (form.ownerId !== input.ownerId) {
+      const receivedRows = await db
+        .select({ id: formDistributions.id })
+        .from(formDistributions)
+        .where(
+          and(
+            eq(formDistributions.formId, input.formId),
+            eq(formDistributions.recipientId, input.ownerId),
+          ),
+        )
+        .limit(1);
+
+      if (receivedRows.length === 0) {
+        throw new AppHttpError(403, 'Anda tidak memiliki akses untuk membagikan formulir ini.');
+      }
+    }
+
+    if (form.isArchived || form.status !== 'Published') {
+      throw new AppHttpError(400, 'Hanya formulir berstatus Published yang dapat dibagikan.');
+    }
+
+    const cleanOwnerName = (input.ownerName.trim() || form.ownerName || 'Kreator').slice(0, 80);
+    const cleanFormTitle = (form.title.trim() || 'Formulir').slice(0, 150);
+    const cleanFormDesc = (form.description || '').slice(0, 500);
+
+    for (const r of input.recipients.slice(0, 50)) {
+      const recipientId = typeof r?.recipientId === 'string' ? r.recipientId.trim() : '';
+      const recipientName = typeof r?.recipientName === 'string' ? r.recipientName.trim() : 'Anggota';
+      const connectionId = typeof r?.connectionId === 'string' ? r.connectionId.trim() : null;
+
+      if (!isSafeId(recipientId) || recipientId === input.ownerId) continue;
+
+      const distId = `${form.id}_${input.ownerId}_${recipientId}`;
+      const now = new Date();
+
+      await db
+        .insert(formDistributions)
+        .values({
+          id: distId,
+          formId: form.id,
+          formTitle: cleanFormTitle,
+          formDescription: cleanFormDesc,
+          ownerId: input.ownerId,
+          ownerName: cleanOwnerName,
+          recipientId,
+          recipientName: recipientName.slice(0, 80),
+          connectionId: connectionId && isSafeConnectionId(connectionId) ? connectionId : null,
+          createdAt: now,
+        })
+        .onConflictDoUpdate({
+          target: formDistributions.id,
+          set: {
+            formTitle: cleanFormTitle,
+            formDescription: cleanFormDesc,
+            ownerName: cleanOwnerName,
+            recipientName: recipientName.slice(0, 80),
+            connectionId: connectionId && isSafeConnectionId(connectionId) ? connectionId : null,
+          },
+        });
+    }
+
+    return { ok: true };
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('distributeFormDb', error);
+    throw new Error('Gagal membagikan formulir ke anggota.', { cause: error });
+  }
+}
+
+export async function listSharedFormsForUserDb(userId: string) {
+  if (!isSafeId(userId)) return [];
+  await ensureFormDistributionsTableReady();
+
+  try {
+    const rows = await db
+      .select()
+      .from(formDistributions)
+      .where(eq(formDistributions.recipientId, userId))
+      .orderBy(desc(formDistributions.createdAt));
+
+    if (rows.length === 0) return [];
+
+    const formIds = Array.from(new Set(rows.map((r) => r.formId)));
+    const [liveForms, userSubs] = await Promise.all([
+      db
+        .select({
+          id: forms.id,
+          title: forms.title,
+          description: forms.description,
+          ownerId: forms.ownerId,
+          status: forms.status,
+          isArchived: forms.isArchived,
+        })
+        .from(forms)
+        .where(inArray(forms.id, formIds)),
+      db
+        .select({
+          formId: submissions.formId,
+        })
+        .from(submissions)
+        .where(and(eq(submissions.userId, userId), inArray(submissions.formId, formIds))),
+    ]);
+
+    const formMap = new Map(liveForms.map((f) => [f.id, f]));
+    const subCountMap = new Map<string, number>();
+    for (const s of userSubs) {
+      subCountMap.set(s.formId, (subCountMap.get(s.formId) ?? 0) + 1);
+    }
+
+    return rows
+      .filter((r) => {
+        const live = formMap.get(r.formId);
+        return Boolean(live && !live.isArchived && live.status === 'Published');
+      })
+      .map((r) => {
+        const live = formMap.get(r.formId)!;
+        return {
+          id: r.id,
+          formId: r.formId,
+          formTitle: live.title || r.formTitle,
+          formDescription: live.description ?? r.formDescription,
+          formOwnerId: live.ownerId,
+          ownerId: r.ownerId,
+          ownerName: r.ownerName,
+          recipientId: r.recipientId,
+          recipientName: r.recipientName,
+          connectionId: r.connectionId,
+          mySubmissionCount: subCountMap.get(r.formId) ?? 0,
+          createdAt: r.createdAt.toISOString(),
+        };
+      });
+  } catch (error) {
+    logDbError('listSharedFormsForUserDb', error);
+    return [];
+  }
+}
+
+export async function listFormDistributionsDb(formId: string, ownerId: string) {
+  if (!isSafeId(formId)) return [];
+  await ensureFormDistributionsTableReady();
+
+  try {
+    const rows = await db
+      .select()
+      .from(formDistributions)
+      .where(and(eq(formDistributions.formId, formId), eq(formDistributions.ownerId, ownerId)))
+      .orderBy(desc(formDistributions.createdAt));
+
+    return rows.map((r) => ({
+      id: r.id,
+      formId: r.formId,
+      formTitle: r.formTitle,
+      formDescription: r.formDescription,
+      ownerId: r.ownerId,
+      ownerName: r.ownerName,
+      recipientId: r.recipientId,
+      recipientName: r.recipientName,
+      connectionId: r.connectionId,
+      createdAt: r.createdAt.toISOString(),
+    }));
+  } catch (error) {
+    logDbError('listFormDistributionsDb', error);
+    return [];
+  }
+}
+
+export async function deleteFormDistributionDb(distributionId: string, ownerId: string) {
+  if (!isSafeConnectionId(distributionId)) {
+    throw new AppHttpError(400, 'ID distribusi tidak valid.');
+  }
+  await ensureFormDistributionsTableReady();
+
+  try {
+    await db
+      .delete(formDistributions)
+      .where(
+        and(
+          eq(formDistributions.id, distributionId),
+          eq(formDistributions.ownerId, ownerId),
+        ),
+      );
+    return { ok: true };
+  } catch (error) {
+    logDbError('deleteFormDistributionDb', error);
+    throw new Error('Gagal membatalkan pembagian formulir.', { cause: error });
+  }
+}
+
+function createEmptyTargetSummary(): DashboardTargetSummary {
+  return {
+    totalTargets: 0,
+    inProgress: 0,
+    completed: 0,
+    completedLate: 0,
+    overdue: 0,
+    totalQuantity: 0,
+    completedQuantity: 0,
+    quantityPercent: 0,
+  };
+}
+
+function createEmptyRoleSummary(): DashboardRoleSummary {
+  return {
+    formsTotal: 0,
+    formsPublished: 0,
+    formsDraft: 0,
+    formsClosed: 0,
+    submissionsTotal: 0,
+    completedCount: 0,
+    pendingReviewCount: 0,
+    revisionCount: 0,
+    rejectedCount: 0,
+    completionRatePercent: 0,
+    avgReviewMinutes: null,
+    targets: createEmptyTargetSummary(),
+  };
+}
+
+function normalizeAvgMinutes(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return Math.round(parsed);
+}
+
+function buildTargetSummary(row?: {
+  totalTargets?: number;
+  inProgress?: number;
+  completed?: number;
+  completedLate?: number;
+  overdue?: number;
+  totalQuantity?: number;
+  completedQuantity?: number;
+}): DashboardTargetSummary {
+  const totalTargets = Math.max(0, Number(row?.totalTargets ?? 0));
+  const inProgress = Math.max(0, Number(row?.inProgress ?? 0));
+  const completed = Math.max(0, Number(row?.completed ?? 0));
+  const completedLate = Math.max(0, Number(row?.completedLate ?? 0));
+  const overdue = Math.max(0, Number(row?.overdue ?? 0));
+  const totalQuantity = Math.max(0, Number(row?.totalQuantity ?? 0));
+  const completedQuantity = Math.max(0, Number(row?.completedQuantity ?? 0));
+  const quantityPercent =
+    totalQuantity > 0
+      ? Math.min(100, Math.round((completedQuantity / totalQuantity) * 100))
+      : 0;
+
+  return {
+    totalTargets,
+    inProgress,
+    completed,
+    completedLate,
+    overdue,
+    totalQuantity,
+    completedQuantity,
+    quantityPercent,
+  };
+}
+
+export async function getDashboardPerformanceSummaryDb(
+  uid: string,
+  options?: { includeArchived?: boolean },
+): Promise<DashboardPerformanceSummary> {
+  const includeArchived = Boolean(options?.includeArchived);
+  const generatedAt = new Date().toISOString();
+
+  if (!isSafeId(uid)) {
+    return {
+      includeArchived,
+      archivedFormsCount: 0,
+      generatedAt,
+      managed: createEmptyRoleSummary(),
+      assigned: createEmptyRoleSummary(),
+    };
+  }
+
+  try {
+    const managedFormWhere = includeArchived
+      ? eq(forms.ownerId, uid)
+      : and(eq(forms.ownerId, uid), eq(forms.isArchived, false));
+
+    const managedSubWhere = includeArchived
+      ? and(eq(forms.ownerId, uid), eq(submissions.formOwnerId, uid))
+      : and(
+          eq(forms.ownerId, uid),
+          eq(submissions.formOwnerId, uid),
+          eq(forms.isArchived, false),
+        );
+
+    const managedTargetWhere = includeArchived
+      ? and(eq(forms.ownerId, uid), sql`${submissionTargets.status} <> 'cancelled'`)
+      : and(
+          eq(forms.ownerId, uid),
+          sql`${submissionTargets.status} <> 'cancelled'`,
+          eq(forms.isArchived, false),
+        );
+
+    const assignedSubWhere = includeArchived
+      ? eq(submissions.userId, uid)
+      : and(eq(submissions.userId, uid), eq(forms.isArchived, false));
+
+    const assignedTargetWhere = includeArchived
+      ? and(
+          eq(submissionTargets.userId, uid),
+          sql`${submissionTargets.status} <> 'cancelled'`,
+        )
+      : and(
+          eq(submissionTargets.userId, uid),
+          sql`${submissionTargets.status} <> 'cancelled'`,
+          eq(forms.isArchived, false),
+        );
+
+    const liveOverdueSql = sql`(${submissionTargets.status} = 'overdue' or (${submissionTargets.status} = 'in_progress' and ${submissionTargets.deadlineAt} is not null and ${submissionTargets.deadlineAt} < now() and ${submissionTargets.completedQuantity} < ${submissionTargets.targetQuantity}))`;
+
+    const avgReviewSql = sql<number | null>`avg(case when ${forms.approvementEnabled} = true and ${submissions.approvalStatus} in ('approved', 'revision', 'rejected') and ${submissions.approvalUpdatedAt} is not null and ${submissions.approvalUpdatedAt} >= coalesce(${submissions.revisionSubmittedAt}, ${submissions.submittedAt}) then extract(epoch from (${submissions.approvalUpdatedAt} - coalesce(${submissions.revisionSubmittedAt}, ${submissions.submittedAt}))) / 60.0 else null end)::double precision`;
+
+    const [
+      ownedArchivedRows,
+      assignedArchivedSubRows,
+      assignedArchivedTargetRows,
+      managedFormRows,
+      managedSubRows,
+      managedTargetRows,
+      assignedSubRows,
+      assignedTargetRows,
+      assignedSubFormRows,
+      assignedTargetFormRows,
+    ] = await Promise.all([
+      db
+        .select({ formId: forms.id })
+        .from(forms)
+        .where(and(eq(forms.ownerId, uid), eq(forms.isArchived, true))),
+      db
+        .selectDistinct({ formId: forms.id })
+        .from(submissions)
+        .innerJoin(forms, eq(submissions.formId, forms.id))
+        .where(and(eq(submissions.userId, uid), eq(forms.isArchived, true))),
+      db
+        .selectDistinct({ formId: forms.id })
+        .from(submissionTargets)
+        .innerJoin(forms, eq(submissionTargets.formId, forms.id))
+        .where(
+          and(
+            eq(submissionTargets.userId, uid),
+            sql`${submissionTargets.status} <> 'cancelled'`,
+            eq(forms.isArchived, true),
+          ),
+        ),
+      db
+        .select({
+          formsTotal: sql<number>`count(distinct ${forms.id})::int`,
+          formsPublished: sql<number>`count(distinct ${forms.id}) filter (where ${forms.status} = 'Published')::int`,
+          formsDraft: sql<number>`count(distinct ${forms.id}) filter (where ${forms.status} = 'Draft')::int`,
+          formsClosed: sql<number>`count(distinct ${forms.id}) filter (where ${forms.status} = 'Closed')::int`,
+        })
+        .from(forms)
+        .where(managedFormWhere),
+      db
+        .select({
+          submissionsTotal: sql<number>`count(distinct ${submissions.id})::int`,
+          completedCount: sql<number>`count(distinct ${submissions.id}) filter (where (${forms.approvementEnabled} = true and ${submissions.approvalStatus} = 'approved') or (${forms.approvementEnabled} = false and ${submissions.approvalStatus} <> 'rejected'))::int`,
+          pendingReviewCount: sql<number>`count(distinct ${submissions.id}) filter (where ${forms.approvementEnabled} = true and ${submissions.approvalStatus} = 'pending')::int`,
+          revisionCount: sql<number>`count(distinct ${submissions.id}) filter (where ${forms.approvementEnabled} = true and ${submissions.approvalStatus} = 'revision')::int`,
+          rejectedCount: sql<number>`count(distinct ${submissions.id}) filter (where ${submissions.approvalStatus} = 'rejected')::int`,
+          avgReviewMinutes: avgReviewSql,
+        })
+        .from(submissions)
+        .innerJoin(forms, eq(submissions.formId, forms.id))
+        .where(managedSubWhere),
+      db
+        .select({
+          totalTargets: sql<number>`count(distinct ${submissionTargets.id})::int`,
+          overdue: sql<number>`count(distinct ${submissionTargets.id}) filter (where ${liveOverdueSql})::int`,
+          inProgress: sql<number>`count(distinct ${submissionTargets.id}) filter (where ${submissionTargets.status} = 'in_progress' and not ${liveOverdueSql})::int`,
+          completed: sql<number>`count(distinct ${submissionTargets.id}) filter (where ${submissionTargets.status} = 'completed')::int`,
+          completedLate: sql<number>`count(distinct ${submissionTargets.id}) filter (where ${submissionTargets.status} = 'completed_late')::int`,
+          totalQuantity: sql<number>`coalesce(sum(${submissionTargets.targetQuantity}), 0)::int`,
+          completedQuantity: sql<number>`coalesce(sum(${submissionTargets.completedQuantity}), 0)::int`,
+        })
+        .from(submissionTargets)
+        .innerJoin(forms, eq(submissionTargets.formId, forms.id))
+        .where(managedTargetWhere),
+      db
+        .select({
+          submissionsTotal: sql<number>`count(distinct ${submissions.id})::int`,
+          completedCount: sql<number>`count(distinct ${submissions.id}) filter (where (${forms.approvementEnabled} = true and ${submissions.approvalStatus} = 'approved') or (${forms.approvementEnabled} = false and ${submissions.approvalStatus} <> 'rejected'))::int`,
+          pendingReviewCount: sql<number>`count(distinct ${submissions.id}) filter (where ${forms.approvementEnabled} = true and ${submissions.approvalStatus} = 'pending')::int`,
+          revisionCount: sql<number>`count(distinct ${submissions.id}) filter (where ${forms.approvementEnabled} = true and ${submissions.approvalStatus} = 'revision')::int`,
+          rejectedCount: sql<number>`count(distinct ${submissions.id}) filter (where ${submissions.approvalStatus} = 'rejected')::int`,
+          avgReviewMinutes: avgReviewSql,
+        })
+        .from(submissions)
+        .innerJoin(forms, eq(submissions.formId, forms.id))
+        .where(assignedSubWhere),
+      db
+        .select({
+          totalTargets: sql<number>`count(distinct ${submissionTargets.id})::int`,
+          overdue: sql<number>`count(distinct ${submissionTargets.id}) filter (where ${liveOverdueSql})::int`,
+          inProgress: sql<number>`count(distinct ${submissionTargets.id}) filter (where ${submissionTargets.status} = 'in_progress' and not ${liveOverdueSql})::int`,
+          completed: sql<number>`count(distinct ${submissionTargets.id}) filter (where ${submissionTargets.status} = 'completed')::int`,
+          completedLate: sql<number>`count(distinct ${submissionTargets.id}) filter (where ${submissionTargets.status} = 'completed_late')::int`,
+          totalQuantity: sql<number>`coalesce(sum(${submissionTargets.targetQuantity}), 0)::int`,
+          completedQuantity: sql<number>`coalesce(sum(${submissionTargets.completedQuantity}), 0)::int`,
+        })
+        .from(submissionTargets)
+        .innerJoin(forms, eq(submissionTargets.formId, forms.id))
+        .where(assignedTargetWhere),
+      db
+        .selectDistinct({ formId: forms.id, status: forms.status })
+        .from(submissions)
+        .innerJoin(forms, eq(submissions.formId, forms.id))
+        .where(assignedSubWhere),
+      db
+        .selectDistinct({ formId: forms.id, status: forms.status })
+        .from(submissionTargets)
+        .innerJoin(forms, eq(submissionTargets.formId, forms.id))
+        .where(assignedTargetWhere),
+    ]);
+
+    const archivedFormIds = new Set<string>([
+      ...ownedArchivedRows.map((r) => r.formId),
+      ...assignedArchivedSubRows.map((r) => r.formId),
+      ...assignedArchivedTargetRows.map((r) => r.formId),
+    ]);
+
+    const mf = managedFormRows[0];
+    const ms = managedSubRows[0];
+    const managedSubmissionsTotal = Math.max(0, Number(ms?.submissionsTotal ?? 0));
+    const managedCompletedCount = Math.max(0, Number(ms?.completedCount ?? 0));
+
+    const managed: DashboardRoleSummary = {
+      formsTotal: Math.max(0, Number(mf?.formsTotal ?? 0)),
+      formsPublished: Math.max(0, Number(mf?.formsPublished ?? 0)),
+      formsDraft: Math.max(0, Number(mf?.formsDraft ?? 0)),
+      formsClosed: Math.max(0, Number(mf?.formsClosed ?? 0)),
+      submissionsTotal: managedSubmissionsTotal,
+      completedCount: managedCompletedCount,
+      pendingReviewCount: Math.max(0, Number(ms?.pendingReviewCount ?? 0)),
+      revisionCount: Math.max(0, Number(ms?.revisionCount ?? 0)),
+      rejectedCount: Math.max(0, Number(ms?.rejectedCount ?? 0)),
+      completionRatePercent:
+        managedSubmissionsTotal > 0
+          ? Math.min(
+              100,
+              Math.round((managedCompletedCount / managedSubmissionsTotal) * 100),
+            )
+          : 0,
+      avgReviewMinutes: normalizeAvgMinutes(ms?.avgReviewMinutes),
+      targets: buildTargetSummary(managedTargetRows[0]),
+    };
+
+    const assignedFormStatusMap = new Map<string, string>();
+    for (const row of assignedSubFormRows) {
+      assignedFormStatusMap.set(row.formId, row.status);
+    }
+    for (const row of assignedTargetFormRows) {
+      if (!assignedFormStatusMap.has(row.formId)) {
+        assignedFormStatusMap.set(row.formId, row.status);
+      }
+    }
+    let assignedPublished = 0;
+    let assignedDraft = 0;
+    let assignedClosed = 0;
+    for (const status of assignedFormStatusMap.values()) {
+      if (status === 'Published') assignedPublished += 1;
+      else if (status === 'Draft') assignedDraft += 1;
+      else if (status === 'Closed') assignedClosed += 1;
+    }
+
+    const asub = assignedSubRows[0];
+    const assignedSubmissionsTotal = Math.max(0, Number(asub?.submissionsTotal ?? 0));
+    const assignedCompletedCount = Math.max(0, Number(asub?.completedCount ?? 0));
+
+    const assigned: DashboardRoleSummary = {
+      formsTotal: assignedFormStatusMap.size,
+      formsPublished: assignedPublished,
+      formsDraft: assignedDraft,
+      formsClosed: assignedClosed,
+      submissionsTotal: assignedSubmissionsTotal,
+      completedCount: assignedCompletedCount,
+      pendingReviewCount: Math.max(0, Number(asub?.pendingReviewCount ?? 0)),
+      revisionCount: Math.max(0, Number(asub?.revisionCount ?? 0)),
+      rejectedCount: Math.max(0, Number(asub?.rejectedCount ?? 0)),
+      completionRatePercent:
+        assignedSubmissionsTotal > 0
+          ? Math.min(
+              100,
+              Math.round((assignedCompletedCount / assignedSubmissionsTotal) * 100),
+            )
+          : 0,
+      avgReviewMinutes: normalizeAvgMinutes(asub?.avgReviewMinutes),
+      targets: buildTargetSummary(assignedTargetRows[0]),
+    };
+
+    return {
+      includeArchived,
+      archivedFormsCount: archivedFormIds.size,
+      generatedAt,
+      managed,
+      assigned,
+    };
+  } catch (error) {
+    logDbError('getDashboardPerformanceSummaryDb', error);
+    throw new Error('Gagal memuat ringkasan kinerja.', { cause: error });
+  }
+}
+
+
 

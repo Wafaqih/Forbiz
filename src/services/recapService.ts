@@ -232,7 +232,12 @@ export function buildMultiFormSummary(
           0,
         );
 
-  if (isQuotaBasis && groupBy === '__formTitle__' && formEntries.length > 0) {
+  if (
+    isQuotaBasis &&
+    groupBy === '__formTitle__' &&
+    formEntries.length > 0 &&
+    options?.includeRemainingQuota !== false
+  ) {
     const formBuckets = new Map<string, { label: string; count: number }>();
     let totalMatches = 0;
 
@@ -1187,4 +1192,20 @@ export async function revokeRecapShare(shareId: string): Promise<void> {
     { method: 'DELETE' },
   );
   notifyTopic('recap-shares:owned', 'recap-shares:incoming', 'earnings:mine');
+}
+
+export async function seedDummyRecapFinance(): Promise<void> {
+  await apiFetch<{ ok: true }>('/api/dev/seed-recap-finance', {
+    method: 'POST',
+  });
+  notifyTopic(
+    'forms:mine',
+    'recaps:mine',
+    'recap-shares:owned',
+    'recap-shares:incoming',
+    'earnings:mine',
+    'team-connections:owned',
+    'team-connections:joined',
+    'dashboard:performance',
+  );
 }

@@ -349,12 +349,15 @@ export interface FormTemplateSettingsSnapshot {
   takeItemListId?: string | null;
   takeItemListTitle?: string | null;
   fee?: number;
+  submissionOpenAt?: string | null;
+  submissionCloseAt?: string | null;
   approvementEnabled?: boolean;
   approvementRoles?: Array<'owner' | 'partner' | 'client'>;
   submissionTargetEnabled?: boolean;
   submissionTargetDescription?: string;
   submissionTargetDeadlineEnabled?: boolean;
   submissionTargetDeadlineMode?: 'respondent' | 'owner';
+  submissionTargetFixedDeadlineAt?: string | null;
   bannerUrl?: string;
 }
 
@@ -673,3 +676,25 @@ export const recapSharesRelations = relations(recapShares, ({ one }) => ({
     references: [recaps.id],
   }),
 }));
+
+export const formDistributions = pgTable(
+  'form_distributions',
+  {
+    id: text('id').primaryKey(),
+    formId: text('form_id').notNull(),
+    formTitle: text('form_title').notNull(),
+    formDescription: text('form_description').notNull().default(''),
+    ownerId: text('owner_id').notNull(),
+    ownerName: text('owner_name').notNull().default(''),
+    recipientId: text('recipient_id').notNull(),
+    recipientName: text('recipient_name').notNull().default(''),
+    connectionId: text('connection_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('form_distributions_form_idx').on(table.formId),
+    index('form_distributions_recipient_idx').on(table.recipientId),
+    index('form_distributions_owner_idx').on(table.ownerId),
+  ],
+);
+

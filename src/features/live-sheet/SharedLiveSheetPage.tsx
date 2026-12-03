@@ -460,7 +460,7 @@ export function SharedLiveSheetPage() {
       setReviewError(
         error instanceof Error
           ? error.message
-          : 'Gagal memperbarui status Approvement.',
+          : 'Gagal memperbarui status Review & Approval.',
       );
     } finally {
       setReviewSaving(false);
@@ -713,7 +713,7 @@ export function SharedLiveSheetPage() {
                           onChange={(e) =>
                             setApprovalFilter(e.target.value as 'all' | ApprovalStatus)
                           }
-                          aria-label="Filter status approvement"
+                          aria-label="Filter status review & approval"
                           className="px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 cursor-pointer"
                         >
                           <option value="all">Semua Status</option>
@@ -799,7 +799,7 @@ export function SharedLiveSheetPage() {
                             ))}
                             {hasApprovementColumn && (
                               <th className="py-3 px-4 whitespace-nowrap">
-                                Status Approvement
+                                Status Review &amp; Approval
                               </th>
                             )}
                             <th className="py-3 px-4 text-right whitespace-nowrap">

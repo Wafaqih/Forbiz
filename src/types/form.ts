@@ -307,12 +307,15 @@ export interface FormTemplateSettingsSnapshot {
   takeItemListId?: string | null;
   takeItemListTitle?: string | null;
   fee?: number;
+  submissionOpenAt?: string | null;
+  submissionCloseAt?: string | null;
   approvementEnabled?: boolean;
   approvementRoles?: ApprovementRole[];
   submissionTargetEnabled?: boolean;
   submissionTargetDescription?: string;
   submissionTargetDeadlineEnabled?: boolean;
   submissionTargetDeadlineMode?: SubmissionTargetDeadlineMode;
+  submissionTargetFixedDeadlineAt?: string | null;
   bannerUrl?: string;
 }
 
@@ -331,3 +334,19 @@ export interface FormTemplateSummary {
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }
+
+export interface SharedFormRecord {
+  id: string;
+  formId: string;
+  formTitle: string;
+  formDescription: string;
+  formOwnerId?: string;
+  ownerId: string;
+  ownerName: string;
+  recipientId: string;
+  recipientName: string;
+  connectionId: string | null;
+  mySubmissionCount?: number;
+  createdAt?: Timestamp;
+}
+

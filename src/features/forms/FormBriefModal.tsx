@@ -11,7 +11,6 @@ import {
   Share2,
   X,
 } from 'lucide-react';
-import { subscribeFormPrivateFee } from '@/src/services/formBuilderService';
 import {
   enableLiveSheetShare,
   subscribeLiveSheetSecret,
@@ -31,8 +30,6 @@ interface FormBriefModalProps {
 }
 
 export function FormBriefModal({ form, ownerId, onClose }: FormBriefModalProps) {
-  const [fee, setFee] = useState(0);
-  const [feeLoaded, setFeeLoaded] = useState(false);
   const [shareSecret, setShareSecret] = useState<LiveSheetSecret | null>(null);
   const [secretLoaded, setSecretLoaded] = useState(false);
 
@@ -48,25 +45,11 @@ export function FormBriefModal({ form, ownerId, onClose }: FormBriefModalProps) 
   useEffect(() => {
     if (!formId || !shareTargetId) return;
 
-    setFee(0);
-    setFeeLoaded(false);
     setShareSecret(null);
     setSecretLoaded(false);
     setIsEdited(false);
     setCopied(false);
     setActionError(null);
-
-    const unsubFee = subscribeFormPrivateFee(
-      formId,
-      (nextFee) => {
-        setFee(nextFee);
-        setFeeLoaded(true);
-      },
-      () => {
-        setFee(0);
-        setFeeLoaded(true);
-      },
-    );
 
     const unsubSecret = subscribeLiveSheetSecret(shareTargetId, (nextSecret) => {
       setShareSecret(nextSecret);
@@ -74,7 +57,6 @@ export function FormBriefModal({ form, ownerId, onClose }: FormBriefModalProps) 
     });
 
     return () => {
-      unsubFee();
       unsubSecret();
     };
   }, [formId, shareTargetId]);
@@ -92,8 +74,8 @@ export function FormBriefModal({ form, ownerId, onClose }: FormBriefModalProps) 
 
   const briefData = useMemo(() => {
     if (!form) return null;
-    return extractFormBriefData({ form, fee, shareSecret });
-  }, [fee, form, shareSecret]);
+    return extractFormBriefData({ form, shareSecret });
+  }, [form, shareSecret]);
 
   useEffect(() => {
     if (briefData && !isEdited) {
@@ -103,7 +85,7 @@ export function FormBriefModal({ form, ownerId, onClose }: FormBriefModalProps) 
 
   if (!form || !briefData) return null;
 
-  const isLoading = !feeLoaded || !secretLoaded;
+  const isLoading = !secretLoaded;
   const canNativeShare =
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
@@ -212,7 +194,7 @@ export function FormBriefModal({ form, ownerId, onClose }: FormBriefModalProps) 
           ) : (
             <>
               {/* Extracted Summary */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
                   <p className="text-[11px] font-medium text-slate-500">
                     Hari/Tanggal
@@ -226,13 +208,6 @@ export function FormBriefModal({ form, ownerId, onClose }: FormBriefModalProps) 
                   <p className="text-[11px] font-medium text-slate-500">Kuota</p>
                   <p className="mt-0.5 text-xs font-semibold text-slate-900 font-mono tabular-nums truncate">
                     {briefData.quotaLabel}
-                  </p>
-                </div>
-
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200">
-                  <p className="text-[11px] font-medium text-slate-500">Fee</p>
-                  <p className="mt-0.5 text-xs font-semibold text-slate-900 font-mono tabular-nums truncate">
-                    {briefData.feeLabel}
                   </p>
                 </div>
 

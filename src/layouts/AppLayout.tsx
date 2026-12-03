@@ -11,6 +11,7 @@ import {
   Moon,
   Sun,
   UserCircle,
+  Wallet,
   X,
 } from 'lucide-react';
 import { NotificationBell } from '@/src/components/NotificationBell';
@@ -40,7 +41,8 @@ const NAV_ITEMS = [
   { to: '/forms', label: 'Formulir Saya', icon: FileText, end: false },
   { to: '/take-items', label: 'Item', icon: Layers, end: false },
   { to: '/submitted', label: 'Formulir Diisi', icon: ClipboardCheck, end: false },
-  { to: '/recap', label: 'Rekap & Payment', icon: ClipboardList, end: false },
+  { to: '/recap', label: 'Rekapitulasi', icon: ClipboardList, end: false },
+  { to: '/finance', label: 'Keuangan', icon: Wallet, end: false },
   { to: '/account', label: 'Akun', icon: UserCircle, end: false },
 ] as const;
 
