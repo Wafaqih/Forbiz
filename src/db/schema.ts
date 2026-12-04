@@ -253,6 +253,7 @@ export const forms = pgTable(
     currentVersion: integer('current_version').notNull().default(1),
     responseCount: integer('response_count').notNull().default(0),
     responseLimit: integer('response_limit'),
+    perUserResponseLimit: integer('per_user_response_limit'),
     takeItemListId: text('take_item_list_id'),
     takeItemListTitle: text('take_item_list_title'),
     batchGroupId: text('batch_group_id'),
@@ -346,6 +347,7 @@ export const formQuestions = pgTable(
 
 export interface FormTemplateSettingsSnapshot {
   responseLimit?: number | null;
+  perUserResponseLimit?: number | null;
   takeItemListId?: string | null;
   takeItemListTitle?: string | null;
   fee?: number;
@@ -519,6 +521,10 @@ export const recaps = pgTable(
     summaryData: jsonb('summary_data').notNull(),
     feeConfig: jsonb('fee_config'),
     paymentStatuses: jsonb('payment_statuses'),
+    isCompleted: boolean('is_completed').notNull().default(false),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    inFinance: boolean('in_finance').notNull().default(false),
+    inFinanceAt: timestamp('in_finance_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -544,6 +550,10 @@ export const recapShares = pgTable(
     status: text('status').notNull().default('pending'),
     feeConfig: jsonb('fee_config'),
     paymentStatuses: jsonb('payment_statuses'),
+    isCompleted: boolean('is_completed').notNull().default(false),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    inFinance: boolean('in_finance').notNull().default(false),
+    inFinanceAt: timestamp('in_finance_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -591,6 +601,25 @@ export const earningsLedger = pgTable(
     index('earnings_ledger_user_idx').on(table.userId),
     index('earnings_ledger_source_idx').on(table.sourceId),
   ],
+);
+
+export const personalPayments = pgTable(
+  'personal_payments',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    ownerName: text('owner_name').notNull().default(''),
+    title: text('title').notNull(),
+    category: text('category').notNull().default('bonus'),
+    note: text('note').notNull().default(''),
+    paymentMode: text('payment_mode').notNull().default('single'),
+    recipients: jsonb('recipients').notNull(),
+    isCompleted: boolean('is_completed').notNull().default(false),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('personal_payments_owner_idx').on(table.ownerId)],
 );
 
 export const maintenanceSettings = pgTable('maintenance_settings', {

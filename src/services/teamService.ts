@@ -55,12 +55,13 @@ export async function getPaymentInfo(uid: string): Promise<PaymentInfo | null> {
 export function subscribeMyPaymentInfo(
   uid: string,
   onData: (info: PaymentInfo | null) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   return createPollingSubscription(
     `payment-info:${uid}`,
     () => getPaymentInfo(uid),
     onData,
-    undefined,
+    onError,
     10000,
   );
 }
@@ -113,6 +114,7 @@ export async function deleteMyPaymentInfo(uid: string): Promise<void> {
 export function subscribeMyPaymentMethods(
   uid: string,
   onData: (methods: PaymentMethod[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   return createPollingSubscription(
     `payment-methods:${uid}`,
@@ -128,7 +130,7 @@ export function subscribeMyPaymentMethods(
       return items;
     },
     onData,
-    undefined,
+    onError,
     10000,
   );
 }
@@ -402,6 +404,7 @@ export async function acceptTeamInvite(
 export function subscribeSentTeamInvites(
   inviterId: string,
   onData: (invites: TeamInvite[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   return createPollingSubscription(
     [`team-invites:sent:${inviterId}`, 'team-invites:sent'],
@@ -417,7 +420,7 @@ export function subscribeSentTeamInvites(
       return items;
     },
     onData,
-    undefined,
+    onError,
     8000,
   );
 }
@@ -425,6 +428,7 @@ export function subscribeSentTeamInvites(
 export function subscribeIncomingTeamInvites(
   email: string,
   onData: (invites: TeamInvite[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   const normalized = email.trim().toLowerCase();
   return createPollingSubscription(
@@ -441,7 +445,7 @@ export function subscribeIncomingTeamInvites(
       return items;
     },
     onData,
-    undefined,
+    onError,
     8000,
   );
 }
@@ -449,6 +453,7 @@ export function subscribeIncomingTeamInvites(
 export function subscribeMyTeamConnections(
   inviterId: string,
   onData: (connections: TeamConnection[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   return createPollingSubscription(
     [`team-connections:owned:${inviterId}`, 'team-connections:owned'],
@@ -461,7 +466,7 @@ export function subscribeMyTeamConnections(
       return items;
     },
     onData,
-    undefined,
+    onError,
     8000,
   );
 }
@@ -469,6 +474,7 @@ export function subscribeMyTeamConnections(
 export function subscribeJoinedTeamConnections(
   memberId: string,
   onData: (connections: TeamConnection[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   return createPollingSubscription(
     [`team-connections:joined:${memberId}`, 'team-connections:joined'],
@@ -484,7 +490,7 @@ export function subscribeJoinedTeamConnections(
       return items;
     },
     onData,
-    undefined,
+    onError,
     8000,
   );
 }

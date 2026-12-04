@@ -1,4 +1,6 @@
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { withDbRetry } from './errors.ts';
@@ -117,9 +119,14 @@ function shouldUseDummyDb(): boolean {
   }
   const sqlHost = (process.env.SQL_HOST || '').trim();
   const sqlDbName = (process.env.SQL_DB_NAME || '').trim();
-  // Disconnect from legacy stopped Cloud SQL socket in AI Studio workspace.
-  if (!sqlHost || !sqlDbName || sqlHost.startsWith('/app/cloudsql/')) {
+  if (!sqlHost || !sqlDbName) {
     return true;
+  }
+  if (sqlHost.startsWith('/app/cloudsql/')) {
+    const rawPort = Number(process.env.SQL_PORT);
+    const sqlPort = Number.isInteger(rawPort) && rawPort > 0 ? rawPort : 5432;
+    const socketPath = path.join(sqlHost, `.s.PGSQL.${sqlPort}`);
+    return !fs.existsSync(socketPath);
   }
   return false;
 }

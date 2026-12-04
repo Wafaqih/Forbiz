@@ -36,6 +36,7 @@ import {
   isFormQuotaFull,
   submitFormResponse,
   submitRevisionResponse,
+  subscribeMyFormSubmissionCount,
   validateFileAgainstSettings,
 } from '@/src/services/submissionService';
 import { formatApprovalActionLabel } from '@/src/utils/approvement';
@@ -157,6 +158,8 @@ export function FormFillPage() {
   const [revisionChecking, setRevisionChecking] = useState(false);
   const hydratedRevisionIdRef = useRef<string | null>(null);
   const [mySocialAccounts, setMySocialAccounts] = useState<SocialAccount[]>([]);
+  const [mySubmissionCount, setMySubmissionCount] = useState<number | null>(null);
+  const [mySubmissionCountLoaded, setMySubmissionCountLoaded] = useState(false);
 
   const [targetState, setTargetState] = useState<MyFormTargetState | null>(null);
   const [targetLoaded, setTargetLoaded] = useState(false);
@@ -311,6 +314,24 @@ export function FormFillPage() {
     });
     return () => unsub();
   }, [form?.id, form?.isArchived, form?.status, form?.submissionTargetEnabled, profileUid]);
+
+  useEffect(() => {
+    const hasPerUserLimit =
+      typeof form?.perUserResponseLimit === 'number' &&
+      form.perUserResponseLimit >= 1;
+    if (!form?.id || !profileUid || !hasPerUserLimit || form.status !== 'Published' || form.isArchived) {
+      setMySubmissionCount(null);
+      setMySubmissionCountLoaded(!hasPerUserLimit || !profileUid);
+      return;
+    }
+
+    setMySubmissionCountLoaded(false);
+    const unsub = subscribeMyFormSubmissionCount(form.id, profileUid, (count) => {
+      setMySubmissionCount(count);
+      setMySubmissionCountLoaded(true);
+    });
+    return () => unsub();
+  }, [form?.id, form?.isArchived, form?.perUserResponseLimit, form?.status, profileUid]);
 
   useEffect(() => {
     if (submittedId) return;
@@ -709,6 +730,14 @@ export function FormFillPage() {
   ).length;
 
   const quotaFull = form ? isFormQuotaFull(form) : false;
+  const perUserQuotaFull = Boolean(
+    form &&
+      profile &&
+      typeof form.perUserResponseLimit === 'number' &&
+      form.perUserResponseLimit >= 1 &&
+      mySubmissionCount !== null &&
+      mySubmissionCount >= form.perUserResponseLimit,
+  );
   const scheduleState = form ? getFormScheduleState(form, nowMs) : 'open';
   const activeTarget = targetState?.activeTarget ?? null;
   const latestCompletedTarget = targetState?.latestCompletedTarget ?? null;
@@ -719,7 +748,8 @@ export function FormFillPage() {
       !form.isArchived &&
       !revisionTarget &&
       scheduleState === 'open' &&
-      !quotaFull,
+      !quotaFull &&
+      !perUserQuotaFull,
   );
 
   useEffect(() => {
@@ -991,6 +1021,7 @@ export function FormFillPage() {
           pendingFiles,
         });
         setSubmittedWasRevision(false);
+        setMySubmissionCount((prev) => (prev ?? 0) + 1);
         setSubmittedId(result.submissionId);
       }
     } catch (error) {
@@ -1021,6 +1052,12 @@ export function FormFillPage() {
     if (!revisionTarget) {
       if (isFormQuotaFull(form)) {
         setSubmitError('Kuota pengisian formulir sudah penuh.');
+        return;
+      }
+      if (perUserQuotaFull) {
+        setSubmitError(
+          `Anda telah mencapai batas maksimal pengisian (${form.perUserResponseLimit} kali) untuk formulir ini.`,
+        );
         return;
       }
 
@@ -1126,6 +1163,12 @@ export function FormFillPage() {
       <main className="max-w-2xl mx-auto px-4 py-8 sm:py-10">
         {loading ||
         (form?.submissionTargetEnabled && authStatus === 'loading') ||
+        (Boolean(profileUid) &&
+          typeof form?.perUserResponseLimit === 'number' &&
+          form.perUserResponseLimit >= 1 &&
+          !mySubmissionCountLoaded &&
+          !submittedId &&
+          !revisionTarget) ||
         (revisionChecking &&
           (form?.status === 'Closed' || Boolean(reviseSubmissionId))) ? (
           <div className="py-16 flex flex-col items-center justify-center gap-3">
@@ -1254,6 +1297,28 @@ export function FormFillPage() {
               pengisian.
             </p>
           </div>
+        ) : perUserQuotaFull && !submittedId && !revisionTarget ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
+            <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center mx-auto mb-3">
+              <Lock className="w-5 h-5" />
+            </div>
+            <h1 className="text-lg font-semibold text-slate-900">
+              Batas Pengisian Anda Tercapai
+            </h1>
+            <p className="mt-1.5 text-sm text-slate-600">
+              Anda telah mengisi <strong>{form.title}</strong> sebanyak{' '}
+              <span className="font-mono tabular-nums font-medium text-slate-900">
+                {mySubmissionCount}/{form.perUserResponseLimit}
+              </span>{' '}
+              kali (batas maksimal per responden).
+            </p>
+            <Link
+              to="/"
+              className="inline-block mt-6 px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg"
+            >
+              Kembali ke Dashboard
+            </Link>
+          </div>
         ) : isTargetGateApplicable && !profile && !submittedId ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
             <div className="w-10 h-10 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center mx-auto">
@@ -1358,7 +1423,7 @@ export function FormFillPage() {
               >
                 Lihat Jawaban Saya
               </Link>
-              {!submittedWasRevision && (
+              {!submittedWasRevision && !quotaFull && !perUserQuotaFull && (
                 <button
                   type="button"
                   onClick={handleResetForNewSubmission}
@@ -1368,6 +1433,11 @@ export function FormFillPage() {
                 </button>
               )}
             </div>
+            {!submittedWasRevision && perUserQuotaFull && (
+              <p className="text-xs text-slate-500">
+                Anda telah mencapai batas maksimal pengisian ({mySubmissionCount}/{form.perUserResponseLimit}) untuk formulir ini.
+              </p>
+            )}
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -1418,6 +1488,17 @@ export function FormFillPage() {
                         {' · '}
                         <span className="font-mono tabular-nums">
                           Kuota {form.responseCount}/{form.responseLimit}
+                        </span>
+                      </>
+                    )}
+                  {typeof form.perUserResponseLimit === 'number' &&
+                    form.perUserResponseLimit >= 1 && (
+                      <>
+                        {' · '}
+                        <span className="font-mono tabular-nums">
+                          {profile && mySubmissionCount !== null
+                            ? `Pengisian Anda ${mySubmissionCount}/${form.perUserResponseLimit}`
+                            : `Maks. ${form.perUserResponseLimit}x/responden`}
                         </span>
                       </>
                     )}

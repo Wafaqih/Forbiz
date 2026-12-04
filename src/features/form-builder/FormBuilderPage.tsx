@@ -24,6 +24,7 @@ import {
   X,
   Image as ImageIcon,
 } from 'lucide-react';
+import { QuotaSettingsModal } from '@/src/components/QuotaSettingsModal';
 import { FormVaultSettingsModal } from '@/src/components/SensitiveVaultModals';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import {
@@ -60,6 +61,7 @@ import {
   subscribeFormQuestions,
   updateFormApprovement,
   updateFormMetadata,
+  updateFormPerUserResponseLimit,
   updateFormResponseLimit,
   updateFormSchedule,
   updateFormSubmissionTargetConfig,
@@ -129,6 +131,10 @@ export function FormBuilderPage() {
   const [partnerTeams, setPartnerTeams] = useState<TeamConnection[]>([]);
   const [responseLimitEnabled, setResponseLimitEnabled] = useState(false);
   const [responseLimitInput, setResponseLimitInput] = useState('10');
+  const [perUserResponseLimitEnabled, setPerUserResponseLimitEnabled] =
+    useState(false);
+  const [perUserResponseLimitInput, setPerUserResponseLimitInput] =
+    useState('5');
   const [activeSettingModal, setActiveSettingModal] = useState<
     'quota' | 'item' | 'schedule' | 'approvement' | 'target' | 'vault' | null
   >(null);
@@ -165,9 +171,11 @@ export function FormBuilderPage() {
 
   const metaTimerRef = useRef<number | null>(null);
   const limitTimerRef = useRef<number | null>(null);
+  const perUserLimitTimerRef = useRef<number | null>(null);
   const questionTimersRef = useRef<Record<string, number>>({});
   const isLocalMetaDirtyRef = useRef(false);
   const isLocalLimitDirtyRef = useRef(false);
+  const isLocalPerUserLimitDirtyRef = useRef(false);
   const dirtyQuestionIdsRef = useRef<Set<string>>(new Set());
   const addQuestionLockRef = useRef(false);
 
@@ -183,6 +191,10 @@ export function FormBuilderPage() {
   responseLimitEnabledRef.current = responseLimitEnabled;
   const responseLimitInputRef = useRef(responseLimitInput);
   responseLimitInputRef.current = responseLimitInput;
+  const perUserResponseLimitEnabledRef = useRef(perUserResponseLimitEnabled);
+  perUserResponseLimitEnabledRef.current = perUserResponseLimitEnabled;
+  const perUserResponseLimitInputRef = useRef(perUserResponseLimitInput);
+  perUserResponseLimitInputRef.current = perUserResponseLimitInput;
 
   const descriptionTextAreaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -224,6 +236,15 @@ export function FormBuilderPage() {
           setResponseLimitInput(String(nextForm.responseLimit));
         }
       }
+      if (nextForm && !isLocalPerUserLimitDirtyRef.current) {
+        const hasPerUserLimit =
+          typeof nextForm.perUserResponseLimit === 'number' &&
+          nextForm.perUserResponseLimit >= 1;
+        setPerUserResponseLimitEnabled(hasPerUserLimit);
+        if (hasPerUserLimit) {
+          setPerUserResponseLimitInput(String(nextForm.perUserResponseLimit));
+        }
+      }
     });
 
     const unsubQuestions = subscribeFormQuestions(formId, (nextQuestions) => {
@@ -247,6 +268,7 @@ export function FormBuilderPage() {
       unsubQuestions();
       if (metaTimerRef.current) window.clearTimeout(metaTimerRef.current);
       if (limitTimerRef.current) window.clearTimeout(limitTimerRef.current);
+      if (perUserLimitTimerRef.current) window.clearTimeout(perUserLimitTimerRef.current);
       Object.values(questionTimersRef.current).forEach((t) => window.clearTimeout(t));
     };
   }, [formId, profileUid]);
@@ -696,6 +718,123 @@ export function FormBuilderPage() {
     }
   };
 
+  const handlePerUserLimitModeChange = async (enabled: boolean) => {
+    if (!formId || isClosed) return;
+    if (perUserLimitTimerRef.current) {
+      window.clearTimeout(perUserLimitTimerRef.current);
+      perUserLimitTimerRef.current = null;
+    }
+    const previousEnabled = perUserResponseLimitEnabledRef.current;
+    isLocalPerUserLimitDirtyRef.current = false;
+    perUserResponseLimitEnabledRef.current = enabled;
+    setPerUserResponseLimitEnabled(enabled);
+    setSaveState('saving');
+    setActionError(null);
+
+    try {
+      if (enabled) {
+        const parsed = Number.parseInt(perUserResponseLimitInputRef.current, 10);
+        const defaultLimit =
+          Number.isFinite(parsed) && parsed >= 1
+            ? Math.min(FORM_RESPONSE_LIMIT_MAX, parsed)
+            : 5;
+        perUserResponseLimitInputRef.current = String(defaultLimit);
+        setPerUserResponseLimitInput(String(defaultLimit));
+        await updateFormPerUserResponseLimit(formId, defaultLimit);
+      } else {
+        await updateFormPerUserResponseLimit(formId, null);
+      }
+      setSaveState('saved');
+    } catch (error) {
+      perUserResponseLimitEnabledRef.current = previousEnabled;
+      setPerUserResponseLimitEnabled(previousEnabled);
+      setSaveState('idle');
+      setActionError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal memperbarui batas pengisian per responden.',
+      );
+    }
+  };
+
+  const handlePerUserLimitValueChange = (raw: string) => {
+    const digitsOnly = raw.replace(/[^0-9]/g, '');
+    perUserResponseLimitInputRef.current = digitsOnly;
+    setPerUserResponseLimitInput(digitsOnly);
+    if (!formId || isClosed || !perUserResponseLimitEnabledRef.current) return;
+
+    const parsed = Number.parseInt(digitsOnly, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      isLocalPerUserLimitDirtyRef.current = true;
+      return;
+    }
+
+    const clamped = Math.min(FORM_RESPONSE_LIMIT_MAX, parsed);
+    isLocalPerUserLimitDirtyRef.current = true;
+    setSaveState('saving');
+    setActionError(null);
+
+    if (perUserLimitTimerRef.current) {
+      window.clearTimeout(perUserLimitTimerRef.current);
+    }
+
+    perUserLimitTimerRef.current = window.setTimeout(async () => {
+      try {
+        await updateFormPerUserResponseLimit(formId, clamped);
+        isLocalPerUserLimitDirtyRef.current = false;
+        setSaveState('saved');
+      } catch (error) {
+        isLocalPerUserLimitDirtyRef.current = false;
+        setSaveState('idle');
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : 'Gagal menyimpan batas pengisian per responden.',
+        );
+      }
+    }, 700);
+  };
+
+  const handlePerUserLimitBlur = async () => {
+    if (!formId || isClosed || !perUserResponseLimitEnabledRef.current) return;
+    const parsed = Number.parseInt(perUserResponseLimitInputRef.current, 10);
+    const clamped =
+      Number.isFinite(parsed) && parsed >= 1
+        ? Math.min(FORM_RESPONSE_LIMIT_MAX, parsed)
+        : 1;
+
+    if (String(clamped) !== perUserResponseLimitInputRef.current) {
+      perUserResponseLimitInputRef.current = String(clamped);
+      setPerUserResponseLimitInput(String(clamped));
+    }
+
+    if (perUserLimitTimerRef.current) {
+      window.clearTimeout(perUserLimitTimerRef.current);
+      perUserLimitTimerRef.current = null;
+    }
+
+    if (
+      isLocalPerUserLimitDirtyRef.current ||
+      clamped !== formRef.current?.perUserResponseLimit
+    ) {
+      setSaveState('saving');
+      setActionError(null);
+      try {
+        await updateFormPerUserResponseLimit(formId, clamped);
+        isLocalPerUserLimitDirtyRef.current = false;
+        setSaveState('saved');
+      } catch (error) {
+        isLocalPerUserLimitDirtyRef.current = false;
+        setSaveState('idle');
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : 'Gagal menyimpan batas pengisian per responden.',
+        );
+      }
+    }
+  };
+
   const flushPendingSaves = useCallback(async () => {
     if (!formId || isClosed) return;
 
@@ -707,6 +846,11 @@ export function FormBuilderPage() {
     if (limitTimerRef.current) {
       window.clearTimeout(limitTimerRef.current);
       limitTimerRef.current = null;
+    }
+
+    if (perUserLimitTimerRef.current) {
+      window.clearTimeout(perUserLimitTimerRef.current);
+      perUserLimitTimerRef.current = null;
     }
 
     const pendingQuestionIds = Array.from(dirtyQuestionIdsRef.current);
@@ -742,6 +886,20 @@ export function FormBuilderPage() {
       saveTasks.push(
         updateFormResponseLimit(formId, nextLimit).then(() => {
           isLocalLimitDirtyRef.current = false;
+        }),
+      );
+    }
+
+    if (isLocalPerUserLimitDirtyRef.current) {
+      const parsed = Number.parseInt(perUserResponseLimitInputRef.current, 10);
+      const nextPerUserLimit = perUserResponseLimitEnabledRef.current
+        ? Number.isFinite(parsed) && parsed >= 1
+          ? Math.min(FORM_RESPONSE_LIMIT_MAX, parsed)
+          : 1
+        : null;
+      saveTasks.push(
+        updateFormPerUserResponseLimit(formId, nextPerUserLimit).then(() => {
+          isLocalPerUserLimitDirtyRef.current = false;
         }),
       );
     }
@@ -1358,6 +1516,18 @@ export function FormBuilderPage() {
           {(() => {
             const hasLimit =
               typeof form.responseLimit === 'number' && form.responseLimit >= 1;
+            const hasPerUserLimit =
+              typeof form.perUserResponseLimit === 'number' &&
+              form.perUserResponseLimit >= 1;
+            const hasAnyQuota = hasLimit || hasPerUserLimit;
+            const quotaTooltipParts = [
+              hasLimit
+                ? `Kuota total: ${form.responseCount}/${form.responseLimit}`
+                : null,
+              hasPerUserLimit
+                ? `Maks. ${form.perUserResponseLimit}x per responden`
+                : null,
+            ].filter(Boolean);
             const hasItem = Boolean(form.takeItemListId);
             const hasSchedule = Boolean(
               form.submissionOpenAt || form.submissionCloseAt,
@@ -1373,24 +1543,28 @@ export function FormBuilderPage() {
                   onClick={() => setActiveSettingModal('quota')}
                   aria-label="Kuota pengisian"
                   title={
-                    hasLimit
-                      ? `Kuota pengisian: ${form.responseCount}/${form.responseLimit}`
+                    quotaTooltipParts.length > 0
+                      ? quotaTooltipParts.join(' · ')
                       : 'Kuota pengisian'
                   }
                   className={
-                    hasLimit
+                    hasAnyQuota
                       ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer'
                       : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-lg transition-colors cursor-pointer'
                   }
                 >
                   <Users
                     className={`w-4 h-4 shrink-0 ${
-                      hasLimit ? 'text-brand-600' : ''
+                      hasAnyQuota ? 'text-brand-600' : ''
                     }`}
                   />
-                  {hasLimit && (
+                  {hasAnyQuota && (
                     <span className="font-mono tabular-nums">
-                      {form.responseCount}/{form.responseLimit}
+                      {hasLimit && hasPerUserLimit
+                        ? `${form.responseCount}/${form.responseLimit} · ${form.perUserResponseLimit}/user`
+                        : hasLimit
+                          ? `${form.responseCount}/${form.responseLimit}`
+                          : `Maks ${form.perUserResponseLimit}/user`}
                     </span>
                   )}
                 </button>
@@ -1796,85 +1970,38 @@ export function FormBuilderPage() {
 
       {/* Form Settings Modals (Quota, Item) */}
       {activeSettingModal === 'quota' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
-          <div
-            className="fixed inset-0"
-            onClick={() => setActiveSettingModal(null)}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Kuota Pengisian
-                </h2>
-                <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                  {typeof form.responseLimit === 'number' && form.responseLimit >= 1
-                    ? `${form.responseCount}/${form.responseLimit} terisi`
-                    : `${form.responseCount} terisi · Tanpa batas`}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveSettingModal(null)}
-                aria-label="Tutup kuota pengisian"
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <select
-                disabled={isClosed || actionBusy}
-                value={responseLimitEnabled ? 'limited' : 'unlimited'}
-                aria-label="Mode kuota pengisian"
-                onChange={(e) =>
-                  void handleLimitModeChange(e.target.value === 'limited')
-                }
-                className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-brand-600 cursor-pointer disabled:opacity-70"
-              >
-                <option value="unlimited" disabled={!allowUnlimitedResponses}>
-                  Tanpa batas
-                  {!allowUnlimitedResponses ? ' (PIC / Kreator / Agensi Pass)' : ''}
-                </option>
-                <option value="limited">Batasi kuota pengisian</option>
-              </select>
-
-              {responseLimitEnabled && (
-                <div>
-                  <input
-                    type="number"
-                    min={1}
-                    max={maxAllowedResponses}
-                    disabled={isClosed || actionBusy}
-                    value={responseLimitInput}
-                    aria-label="Maksimal pengisian"
-                    placeholder="Maksimal pengisian"
-                    onChange={(e) => handleLimitValueChange(e.target.value)}
-                    onBlur={() => void handleLimitBlur()}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-brand-600 disabled:opacity-70"
-                  />
-                  {maxAllowedResponses < 100000 && (
-                    <p className="mt-1.5 text-[11px] text-slate-500">
-                      Maks. {maxAllowedResponses.toLocaleString('id-ID')} respons untuk paket saat ini.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end pt-1">
-              <button
-                type="button"
-                onClick={() => setActiveSettingModal(null)}
-                className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 cursor-pointer"
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
+        <QuotaSettingsModal
+          onClose={() => {
+            void handleLimitBlur();
+            void handlePerUserLimitBlur();
+            setActiveSettingModal(null);
+          }}
+          disabled={isClosed || actionBusy}
+          disabledReason={
+            isArchived
+              ? 'Formulir sedang berada di Arsip sehingga kuota pengisian tidak dapat diubah.'
+              : isClosed
+                ? 'Formulir berstatus Closed sehingga kuota pengisian tidak dapat diubah.'
+                : undefined
+          }
+          saveState={saveState}
+          responseCount={form.responseCount}
+          responseLimitEnabled={responseLimitEnabled}
+          responseLimitInput={responseLimitInput}
+          allowUnlimitedResponses={allowUnlimitedResponses}
+          maxAllowedResponses={maxAllowedResponses}
+          onLimitModeChange={(enabled) => void handleLimitModeChange(enabled)}
+          onLimitValueChange={handleLimitValueChange}
+          onLimitBlur={() => void handleLimitBlur()}
+          perUserResponseLimitEnabled={perUserResponseLimitEnabled}
+          perUserResponseLimitInput={perUserResponseLimitInput}
+          maxPerUserResponses={FORM_RESPONSE_LIMIT_MAX}
+          onPerUserLimitModeChange={(enabled) =>
+            void handlePerUserLimitModeChange(enabled)
+          }
+          onPerUserLimitValueChange={handlePerUserLimitValueChange}
+          onPerUserLimitBlur={() => void handlePerUserLimitBlur()}
+        />
       )}
 
       {activeSettingModal === 'item' && (

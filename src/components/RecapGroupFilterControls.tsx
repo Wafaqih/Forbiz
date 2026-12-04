@@ -291,6 +291,7 @@ interface RecapGroupFilterControlsProps {
   formOptions: RecapFilterOption[];
   hasActiveFilter: boolean;
   filterLabel?: string;
+  showTabLabels?: boolean;
 }
 
 function toggleChecklistSelection(
@@ -329,6 +330,7 @@ export function RecapGroupFilterControls({
   formOptions,
   hasActiveFilter,
   filterLabel,
+  showTabLabels = false,
 }: RecapGroupFilterControlsProps) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
@@ -431,11 +433,11 @@ export function RecapGroupFilterControls({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {/* Icon-Only Group Tab Select */}
+      {/* Group Tab Select */}
       <div
         role="tablist"
         aria-label="Kelompokkan berdasarkan"
-        className="inline-flex items-center p-1 bg-slate-100 border border-slate-200 rounded-lg"
+        className="inline-flex items-center p-1 bg-slate-100 border border-slate-200 rounded-xl max-w-full overflow-x-auto"
       >
         {GROUP_TABS.map((tab) => {
           const Icon = tab.icon;
@@ -449,13 +451,18 @@ export function RecapGroupFilterControls({
               aria-label={tab.label}
               title={tab.label}
               onClick={() => onChangeGroupBy(tab.value)}
-              className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+              className={`inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 rounded-lg ${
+                showTabLabels
+                  ? 'px-2.5 min-h-10 sm:min-h-8 text-xs font-medium'
+                  : 'min-w-10 min-h-10 sm:min-w-8 sm:min-h-8 p-1.5'
+              } ${
                 active
-                  ? 'bg-white text-brand-600 shadow-xs'
-                  : 'text-slate-500 hover:text-slate-800'
+                  ? 'bg-white text-brand-700 shadow-xs font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Icon className="w-4 h-4" />
+              <Icon className="w-4 h-4 shrink-0" />
+              {showTabLabels && <span>{tab.label}</span>}
             </button>
           );
         })}
@@ -468,13 +475,18 @@ export function RecapGroupFilterControls({
             aria-label="Status Review & Approval"
             title="Status Review & Approval"
             onClick={() => onChangeGroupBy('__approvalStatus__')}
-            className={`p-1.5 rounded-md transition-colors cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 rounded-lg ${
+              showTabLabels
+                ? 'px-2.5 min-h-10 sm:min-h-8 text-xs font-medium'
+                : 'min-w-10 min-h-10 sm:min-w-8 sm:min-h-8 p-1.5'
+            } ${
               activeGroupBy === '__approvalStatus__'
-                ? 'bg-white text-brand-600 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
+                ? 'bg-white text-brand-700 shadow-xs font-semibold'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <CheckSquare className="w-4 h-4" />
+            <CheckSquare className="w-4 h-4 shrink-0" />
+            {showTabLabels && <span>Approval</span>}
           </button>
         )}
       </div>
@@ -487,9 +499,9 @@ export function RecapGroupFilterControls({
             aria-expanded={dropdownOpen}
             aria-haspopup="listbox"
             onClick={() => setDropdownOpen((prev) => !prev)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors flex items-center gap-2 cursor-pointer max-w-[240px] ${
+            className={`px-3 min-h-10 sm:min-h-9 text-xs font-medium rounded-xl border transition-colors flex items-center gap-2 cursor-pointer max-w-[240px] ${
               hasActiveFilter
-                ? 'border-brand-300 bg-brand-50/50 text-brand-700 hover:bg-brand-50'
+                ? 'border-brand-300 bg-brand-50/60 text-brand-700 hover:bg-brand-50'
                 : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-white'
             }`}
           >

@@ -110,6 +110,7 @@ export interface FormSummary {
   currentVersion: number;
   responseCount: number;
   responseLimit?: number | null;
+  perUserResponseLimit?: number | null;
   createdAt: Timestamp;
   updatedAt: Timestamp;
   publishedAt?: Timestamp;
@@ -304,6 +305,7 @@ export interface FormTemplateQuestionSnapshot {
 
 export interface FormTemplateSettingsSnapshot {
   responseLimit?: number | null;
+  perUserResponseLimit?: number | null;
   takeItemListId?: string | null;
   takeItemListTitle?: string | null;
   fee?: number;

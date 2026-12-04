@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
   Clock,
   Download,
   Eye,
@@ -96,7 +105,18 @@ export function FormVaultSettingsModal({
   onClose,
   onUpdated,
 }: FormVaultSettingsModalProps) {
-  const [tab, setTab] = useState<'password' | 'reset' | 'logs'>(initialTab);
+  const titleId = useId();
+  const descId = useId();
+  const passwordFormId = useId();
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const [tab, setTab] = useState<'password' | 'logs'>(
+    initialTab === 'logs' ? 'logs' : 'password',
+  );
+  const [forgotMode, setForgotMode] = useState(initialTab === 'reset');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -112,7 +132,8 @@ export function FormVaultSettingsModal({
 
   useEffect(() => {
     if (!open) return;
-    setTab(readOnly ? 'logs' : initialTab);
+    setTab(readOnly || initialTab === 'logs' ? 'logs' : 'password');
+    setForgotMode(!readOnly && hasVaultPassword && initialTab === 'reset');
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
@@ -120,7 +141,28 @@ export function FormVaultSettingsModal({
     setShowPasswords(false);
     setError(null);
     setSuccessMsg(null);
-  }, [initialTab, open, readOnly]);
+  }, [hasVaultPassword, initialTab, open, readOnly]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
+      }
+    };
+  }, [open]);
 
   const loadLogs = useCallback(async () => {
     if (!formId) return;
@@ -146,12 +188,22 @@ export function FormVaultSettingsModal({
 
   if (!open) return null;
 
-  const handleSavePassword = async (e: FormEvent) => {
+  const isResetFlow = hasVaultPassword && forgotMode;
+
+  const handleSubmitPasswordForm = async (e: FormEvent) => {
     e.preventDefault();
     if (readOnly || saving) return;
     setError(null);
     setSuccessMsg(null);
 
+    if (isResetFlow && !confirmEmail.trim()) {
+      setError('Masukkan email pemilik akun untuk konfirmasi reset.');
+      return;
+    }
+    if (!isResetFlow && hasVaultPassword && !currentPassword) {
+      setError('Masukkan password brankas saat ini.');
+      return;
+    }
     if (newPassword.length < 8) {
       setError('Password brankas minimal 8 karakter.');
       return;
@@ -160,196 +212,259 @@ export function FormVaultSettingsModal({
       setError('Konfirmasi password tidak cocok.');
       return;
     }
-    if (hasVaultPassword && !currentPassword) {
-      setError('Masukkan password brankas saat ini.');
-      return;
-    }
 
     setSaving(true);
     try {
-      await setFormSensitiveVaultPassword(formId, {
-        newPassword,
-        ...(hasVaultPassword ? { currentPassword } : {}),
-      });
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      setSuccessMsg(
-        hasVaultPassword
-          ? 'Password brankas berhasil diperbarui.'
-          : 'Password brankas berhasil diatur.',
-      );
+      if (isResetFlow) {
+        await resetFormSensitiveVaultPassword(formId, {
+          newPassword,
+          confirmEmail: confirmEmail.trim(),
+        });
+        setConfirmEmail('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setForgotMode(false);
+        setSuccessMsg(
+          'Password brankas berhasil direset. Semua file sensitif tetap dapat dibuka dengan password baru.',
+        );
+      } else {
+        await setFormSensitiveVaultPassword(formId, {
+          newPassword,
+          ...(hasVaultPassword ? { currentPassword } : {}),
+        });
+        setCurrentPassword('');
+        setNewPassword('');
+        setConfirmPassword('');
+        setSuccessMsg(
+          hasVaultPassword
+            ? 'Password brankas berhasil diperbarui.'
+            : 'Password brankas berhasil diatur.',
+        );
+      }
       onUpdated?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menyimpan password brankas.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isResetFlow
+            ? 'Gagal mereset password brankas.'
+            : 'Gagal menyimpan password brankas.',
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  const handleResetPassword = async (e: FormEvent) => {
-    e.preventDefault();
-    if (readOnly || saving) return;
+  const switchTab = (nextTab: 'password' | 'logs') => {
+    setTab(nextTab);
     setError(null);
     setSuccessMsg(null);
+  };
 
-    if (!confirmEmail.trim()) {
-      setError('Masukkan email pemilik akun untuk konfirmasi reset.');
-      return;
-    }
-    if (newPassword.length < 8) {
-      setError('Password baru minimal 8 karakter.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError('Konfirmasi password baru tidak cocok.');
-      return;
-    }
-
-    setSaving(true);
-    try {
-      await resetFormSensitiveVaultPassword(formId, {
-        newPassword,
-        confirmEmail: confirmEmail.trim(),
-      });
-      setNewPassword('');
-      setConfirmPassword('');
-      setConfirmEmail('');
-      setSuccessMsg(
-        'Password brankas berhasil direset. Semua sensitif content lama tetap dapat diakses dengan password baru.',
-      );
-      onUpdated?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal mereset password brankas.');
-    } finally {
-      setSaving(false);
-    }
+  const toggleForgotMode = (nextForgot: boolean) => {
+    setForgotMode(nextForgot);
+    setError(null);
+    setSuccessMsg(null);
+    setCurrentPassword('');
+    setConfirmEmail('');
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="vault-settings-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45"
-    >
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[1px]">
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-lg max-h-[88vh] bg-white border border-slate-200 rounded-2xl shadow-xl flex flex-col overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-slate-900">
-              <ShieldCheck className="w-5 h-5 text-brand-600 shrink-0" />
-              <h2 id="vault-settings-title" className="text-base font-bold truncate">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        tabIndex={-1}
+        className="relative z-10 w-full sm:max-w-lg max-h-[92vh] bg-white border border-slate-200 rounded-t-[20px] sm:rounded-[20px] shadow-[0_16px_48px_rgba(20,35,65,0.16)] flex flex-col overflow-hidden focus:outline-none"
+      >
+        {/* Header */}
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2
+                id={titleId}
+                className="text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate"
+              >
                 Brankas Sensitif Content
               </h2>
+              <p id={descId} className="mt-0.5 text-xs text-slate-500 truncate">
+                {formTitle}
+              </p>
             </div>
-            <p className="mt-0.5 text-xs text-slate-500 truncate">{formTitle}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup pengaturan brankas"
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+            className="min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="px-6 border-b border-slate-200 flex items-center gap-1 bg-slate-50/70">
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => {
-                setTab('password');
-                setError(null);
-                setSuccessMsg(null);
-              }}
-              className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
-                tab === 'password'
-                  ? 'border-brand-600 text-brand-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
+        {/* Segmented Tab Switcher (hidden in read-only where only Log Akses applies) */}
+        {!readOnly && (
+          <div className="px-5 sm:px-6 pt-4 pb-1 shrink-0">
+            <div
+              role="tablist"
+              aria-label="Menu pengaturan brankas"
+              className="grid grid-cols-2 gap-1 p-1 bg-slate-100 border border-slate-200/80 rounded-xl"
             >
-              {hasVaultPassword ? 'Ubah Password' : 'Atur Password'}
-            </button>
-          )}
-          {!readOnly && hasVaultPassword && (
-            <button
-              type="button"
-              onClick={() => {
-                setTab('reset');
-                setError(null);
-                setSuccessMsg(null);
-              }}
-              className={`px-3 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
-                tab === 'reset'
-                  ? 'border-brand-600 text-brand-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Lupa / Reset Password
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setTab('logs');
-              setError(null);
-              setSuccessMsg(null);
-            }}
-            className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
-              tab === 'logs'
-                ? 'border-brand-600 text-brand-700'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <History className="w-3.5 h-3.5" />
-            Log Akses
-          </button>
-        </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'password'}
+                onClick={() => switchTab('password')}
+                className={`min-h-9 px-3 py-1.5 text-xs sm:text-sm rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                  tab === 'password'
+                    ? 'bg-white text-slate-900 font-semibold shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 font-medium'
+                }`}
+              >
+                {hasVaultPassword ? 'Password' : 'Atur Password'}
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'logs'}
+                onClick={() => switchTab('logs')}
+                className={`min-h-9 px-3 py-1.5 text-xs sm:text-sm rounded-lg transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                  tab === 'logs'
+                    ? 'bg-white text-slate-900 font-semibold shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900 font-medium'
+                }`}
+              >
+                <History className="w-3.5 h-3.5 shrink-0" />
+                <span>Log Akses</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Body */}
-        <div className="p-6 overflow-y-auto space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-5 space-y-4">
           {tab === 'password' && !readOnly && (
-            <form onSubmit={(e) => void handleSavePassword(e)} className="space-y-4">
-              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 space-y-1">
-                <p className="font-semibold text-slate-800">
-                  {hasVaultPassword
-                    ? 'Brankas sudah terlindungi password.'
-                    : 'Password Brankas belum diatur.'}
-                </p>
-                <p>
-                  Sensitif content dienkripsi AES-256-GCM sebelum disimpan dan hanya dapat dilihat oleh pemilik formulir setelah membuka brankas (sesi 15 menit di memori).
-                </p>
-              </div>
+            <form
+              id={passwordFormId}
+              onSubmit={(e) => void handleSubmitPasswordForm(e)}
+              className="space-y-4"
+            >
+              {isResetFlow ? (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
+                  <p className="font-semibold flex items-center gap-1.5">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Pemulihan Password Brankas</span>
+                  </p>
+                  <p className="leading-relaxed">
+                    File responden tetap tersimpan aman dan bisa dibuka dengan password baru. Konfirmasikan email pemilik akun ({ownerEmail}) untuk melanjutkan.
+                  </p>
+                </div>
+              ) : (
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 space-y-1">
+                  <p className="font-semibold text-slate-800 flex items-center gap-1.5">
+                    {hasVaultPassword ? (
+                      <>
+                        <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Brankas sudah terlindungi password.</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="w-4 h-4 text-amber-600 shrink-0" />
+                        <span>Password Brankas belum diatur.</span>
+                      </>
+                    )}
+                  </p>
+                  <p className="leading-relaxed">
+                    File sensitif dienkripsi sebelum disimpan dan hanya dapat dibuka oleh pemilik formulir selama sesi aktif 15 menit.
+                  </p>
+                </div>
+              )}
 
               {hasVaultPassword && (
-                <div>
-                  <label
-                    htmlFor="vault-current-pw"
-                    className="block text-xs font-medium text-slate-700 mb-1"
-                  >
-                    Password Brankas Saat Ini
-                  </label>
-                  <input
-                    id="vault-current-pw"
-                    type={showPasswords ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    required
-                    disabled={saving}
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    placeholder="Masukkan password brankas saat ini"
-                    className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
-                  />
-                </div>
+                isResetFlow ? (
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="vault-reset-email"
+                        className="block text-xs sm:text-sm font-semibold text-slate-800"
+                      >
+                        Email Pemilik Akun
+                      </label>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => toggleForgotMode(false)}
+                        className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      >
+                        Gunakan password lama
+                      </button>
+                    </div>
+                    <input
+                      id="vault-reset-email"
+                      type="email"
+                      required
+                      disabled={saving}
+                      value={confirmEmail}
+                      onChange={(e) => setConfirmEmail(e.target.value)}
+                      placeholder={ownerEmail || 'nama@email.com'}
+                      className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-shadow disabled:bg-slate-50 disabled:text-slate-500"
+                    />
+                  </div>
+                ) : (
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="vault-current-pw"
+                        className="block text-xs sm:text-sm font-semibold text-slate-800"
+                      >
+                        Password Brankas Saat Ini
+                      </label>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => toggleForgotMode(true)}
+                        className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                      >
+                        Lupa password?
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <input
+                        id="vault-current-pw"
+                        type={showPasswords ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        disabled={saving}
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        placeholder="Masukkan password brankas saat ini"
+                        className="w-full pr-11 px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-shadow disabled:bg-slate-50 disabled:text-slate-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPasswords((v) => !v)}
+                        aria-label={showPasswords ? 'Sembunyikan password' : 'Tampilkan password'}
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                      >
+                        {showPasswords ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+                )
               )}
 
               <div>
                 <label
                   htmlFor="vault-new-pw"
-                  className="block text-xs font-medium text-slate-700 mb-1"
+                  className="block text-xs sm:text-sm font-semibold text-slate-800 mb-1.5"
                 >
                   {hasVaultPassword ? 'Password Brankas Baru' : 'Password Brankas'}
                 </label>
@@ -365,228 +480,140 @@ export function FormVaultSettingsModal({
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
                     placeholder="Minimal 8 karakter"
-                    className="w-full pr-10 px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                    className="w-full pr-11 px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-shadow disabled:bg-slate-50 disabled:text-slate-500"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPasswords((v) => !v)}
                     aria-label={showPasswords ? 'Sembunyikan password' : 'Tampilkan password'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                  >
+                    {showPasswords ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="mt-1.5 text-xs text-slate-500">
+                  Gunakan kombinasi minimal 8 karakter yang sulit ditebak.
+                </p>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="vault-confirm-pw"
+                  className="block text-xs sm:text-sm font-semibold text-slate-800 mb-1.5"
+                >
+                  Konfirmasi Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="vault-confirm-pw"
+                    type={showPasswords ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    disabled={saving}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Ulangi password brankas"
+                    className="w-full pr-11 px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-shadow disabled:bg-slate-50 disabled:text-slate-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPasswords((v) => !v)}
+                    aria-label={showPasswords ? 'Sembunyikan password' : 'Tampilkan password'}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
                   >
                     {showPasswords ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="vault-confirm-pw"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Konfirmasi Password
-                </label>
-                <input
-                  id="vault-confirm-pw"
-                  type={showPasswords ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  maxLength={128}
-                  disabled={saving}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Ulangi password brankas"
-                  className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
-                />
-              </div>
-
               {error && (
-                <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-                  {error}
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{error}</span>
                 </div>
               )}
               {successMsg && (
-                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-                  {successMsg}
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span>{successMsg}</span>
                 </div>
               )}
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg cursor-pointer"
-                >
-                  {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Simpan Password
-                </button>
-              </div>
-            </form>
-          )}
-
-          {tab === 'reset' && !readOnly && hasVaultPassword && (
-            <form onSubmit={(e) => void handleResetPassword(e)} className="space-y-4">
-              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
-                <p className="font-semibold">Reset Password Brankas</p>
-                <p>
-                  File responden yang sudah diunggah tetap tersimpan aman dan tetap bisa dibuka dengan password baru. Konfirmasikan email pemilik akun ({ownerEmail}) untuk melanjutkan.
-                </p>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="vault-reset-email"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Email Pemilik Akun
-                </label>
-                <input
-                  id="vault-reset-email"
-                  type="email"
-                  required
-                  disabled={saving}
-                  value={confirmEmail}
-                  onChange={(e) => setConfirmEmail(e.target.value)}
-                  placeholder={ownerEmail || 'nama@email.com'}
-                  className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="vault-reset-new-pw"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Password Brankas Baru
-                </label>
-                <input
-                  id="vault-reset-new-pw"
-                  type={showPasswords ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  maxLength={128}
-                  disabled={saving}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Minimal 8 karakter"
-                  className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="vault-reset-confirm-pw"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Konfirmasi Password Baru
-                </label>
-                <input
-                  id="vault-reset-confirm-pw"
-                  type={showPasswords ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  maxLength={128}
-                  disabled={saving}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Ulangi password baru"
-                  className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
-                />
-              </div>
-
-              <label className="inline-flex items-center gap-2 text-xs text-slate-600 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={showPasswords}
-                  onChange={(e) => setShowPasswords(e.target.checked)}
-                  className="rounded border-slate-300 text-brand-600 focus:ring-brand-600"
-                />
-                Tampilkan password
-              </label>
-
-              {error && (
-                <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-                  {error}
-                </div>
-              )}
-              {successMsg && (
-                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-                  {successMsg}
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
-                >
-                  Tutup
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-60 rounded-lg cursor-pointer"
-                >
-                  {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Reset Password
-                </button>
-              </div>
             </form>
           )}
 
           {tab === 'logs' && (
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs text-slate-600">
-                  Mencatat aktivitas pembukaan sensitif content dan perubahan password brankas.
+              {readOnly && (
+                <div className="flex items-start gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                  <Lock className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                  <span>
+                    Formulir berada di Arsip sehingga hanya riwayat akses yang dapat dilihat.
+                  </span>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Riwayat pembukaan file sensitif dan perubahan password brankas.
                 </p>
                 <button
                   type="button"
                   disabled={logsLoading}
                   onClick={() => void loadLogs()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer shrink-0"
+                  className="min-h-9 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-xl transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${logsLoading ? 'animate-spin' : ''}`} />
-                  Muat Ulang
+                  <span>Muat Ulang</span>
                 </button>
               </div>
 
               {logsError ? (
-                <div role="alert" className="p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-                  {logsError}
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{logsError}</span>
                 </div>
               ) : logsLoading ? (
-                <div className="py-10 flex items-center justify-center gap-2 text-xs text-slate-500">
-                  <Loader2 className="w-4 h-4 animate-spin text-brand-600" />
-                  <span>Memuat log akses...</span>
+                <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 overflow-hidden">
+                  {Array.from({ length: 3 }).map((_, idx) => (
+                    <div key={idx} className="p-3.5 bg-white space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="h-5 w-28 bg-slate-100 rounded animate-pulse" />
+                        <div className="h-4 w-32 bg-slate-100 rounded animate-pulse" />
+                      </div>
+                      <div className="h-3.5 w-48 bg-slate-100 rounded animate-pulse" />
+                    </div>
+                  ))}
                 </div>
               ) : logs.length === 0 ? (
-                <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl">
-                  Belum ada aktivitas akses sensitif content yang tercatat.
+                <div className="py-10 px-4 text-center border border-dashed border-slate-200 rounded-xl space-y-1">
+                  <p className="text-sm font-medium text-slate-800">
+                    Belum ada log akses
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Aktivitas pembukaan file sensitif dan perubahan password akan tercatat di sini.
+                  </p>
                 </div>
               ) : (
                 <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
                   {logs.map((item) => {
                     const meta = LOG_ACTION_LABELS[item.action] ?? LOG_ACTION_LABELS.view;
                     return (
-                      <div key={item.id} className="p-3 bg-white space-y-1">
+                      <div key={item.id} className="p-3.5 bg-white space-y-1.5">
                         <div className="flex items-center justify-between gap-2 flex-wrap">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium border rounded-md ${meta.badgeClass}`}
+                            className={`inline-flex items-center px-2 py-0.5 text-xs font-medium border rounded-lg ${meta.badgeClass}`}
                           >
                             {meta.label}
                           </span>
-                          <span className="text-[11px] text-slate-500 font-mono tabular-nums">
+                          <span className="text-xs text-slate-500 font-mono tabular-nums">
                             {formatIndonesianDateTime(
                               fromMillis(Date.parse(item.createdAt) || Date.now()),
                             )}
@@ -597,7 +624,7 @@ export function FormVaultSettingsModal({
                             File: {item.fileName}
                           </p>
                         )}
-                        <p className="text-[11px] text-slate-500 truncate">
+                        <p className="text-xs text-slate-500 truncate">
                           {item.actorEmail || item.actorUid}
                           {item.ipAddress ? ` · IP ${item.ipAddress}` : ''}
                         </p>
@@ -607,6 +634,39 @@ export function FormVaultSettingsModal({
                 </div>
               )}
             </div>
+          )}
+        </div>
+
+        {/* Consistent Pinned Footer */}
+        <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 shrink-0">
+          {tab === 'logs' || readOnly ? (
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full sm:w-auto min-h-11 sm:min-h-10 px-5 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            >
+              Selesai
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={onClose}
+                className="w-full sm:w-auto min-h-11 sm:min-h-10 px-5 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                form={passwordFormId}
+                disabled={saving}
+                className="w-full sm:w-auto min-h-11 sm:min-h-10 inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+              >
+                {saving && <Loader2 className="w-4 h-4 animate-spin shrink-0" />}
+                <span>{isResetFlow ? 'Reset Password' : 'Simpan Password'}</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -637,6 +697,15 @@ export function VaultUnlockModal({
   onUnlocked,
   onClose,
 }: VaultUnlockModalProps) {
+  const titleId = useId();
+  const descId = useId();
+  const unlockFormId = useId();
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
@@ -649,6 +718,31 @@ export function VaultUnlockModal({
       setError(null);
     }
   }, [open, formId]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    if (hasVaultPassword) {
+      passwordInputRef.current?.focus();
+    } else {
+      dialogRef.current?.focus();
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
+      }
+    };
+  }, [hasVaultPassword, open]);
 
   if (!open) return null;
 
@@ -671,152 +765,166 @@ export function VaultUnlockModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="vault-unlock-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45"
-    >
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[1px]">
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-sm bg-white border border-slate-200 rounded-2xl shadow-xl p-6 space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
-              <KeyRound className="w-4 h-4" />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={descId}
+        tabIndex={-1}
+        className="relative z-10 w-full sm:max-w-md max-h-[92vh] bg-white border border-slate-200 rounded-t-[20px] sm:rounded-[20px] shadow-[0_16px_48px_rgba(20,35,65,0.16)] flex flex-col overflow-hidden focus:outline-none"
+      >
+        {/* Header */}
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+              <KeyRound className="w-5 h-5" />
             </div>
-            <div>
-              <h2 id="vault-unlock-title" className="text-base font-bold text-slate-900">
+            <div className="min-w-0">
+              <h2
+                id={titleId}
+                className="text-base sm:text-lg font-bold tracking-tight text-slate-900 truncate"
+              >
                 Buka Brankas Sensitif Content
               </h2>
-              <p className="text-xs text-slate-500 truncate max-w-[210px]">{formTitle}</p>
+              <p id={descId} className="mt-0.5 text-xs text-slate-500 truncate">
+                {formTitle}
+              </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup dialog brankas"
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+            className="min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {!hasVaultPassword ? (
-          <div className="space-y-4">
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Password Brankas untuk formulir ini belum diatur. Atur password terlebih dahulu untuk membuka sensitif content.
-            </p>
-            <div className="flex items-center justify-end gap-2">
+        {/* Body */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 sm:px-6 py-5">
+          {!hasVaultPassword ? (
+            <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
+              <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <p className="leading-relaxed">
+                Password Brankas untuk formulir ini belum diatur. Atur password terlebih dahulu untuk membuka sensitif content.
+              </p>
+            </div>
+          ) : (
+            <form
+              id={unlockFormId}
+              onSubmit={(e) => void handleSubmit(e)}
+              className="space-y-4"
+            >
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                Masukkan password brankas untuk melihat lampiran sensitif. Sesi aktif selama 15 menit dan otomatis terkunci saat halaman dimuat ulang.
+              </p>
+
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="vault-unlock-password"
+                    className="block text-xs sm:text-sm font-semibold text-slate-800"
+                  >
+                    Password Brankas
+                  </label>
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenSettings();
+                      }}
+                      className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap"
+                    >
+                      Lupa password?
+                    </button>
+                  )}
+                </div>
+
+                <div className="relative">
+                  <input
+                    ref={passwordInputRef}
+                    id="vault-unlock-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    disabled={unlocking}
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="Masukkan password brankas"
+                    className="w-full pr-11 px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-shadow disabled:bg-slate-50 disabled:text-slate-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {error && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
+            </form>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={unlocking}
+            onClick={onClose}
+            className="w-full sm:w-auto min-h-11 sm:min-h-10 px-5 py-2.5 text-sm font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+          >
+            {!hasVaultPassword && !onOpenSettings ? 'Tutup' : 'Batal'}
+          </button>
+
+          {!hasVaultPassword ? (
+            onOpenSettings && (
               <button
                 type="button"
-                onClick={onClose}
-                className="px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                onClick={() => {
+                  onClose();
+                  onOpenSettings();
+                }}
+                className="w-full sm:w-auto min-h-11 sm:min-h-10 px-5 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               >
-                Tutup
+                Atur Password
               </button>
-              {onOpenSettings && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenSettings();
-                  }}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg cursor-pointer"
-                >
-                  Atur Password
-                </button>
-              )}
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-            <p className="text-xs text-slate-600">
-              Masukkan password brankas untuk mendekripsi dan melihat lampiran sensitif. Sesi aktif selama 15 menit dan otomatis terkunci saat halaman dimuat ulang.
-            </p>
-
-            <div>
-              <label
-                htmlFor="vault-unlock-password"
-                className="block text-xs font-medium text-slate-700 mb-1"
-              >
-                Password Brankas
-              </label>
-              <div className="relative">
-                <input
-                  id="vault-unlock-password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoFocus
-                  required
-                  disabled={unlocking}
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="Masukkan password brankas"
-                  className="w-full pr-10 px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
-            {error && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between gap-2 pt-1">
-              {onOpenSettings ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenSettings();
-                  }}
-                  className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
-                >
-                  Lupa password?
-                </button>
+            )
+          ) : (
+            <button
+              type="submit"
+              form={unlockFormId}
+              disabled={unlocking}
+              className="w-full sm:w-auto min-h-11 sm:min-h-10 inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            >
+              {unlocking ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               ) : (
-                <span />
+                <LockOpen className="w-4 h-4 shrink-0" />
               )}
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={unlocking}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg cursor-pointer"
-                >
-                  {unlocking ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <LockOpen className="w-3.5 h-3.5" />
-                  )}
-                  Buka Brankas
-                </button>
-              </div>
-            </div>
-          </form>
-        )}
+              <span>Buka Brankas</span>
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -851,6 +959,11 @@ export function SensitiveFilePreviewModal({
   onVaultLockedError,
   onClose,
 }: SensitiveFilePreviewModalProps) {
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -859,6 +972,27 @@ export function SensitiveFilePreviewModal({
   const [resolvedName, setResolvedName] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [openedAtText, setOpenedAtText] = useState('');
+
+  useEffect(() => {
+    if (!target) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseRef.current();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+        previouslyFocused.focus();
+      }
+    };
+  }, [target]);
 
   useEffect(() => {
     if (!target || !vaultExpiresAt) return;
@@ -967,87 +1101,61 @@ export function SensitiveFilePreviewModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="sensitive-preview-title"
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/65"
-    >
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/65 backdrop-blur-[1px]">
       <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 w-full max-w-3xl max-h-[92vh] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="relative z-10 w-full sm:max-w-3xl max-h-[94vh] bg-white border border-slate-200 rounded-t-[20px] sm:rounded-[20px] shadow-[0_16px_48px_rgba(20,35,65,0.22)] flex flex-col overflow-hidden focus:outline-none"
+      >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+        <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 bg-white shrink-0">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
               <h2
-                id="sensitive-preview-title"
-                className="text-sm font-bold text-slate-900 truncate"
+                id={titleId}
+                className="text-sm sm:text-base font-bold text-slate-900 truncate"
               >
                 {resolvedName || target.file.fileName}
               </h2>
+              <p className="mt-0.5 text-xs text-slate-500 truncate">
+                Responden: <span className="font-medium text-slate-700">{target.respondentName}</span>{' '}
+                · <span className="font-mono tabular-nums">{formatBytes(target.file.fileSize)}</span>
+              </p>
             </div>
-            <p className="mt-0.5 text-xs text-slate-500 font-mono tabular-nums">
-              Responden: <span className="font-sans text-slate-700">{target.respondentName}</span> ·{' '}
-              {formatBytes(target.file.fileSize)}
-            </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-mono tabular-nums text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
-              <Clock className="w-3.5 h-3.5" />
-              {formatRemainingCountdown(vaultExpiresAt, nowMs)}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                onLockNow();
-                onClose();
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              Kunci Sekarang
-            </button>
-            <button
-              type="button"
-              disabled={loading || downloading || Boolean(error)}
-              onClick={() => void handleDownloadCopy()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-lg cursor-pointer"
-            >
-              {downloading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              Unduh Salinan
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Tutup pratinjau sensitif content"
-              className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Tutup pratinjau sensitif content"
+            className="min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
 
         {/* Viewer Surface with Dynamic Watermark */}
         <div
-          className="relative flex-1 min-h-[320px] bg-slate-100 p-4 sm:p-6 overflow-auto flex items-center justify-center"
+          className="relative flex-1 min-h-[300px] bg-slate-100 p-4 sm:p-6 overflow-auto flex items-center justify-center"
           onContextMenu={(e) => e.preventDefault()}
         >
           {loading ? (
             <div className="py-16 flex flex-col items-center justify-center gap-2.5 text-slate-600">
               <Loader2 className="w-6 h-6 animate-spin text-brand-600" />
-              <p className="text-xs">Mendekripsi file dari brankas...</p>
+              <p className="text-xs font-medium">Mendekripsi file dari brankas...</p>
             </div>
           ) : error ? (
-            <div className="max-w-sm bg-white border border-red-200 rounded-xl p-5 text-center space-y-2">
+            <div className="max-w-sm bg-white border border-red-200 rounded-2xl p-6 text-center space-y-2.5 shadow-xs">
               <AlertCircle className="w-6 h-6 text-red-600 mx-auto" />
               <p className="text-sm font-semibold text-slate-900">Gagal Membuka File</p>
-              <p className="text-xs text-red-700">{error}</p>
+              <p className="text-xs text-red-700 leading-relaxed">{error}</p>
             </div>
           ) : blobUrl ? (
             <>
@@ -1056,22 +1164,22 @@ export function SensitiveFilePreviewModal({
                   src={blobUrl}
                   alt={resolvedName || target.file.fileName}
                   draggable={false}
-                  className="max-h-[68vh] max-w-full object-contain rounded-lg shadow-sm select-none"
+                  className="max-h-[64vh] max-w-full object-contain rounded-xl shadow-xs select-none"
                 />
               ) : isPdf ? (
                 <iframe
                   src={`${blobUrl}#toolbar=0`}
                   title={resolvedName || target.file.fileName}
-                  className="w-full h-[68vh] rounded-lg border border-slate-200 bg-white"
+                  className="w-full h-[64vh] rounded-xl border border-slate-200 bg-white"
                 />
               ) : (
-                <div className="bg-white border border-slate-200 rounded-xl p-6 text-center space-y-3 max-w-sm">
+                <div className="bg-white border border-slate-200 rounded-2xl p-6 text-center space-y-3 max-w-sm shadow-xs">
                   <FileText className="w-8 h-8 text-slate-500 mx-auto" />
                   <div>
                     <p className="text-sm font-semibold text-slate-900 break-all">
                       {resolvedName || target.file.fileName}
                     </p>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-slate-500 leading-relaxed">
                       Pratinjau langsung tidak tersedia untuk format ini. Gunakan tombol Unduh Salinan untuk membuka file.
                     </p>
                   </div>
@@ -1094,6 +1202,46 @@ export function SensitiveFilePreviewModal({
               </div>
             </>
           ) : null}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-5 sm:px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
+          <div className="flex items-center justify-center sm:justify-start gap-1.5 text-xs font-medium text-emerald-700">
+            <Clock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span>
+              Sesi brankas:{' '}
+              <span className="font-mono tabular-nums font-semibold">
+                {formatRemainingCountdown(vaultExpiresAt, nowMs)}
+              </span>
+            </span>
+          </div>
+
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onLockNow();
+                onClose();
+              }}
+              className="w-full sm:w-auto min-h-11 sm:min-h-9 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+              <span>Kunci Sekarang</span>
+            </button>
+            <button
+              type="button"
+              disabled={loading || downloading || Boolean(error)}
+              onClick={() => void handleDownloadCopy()}
+              className="w-full sm:w-auto min-h-11 sm:min-h-9 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {downloading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <Download className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>Unduh Salinan</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

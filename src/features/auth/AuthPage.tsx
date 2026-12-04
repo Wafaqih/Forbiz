@@ -82,7 +82,7 @@ export function AuthFormCard({
 
   return (
     <div
-      className={`bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5 ${className}`}
+      className={`bg-white border border-slate-200/80 rounded-2xl p-6 sm:p-8 space-y-5 shadow-xs ${className}`}
     >
       <div>
         <h2 className="text-lg font-semibold text-slate-900">
@@ -99,7 +99,7 @@ export function AuthFormCard({
       {authError && (
         <div
           role="alert"
-          className="flex items-start gap-2.5 p-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700"
+          className="flex items-start gap-2.5 p-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700"
         >
           <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
           <span>{authError}</span>
@@ -129,7 +129,7 @@ export function AuthFormCard({
                 if (authError) clearAuthError();
               }}
               placeholder="Contoh: Budi Santoso"
-              className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:bg-slate-50"
+              className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 disabled:bg-slate-50 disabled:cursor-not-allowed transition-colors"
             />
             {previewUsername && (
               <p className="mt-1.5 text-xs text-slate-500">
@@ -142,7 +142,7 @@ export function AuthFormCard({
           <button
             type="submit"
             disabled={authBusy}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+            className="w-full min-h-11 sm:min-h-10 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 disabled:cursor-not-allowed rounded-xl transition-colors cursor-pointer"
           >
             {authBusy && <Loader2 className="w-4 h-4 animate-spin" />}
             Mulai Sekarang
@@ -170,7 +170,7 @@ export function AuthFormCard({
                 if (authError) clearAuthError();
               }}
               placeholder="username atau email@contoh.com"
-              className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:bg-slate-50"
+              className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 disabled:bg-slate-50 disabled:cursor-not-allowed transition-colors"
             />
           </div>
 
@@ -194,13 +194,13 @@ export function AuthFormCard({
                   if (authError) clearAuthError();
                 }}
                 placeholder="Masukkan password akun"
-                className="w-full pr-10 px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:bg-slate-50"
+                className="w-full pr-11 px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-600 disabled:bg-slate-50 disabled:cursor-not-allowed transition-colors"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 min-w-10 min-h-10 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
               >
                 {showPassword ? (
                   <EyeOff className="w-4 h-4" />
@@ -214,7 +214,7 @@ export function AuthFormCard({
           <button
             type="submit"
             disabled={authBusy}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+            className="w-full min-h-11 sm:min-h-10 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 disabled:cursor-not-allowed rounded-xl transition-colors cursor-pointer"
           >
             {authBusy && <Loader2 className="w-4 h-4 animate-spin" />}
             Masuk
@@ -232,7 +232,7 @@ export function AuthFormCard({
         type="button"
         disabled={authBusy}
         onClick={() => void handleGoogleSignIn()}
-        className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+        className="w-full min-h-11 sm:min-h-10 inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-60 disabled:cursor-not-allowed rounded-xl transition-colors cursor-pointer"
       >
         <GoogleLogoIcon />
         <span>Masuk dengan Google</span>
@@ -246,7 +246,7 @@ export function AuthFormCard({
               type="button"
               disabled={authBusy}
               onClick={() => handleSwitchMode('login')}
-              className="font-semibold text-brand-600 hover:text-brand-700 cursor-pointer"
+              className="font-semibold text-brand-600 hover:text-brand-700 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               Masuk
             </button>
@@ -258,7 +258,7 @@ export function AuthFormCard({
               type="button"
               disabled={authBusy}
               onClick={() => handleSwitchMode('register')}
-              className="font-semibold text-brand-600 hover:text-brand-700 cursor-pointer"
+              className="font-semibold text-brand-600 hover:text-brand-700 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
             >
               Daftar cepat
             </button>

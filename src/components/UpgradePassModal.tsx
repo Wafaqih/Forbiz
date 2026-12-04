@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
 import {
@@ -24,6 +24,7 @@ import {
   createQrisCheckout,
   type BillingTransaction,
 } from '@/src/services/billingService';
+import { useModalFocusTrap } from '@/src/utils/useModalFocusTrap';
 
 interface UpgradePassModalProps {
   open: boolean;
@@ -50,6 +51,9 @@ export function UpgradePassModal({
   } = useAuth();
   const navigate = useNavigate();
   const isAccountSecured = Boolean(profile?.hasPassword || profile?.hasGoogleLinked);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalFocusTrap(open, dialogRef, onClose);
 
   const [step, setStep] = useState<'select' | 'qris' | 'paid'>('select');
   const [selectedTier, setSelectedTier] = useState<PaidPlanTier>(
@@ -190,7 +194,7 @@ export function UpgradePassModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="upgrade-pass-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 overflow-y-auto"
     >
       <div
         className="fixed inset-0"
@@ -198,12 +202,14 @@ export function UpgradePassModal({
         aria-hidden="true"
       />
       <div
-        className={`relative z-10 w-full bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden my-auto ${
-          step === 'select' && !entitlement.isPermanent ? 'max-w-4xl' : 'max-w-lg'
+        ref={dialogRef}
+        tabIndex={-1}
+        className={`relative z-10 w-full bg-white border-0 sm:border sm:border-slate-200 rounded-none sm:rounded-[20px] shadow-xl overflow-hidden flex flex-col h-full sm:h-auto sm:max-h-[88vh] sm:my-auto focus:outline-none ${
+          step === 'select' && !entitlement.isPermanent ? 'sm:max-w-4xl' : 'sm:max-w-lg'
         }`}
       >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+        <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
           <div>
             <h2
               id="upgrade-pass-title"
@@ -225,13 +231,13 @@ export function UpgradePassModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="p-1.5 text-slate-400 hover:text-slate-800 rounded-lg cursor-pointer"
+            className="inline-flex items-center justify-center min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-5 flex-1 overflow-y-auto">
           {reason && step === 'select' && (
             <div className="flex items-start gap-2.5 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
@@ -265,7 +271,7 @@ export function UpgradePassModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="w-full px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg cursor-pointer"
+                className="w-full px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl cursor-pointer"
               >
                 Tutup
               </button>
@@ -288,7 +294,7 @@ export function UpgradePassModal({
                       type="button"
                       disabled={authBusy}
                       onClick={() => void handleLinkGoogleFromModal()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-amber-300 rounded-lg cursor-pointer disabled:opacity-60"
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-800 bg-white hover:bg-slate-50 border border-amber-300 rounded-xl cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       {authBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                       Kaitkan Akun Google
@@ -299,7 +305,7 @@ export function UpgradePassModal({
                         onClose();
                         navigate('/account#keamanan');
                       }}
-                      className="px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 rounded-lg cursor-pointer"
+                      className="px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 rounded-xl cursor-pointer"
                     >
                       Buat Password di Menu Akun
                     </button>
@@ -317,7 +323,7 @@ export function UpgradePassModal({
                 return (
                   <div
                     key={tier}
-                    className={`rounded-xl border p-5 flex flex-col justify-between gap-4 ${
+                    className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 ${
                       tier === 'creator'
                         ? 'border-brand-300 bg-brand-50/25'
                         : tier === 'pic'
@@ -374,7 +380,7 @@ export function UpgradePassModal({
                       type="button"
                       disabled={creatingTx || !isAccountSecured}
                       onClick={() => void handleStartCheckout(tier)}
-                      className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                         tier === 'creator'
                           ? 'bg-brand-600 hover:bg-brand-700 text-white'
                           : tier === 'pic'
@@ -431,7 +437,7 @@ export function UpgradePassModal({
                   href={transaction.payUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg"
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl"
                 >
                   <span>Buka Halaman Pembayaran QRIS</span>
                   <ExternalLink className="w-4 h-4" />
@@ -447,7 +453,7 @@ export function UpgradePassModal({
                   type="button"
                   disabled={checkingTx}
                   onClick={() => void pollStatus(false)}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg cursor-pointer"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 disabled:cursor-not-allowed rounded-xl cursor-pointer"
                 >
                   {checkingTx ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -462,7 +468,7 @@ export function UpgradePassModal({
                     href={transaction.payUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700 py-1"
+                    className="inline-flex items-center justify-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700 py-1.5"
                   >
                     <span>Atau buka halaman Paymenku</span>
                     <ExternalLink className="w-3.5 h-3.5" />
@@ -476,7 +482,7 @@ export function UpgradePassModal({
                     setTransaction(null);
                     setErrorMsg(null);
                   }}
-                  className="text-xs font-medium text-slate-500 hover:text-slate-800 py-1 cursor-pointer"
+                  className="text-xs font-medium text-slate-500 hover:text-slate-800 py-2 cursor-pointer"
                 >
                   Pilih paket lain
                 </button>
@@ -517,7 +523,7 @@ export function UpgradePassModal({
               <button
                 type="button"
                 onClick={() => void handleDonePaid()}
-                className="w-full px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg cursor-pointer"
+                className="w-full px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl cursor-pointer"
               >
                 Selesai
               </button>

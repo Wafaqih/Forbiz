@@ -187,6 +187,29 @@ export async function updateFormResponseLimit(
   notifyTopic(`form:${formId}`, 'forms:mine');
 }
 
+export async function updateFormPerUserResponseLimit(
+  formId: string,
+  perUserResponseLimit: number | null,
+): Promise<void> {
+  const sanitized =
+    perUserResponseLimit === null
+      ? null
+      : Math.min(
+          FORM_RESPONSE_LIMIT_MAX,
+          Math.max(1, Math.round(perUserResponseLimit)),
+        );
+
+  await apiFetch<{ ok: true }>(
+    `/api/forms/${encodeURIComponent(formId)}/response-limit`,
+    {
+      method: 'PATCH',
+      body: { perUserResponseLimit: sanitized },
+    },
+  );
+
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
 export async function updateFormSchedule(
   formId: string,
   schedule: {

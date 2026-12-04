@@ -54,9 +54,14 @@ export function MaintenanceProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
-    const unsub = subscribeMaintenanceStatus((next) => {
-      applyStatus(next);
-    });
+    const unsub = subscribeMaintenanceStatus(
+      (next) => {
+        applyStatus(next);
+      },
+      () => {
+        // Keep current maintenance state quietly if polling fails transiently
+      },
+    );
     return () => unsub();
   }, []);
 

@@ -252,7 +252,7 @@ export function PublicProfilePage() {
           <h2 className="text-base font-semibold text-slate-900">
             Informasi Kontak
           </h2>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-lg">
             {renderVisibilityBadge(target.contactVisibility)}
           </span>
         </div>
@@ -298,7 +298,8 @@ export function PublicProfilePage() {
                 <button
                   type="button"
                   onClick={() => void handleCopy('wa', target.contact!.whatsapp)}
-                  className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-white rounded-lg border border-transparent hover:border-slate-200 transition-colors cursor-pointer shrink-0"
+                  aria-label="Salin nomor WhatsApp"
+                  className="min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-white rounded-xl border border-transparent hover:border-slate-200 transition-colors cursor-pointer shrink-0"
                   title="Salin WhatsApp"
                 >
                   {copiedKey === 'wa' ? (
@@ -342,7 +343,8 @@ export function PublicProfilePage() {
                   onClick={() =>
                     void handleCopy('tg', `@${target.contact!.telegram}`)
                   }
-                  className="p-1.5 text-slate-500 hover:text-slate-900 hover:bg-white rounded-lg border border-transparent hover:border-slate-200 transition-colors cursor-pointer shrink-0"
+                  aria-label="Salin username Telegram"
+                  className="min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-white rounded-xl border border-transparent hover:border-slate-200 transition-colors cursor-pointer shrink-0"
                   title="Salin Telegram"
                 >
                   {copiedKey === 'tg' ? (
@@ -361,9 +363,9 @@ export function PublicProfilePage() {
       <section className="bg-white border border-slate-200/80 rounded-2xl p-6 shadow-xs space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <h2 className="text-base font-semibold text-slate-900">
-            Informasi Payment
+            Informasi Pembayaran
           </h2>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-lg">
             {renderVisibilityBadge(target.paymentVisibility)}
           </span>
         </div>
@@ -387,7 +389,8 @@ export function PublicProfilePage() {
               onClick={() =>
                 void handleCopy('payment', target.payment!.accountNumber)
               }
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-brand-700 bg-white hover:bg-brand-50 border border-slate-200 rounded-lg transition-colors cursor-pointer shrink-0"
+              aria-label="Salin nomor rekening atau pembayaran"
+              className="min-h-10 sm:min-h-9 inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-brand-700 bg-white hover:bg-brand-50 border border-slate-200 rounded-xl transition-colors cursor-pointer shrink-0"
             >
               {copiedKey === 'payment' ? (
                 <>
@@ -406,19 +409,19 @@ export function PublicProfilePage() {
           target.viewerRelation !== 'self' ? (
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-start gap-2.5 text-xs text-slate-600">
             <Lock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-            <span>Informasi payment bersifat privat.</span>
+            <span>Informasi pembayaran bersifat privat.</span>
           </div>
         ) : target.viewerRelation === 'public' &&
           target.paymentVisibility === 'team' ? (
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex items-start gap-2.5 text-xs text-slate-600">
             <Lock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
             <span>
-              Informasi payment hanya dapat dilihat oleh pengguna atau tim yang terhubung.
+              Informasi pembayaran hanya dapat dilihat oleh pengguna atau tim yang terhubung.
             </span>
           </div>
         ) : (
           <p className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500">
-            Pengguna ini belum mengisi informasi payment.
+            Pengguna ini belum mengisi informasi pembayaran.
           </p>
         )}
       </section>
@@ -429,7 +432,7 @@ export function PublicProfilePage() {
           <h2 className="text-base font-semibold text-slate-900">
             Info Lainnya
           </h2>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-md">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-slate-600 bg-slate-100 border border-slate-200 rounded-lg">
             {renderVisibilityBadge(target.otherInfoVisibility)}
           </span>
         </div>
@@ -448,7 +451,7 @@ export function PublicProfilePage() {
             <dl className="divide-y divide-slate-100 border border-slate-200 rounded-xl text-xs">
               <div className="px-4 py-3 flex items-center justify-between gap-3">
                 <dt className="text-slate-500">Bergabung Sejak</dt>
-                <dd className="font-medium text-slate-900">
+                <dd className="font-medium text-slate-900 tabular-nums">
                   {formatIndonesianDate(target.otherInfo.createdAt)}
                 </dd>
               </div>

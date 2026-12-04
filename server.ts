@@ -40,7 +40,10 @@ import {
   assertAccountSecuredDb,
   backfillLegacyUsersOnBootDb,
 } from './src/db/usersAndTeams.ts';
-import { getUploadQuestionForFormUploadDb } from './src/db/formsAndSubmissions.ts';
+import {
+  ensureFormQuotaColumnsDb,
+  getUploadQuestionForFormUploadDb,
+} from './src/db/formsAndSubmissions.ts';
 import {
   storeEncryptedSensitiveFile,
   validateSensitiveUploadAgainstSettings,
@@ -1258,6 +1261,7 @@ async function startServer(): Promise<void> {
     console.log(`Server listening on http://0.0.0.0:${port}`);
     setTimeout(() => {
       void backfillLegacyUsersOnBootDb().catch(() => {});
+      void ensureFormQuotaColumnsDb().catch(() => {});
       void checkStorageAndNotifyIfNeeded();
     }, 15_000);
     setInterval(() => {

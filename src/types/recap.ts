@@ -94,6 +94,10 @@ export interface RecapRecord {
   };
   feeConfig?: RecapFeeConfig;
   paymentStatuses?: Record<string, RecapPaymentStatusEntry>;
+  isCompleted?: boolean;
+  completedAt?: Timestamp | any;
+  inFinance?: boolean;
+  inFinanceAt?: Timestamp | any;
   createdAt: Timestamp | any;
   updatedAt?: Timestamp | any;
 }
@@ -116,6 +120,10 @@ export interface RecapShareRecord {
   status: RecapShareStatus;
   feeConfig?: RecapFeeConfig;
   paymentStatuses?: Record<string, RecapPaymentStatusEntry>;
+  isCompleted?: boolean;
+  completedAt?: Timestamp | any;
+  inFinance?: boolean;
+  inFinanceAt?: Timestamp | any;
   createdAt: Timestamp | any;
   updatedAt: Timestamp | any;
 }
@@ -127,9 +135,48 @@ export interface PartnerOption {
   connectionId: string;
 }
 
+export type PersonalPaymentCategory =
+  | 'bonus'
+  | 'reward'
+  | 'compensation'
+  | 'reimbursement'
+  | 'other';
+
+export type PersonalPaymentMode = 'single' | 'bulk';
+
+export type PersonalPaymentRecipientType = 'member' | 'partner' | 'other';
+
+export interface PersonalPaymentRecipient {
+  id: string;
+  recipientUid: string | null;
+  recipientName: string;
+  relationType: PersonalPaymentRecipientType;
+  teamName?: string;
+  amount: number;
+  status: RecapPaymentStatus;
+  note?: string;
+  paidAtMs?: number | null;
+  updatedAtMs?: number;
+}
+
+export interface PersonalPaymentRecord {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  title: string;
+  category: PersonalPaymentCategory;
+  note: string;
+  paymentMode: PersonalPaymentMode;
+  recipients: PersonalPaymentRecipient[];
+  isCompleted: boolean;
+  completedAt?: Timestamp | any;
+  createdAt: Timestamp | any;
+  updatedAt?: Timestamp | any;
+}
+
 export interface EarningsLedgerItem {
   id: string;
-  role: 'owner' | 'partner';
+  role: 'owner' | 'partner' | 'personal';
   sourceId: string;
   sourceTitle: string;
   ownerName?: string;

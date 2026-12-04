@@ -14,6 +14,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { QuotaSettingsModal } from '@/src/components/QuotaSettingsModal';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import {
   getNextUpgradeTier,
@@ -250,6 +251,10 @@ export function TemplateBuilderPage() {
       ? String(entitlement.limits.maxResponsesPerForm)
       : '10',
   );
+  const [perUserResponseLimitEnabled, setPerUserResponseLimitEnabled] =
+    useState(false);
+  const [perUserResponseLimitInput, setPerUserResponseLimitInput] =
+    useState('5');
   const [takeItemListId, setTakeItemListId] = useState<string | null>(null);
   const [takeItemListTitle, setTakeItemListTitle] = useState<string | null>(null);
   const [submissionOpenAt, setSubmissionOpenAt] = useState<string | null>(null);
@@ -361,6 +366,14 @@ export function TemplateBuilderPage() {
         setResponseLimitEnabled(hasLimit);
         if (hasLimit) {
           setResponseLimitInput(String(s.responseLimit));
+        }
+
+        const hasPerUserLimit =
+          typeof s.perUserResponseLimit === 'number' &&
+          s.perUserResponseLimit >= 1;
+        setPerUserResponseLimitEnabled(hasPerUserLimit);
+        if (hasPerUserLimit) {
+          setPerUserResponseLimitInput(String(s.perUserResponseLimit));
         }
 
         setTakeItemListId(s.takeItemListId ?? null);
@@ -497,6 +510,32 @@ export function TemplateBuilderPage() {
         ? Math.min(maxAllowedResponses, parsed)
         : 1;
     setResponseLimitInput(String(clamped));
+  };
+
+  const handlePerUserLimitModeChange = (enabled: boolean) => {
+    setPerUserResponseLimitEnabled(enabled);
+    if (enabled) {
+      const parsed = Number.parseInt(perUserResponseLimitInput, 10);
+      const nextLimit =
+        Number.isFinite(parsed) && parsed >= 1
+          ? Math.min(FORM_RESPONSE_LIMIT_MAX, parsed)
+          : 5;
+      setPerUserResponseLimitInput(String(nextLimit));
+    }
+  };
+
+  const handlePerUserLimitValueChange = (raw: string) => {
+    setPerUserResponseLimitInput(raw.replace(/[^0-9]/g, ''));
+  };
+
+  const handlePerUserLimitBlur = () => {
+    if (!perUserResponseLimitEnabled) return;
+    const parsed = Number.parseInt(perUserResponseLimitInput, 10);
+    const clamped =
+      Number.isFinite(parsed) && parsed >= 1
+        ? Math.min(FORM_RESPONSE_LIMIT_MAX, parsed)
+        : 1;
+    setPerUserResponseLimitInput(String(clamped));
   };
 
   // Take Item handlers
@@ -663,6 +702,15 @@ export function TemplateBuilderPage() {
           Number.isFinite(parsedLimit) && parsedLimit >= 1 ? parsedLimit : 10,
         )
       : null;
+    const parsedPerUserLimit = Number.parseInt(perUserResponseLimitInput, 10);
+    const resolvedPerUserResponseLimit = perUserResponseLimitEnabled
+      ? Math.min(
+          FORM_RESPONSE_LIMIT_MAX,
+          Number.isFinite(parsedPerUserLimit) && parsedPerUserLimit >= 1
+            ? parsedPerUserLimit
+            : 5,
+        )
+      : null;
 
     setSaving(true);
     setActionError(null);
@@ -671,6 +719,7 @@ export function TemplateBuilderPage() {
         ...baseSettings,
         bannerUrl: bannerUrl.trim(),
         responseLimit: resolvedResponseLimit,
+        perUserResponseLimit: resolvedPerUserResponseLimit,
         takeItemListId: takeItemListId ?? null,
         takeItemListTitle: takeItemListId ? takeItemListTitle ?? null : null,
         submissionOpenAt: submissionOpenAt ?? null,
@@ -757,6 +806,15 @@ export function TemplateBuilderPage() {
     responseLimitEnabled && Number.isFinite(parsedQuotaValue) && parsedQuotaValue >= 1
       ? Math.min(maxAllowedResponses, parsedQuotaValue)
       : null;
+  const parsedPerUserQuotaValue = Number.parseInt(perUserResponseLimitInput, 10);
+  const activePerUserQuotaLabel =
+    perUserResponseLimitEnabled &&
+    Number.isFinite(parsedPerUserQuotaValue) &&
+    parsedPerUserQuotaValue >= 1
+      ? Math.min(FORM_RESPONSE_LIMIT_MAX, parsedPerUserQuotaValue)
+      : null;
+  const hasAnyQuotaLabel =
+    activeQuotaLabel !== null || activePerUserQuotaLabel !== null;
   const hasSchedule = Boolean(submissionOpenAt || submissionCloseAt);
   const scheduleChip = hasSchedule
     ? formatScheduleChipFromIso(submissionOpenAt, submissionCloseAt)
@@ -817,24 +875,37 @@ export function TemplateBuilderPage() {
             onClick={() => setActiveSettingModal('quota')}
             aria-label="Kuota pengisian"
             title={
-              activeQuotaLabel !== null
-                ? `Kuota pengisian: Maks. ${activeQuotaLabel}`
+              hasAnyQuotaLabel
+                ? [
+                    activeQuotaLabel !== null
+                      ? `Kuota total: Maks. ${activeQuotaLabel}`
+                      : null,
+                    activePerUserQuotaLabel !== null
+                      ? `Maks. ${activePerUserQuotaLabel}x per responden`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
                 : 'Kuota pengisian'
             }
             className={
-              activeQuotaLabel !== null
+              hasAnyQuotaLabel
                 ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer'
                 : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-lg transition-colors cursor-pointer'
             }
           >
             <Users
               className={`w-4 h-4 shrink-0 ${
-                activeQuotaLabel !== null ? 'text-brand-600' : ''
+                hasAnyQuotaLabel ? 'text-brand-600' : ''
               }`}
             />
-            {activeQuotaLabel !== null && (
+            {hasAnyQuotaLabel && (
               <span className="font-mono tabular-nums">
-                Maks. {activeQuotaLabel.toLocaleString('id-ID')}
+                {activeQuotaLabel !== null && activePerUserQuotaLabel !== null
+                  ? `Maks. ${activeQuotaLabel.toLocaleString('id-ID')} · ${activePerUserQuotaLabel}/user`
+                  : activeQuotaLabel !== null
+                    ? `Maks. ${activeQuotaLabel.toLocaleString('id-ID')}`
+                    : `Maks. ${activePerUserQuotaLabel}/user`}
               </span>
             )}
           </button>
@@ -1156,94 +1227,28 @@ export function TemplateBuilderPage() {
 
       {/* Settings Modals */}
       {activeSettingModal === 'quota' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
-          <div
-            className="fixed inset-0"
-            onClick={() => {
-              handleLimitBlur();
-              setActiveSettingModal(null);
-            }}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">
-                  Kuota Pengisian
-                </h2>
-                <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                  {activeQuotaLabel !== null
-                    ? `Maks. ${activeQuotaLabel.toLocaleString('id-ID')} pengisian`
-                    : 'Tanpa batas pengisian'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  handleLimitBlur();
-                  setActiveSettingModal(null);
-                }}
-                aria-label="Tutup kuota pengisian"
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <select
-                disabled={saving}
-                value={responseLimitEnabled ? 'limited' : 'unlimited'}
-                aria-label="Mode kuota pengisian"
-                onChange={(e) =>
-                  handleLimitModeChange(e.target.value === 'limited')
-                }
-                className="w-full px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-brand-600 cursor-pointer disabled:opacity-70"
-              >
-                <option value="unlimited" disabled={!allowUnlimitedResponses}>
-                  Tanpa batas
-                  {!allowUnlimitedResponses ? ' (PIC / Kreator / Agensi Pass)' : ''}
-                </option>
-                <option value="limited">Batasi kuota pengisian</option>
-              </select>
-
-              {responseLimitEnabled && (
-                <div>
-                  <input
-                    type="number"
-                    min={1}
-                    max={maxAllowedResponses}
-                    disabled={saving}
-                    value={responseLimitInput}
-                    aria-label="Maksimal pengisian"
-                    placeholder="Maksimal pengisian"
-                    onChange={(e) => handleLimitValueChange(e.target.value)}
-                    onBlur={handleLimitBlur}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:border-brand-600 disabled:opacity-70"
-                  />
-                  {maxAllowedResponses < 100000 && (
-                    <p className="mt-1.5 text-[11px] text-slate-500">
-                      Maks. {maxAllowedResponses.toLocaleString('id-ID')} respons untuk paket saat ini.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  handleLimitBlur();
-                  setActiveSettingModal(null);
-                }}
-                className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 cursor-pointer"
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
+        <QuotaSettingsModal
+          onClose={() => {
+            handleLimitBlur();
+            handlePerUserLimitBlur();
+            setActiveSettingModal(null);
+          }}
+          disabled={saving}
+          modeLabel="Diterapkan saat template disimpan"
+          responseLimitEnabled={responseLimitEnabled}
+          responseLimitInput={responseLimitInput}
+          allowUnlimitedResponses={allowUnlimitedResponses}
+          maxAllowedResponses={maxAllowedResponses}
+          onLimitModeChange={handleLimitModeChange}
+          onLimitValueChange={handleLimitValueChange}
+          onLimitBlur={handleLimitBlur}
+          perUserResponseLimitEnabled={perUserResponseLimitEnabled}
+          perUserResponseLimitInput={perUserResponseLimitInput}
+          maxPerUserResponses={FORM_RESPONSE_LIMIT_MAX}
+          onPerUserLimitModeChange={handlePerUserLimitModeChange}
+          onPerUserLimitValueChange={handlePerUserLimitValueChange}
+          onPerUserLimitBlur={handlePerUserLimitBlur}
+        />
       )}
 
       {activeSettingModal === 'item' && (

@@ -685,3 +685,116 @@ html.theme-dark .theme-light .text-violet-700 {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* =================================
+   FINANCE VISUAL SYSTEM & MOTION
+================================= */
+
+.fb-finance-canvas {
+  background:
+    radial-gradient(62% 38% at 88% 4%, rgba(191, 219, 254, 0.55) 0%, rgba(239, 246, 255, 0) 70%),
+    radial-gradient(50% 35% at 10% 18%, rgba(219, 234, 254, 0.45) 0%, rgba(255, 255, 255, 0) 72%),
+    linear-gradient(180deg, #f3f7ff 0%, #ffffff 34%, #f6f9ff 100%);
+}
+
+html.dark .fb-finance-canvas,
+html.theme-dark .fb-finance-canvas {
+  background:
+    radial-gradient(60% 38% at 88% 4%, rgba(37, 99, 235, 0.16) 0%, rgba(15, 23, 42, 0) 72%),
+    radial-gradient(48% 35% at 10% 18%, rgba(59, 130, 246, 0.11) 0%, rgba(15, 23, 42, 0) 72%),
+    linear-gradient(180deg, #0d162a 0%, #0b1120 42%, #0d1527 100%);
+}
+
+.fb-finance-surface {
+  background-color: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 6px 28px rgba(20, 40, 80, 0.045);
+}
+
+html.dark .fb-finance-surface,
+html.theme-dark .fb-finance-surface {
+  background-color: rgba(15, 23, 42, 0.94);
+  box-shadow: 0 10px 30px rgba(2, 6, 23, 0.36);
+}
+
+.fb-finance-highlight {
+  background: linear-gradient(128deg, #1d5cff 0%, #3b7bff 54%, #6a6dff 100%);
+  box-shadow: 0 18px 38px -14px rgba(37, 99, 235, 0.42);
+}
+
+html.dark .fb-finance-highlight,
+html.theme-dark .fb-finance-highlight {
+  background: linear-gradient(128deg, #1d4ed8 0%, #2563eb 54%, #4f46e5 100%);
+  box-shadow: 0 18px 40px -14px rgba(15, 23, 42, 0.72);
+}
+
+.fb-highlight-pill-cta {
+  background-color: #ffffff;
+  color: #1d4ed8;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14);
+}
+
+.fb-highlight-pill-cta:hover {
+  background-color: #eff6ff;
+}
+
+.fb-highlight-pill-ghost {
+  background-color: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+}
+
+.fb-highlight-pill-ghost:hover {
+  background-color: rgba(255, 255, 255, 0.24);
+}
+
+@keyframes fbFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fbModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes fbPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fb-modal-backdrop {
+  animation: fbFadeIn 160ms ease-out both;
+}
+
+.fb-modal-panel {
+  animation: fbModalIn 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fb-panel-enter {
+  animation: fbPanelIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fb-modal-backdrop,
+  .fb-modal-panel,
+  .fb-panel-enter {
+    animation: none !important;
+  }
+}
+

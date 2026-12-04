@@ -1011,6 +1011,9 @@ export function LiveSheetPage() {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                      <th className="py-3 px-4 w-14 text-right whitespace-nowrap">
+                        No
+                      </th>
                       <th className="py-3 px-4 whitespace-nowrap">
                         <button
                           type="button"
@@ -1066,12 +1069,15 @@ export function LiveSheetPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
-                    {filteredAndSorted.map((sub) => {
+                    {filteredAndSorted.map((sub, rowIdx) => {
                       return (
                         <tr
                           key={sub.id}
                           className="hover:bg-slate-50 transition-colors align-top"
                         >
+                          <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-500 whitespace-nowrap">
+                            {rowIdx + 1}
+                          </td>
                           <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
                             {sub.userName}
                           </td>

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import {
   AppHttpError,
   isAppHttpError,
@@ -31,12 +31,16 @@ import {
   type TargetProgressOutcome,
 } from './submissionTargets.ts';
 import {
+  ensurePersonalPaymentsTableDb,
+} from './personalPayments.ts';
+import {
   batchGroups,
   earningsLedger,
   formQuestions,
   forms,
   liveSheetShares,
   liveSheetViewers,
+  personalPayments,
   recaps,
   recapShares,
   submissions,
@@ -1479,6 +1483,42 @@ export async function getSharedTakeItemsDb(
 // Recaps & Recap Shares
 // ============================================================================
 
+let recapCompletionColumnsEnsured = false;
+
+export async function ensureRecapCompletionColumnsDb(): Promise<void> {
+  if (recapCompletionColumnsEnsured) return;
+  try {
+    await db.execute(
+      sql`ALTER TABLE recaps ADD COLUMN IF NOT EXISTS is_completed boolean NOT NULL DEFAULT false`,
+    );
+    await db.execute(
+      sql`ALTER TABLE recaps ADD COLUMN IF NOT EXISTS completed_at timestamptz`,
+    );
+    await db.execute(
+      sql`ALTER TABLE recaps ADD COLUMN IF NOT EXISTS in_finance boolean NOT NULL DEFAULT false`,
+    );
+    await db.execute(
+      sql`ALTER TABLE recaps ADD COLUMN IF NOT EXISTS in_finance_at timestamptz`,
+    );
+    await db.execute(
+      sql`ALTER TABLE recap_shares ADD COLUMN IF NOT EXISTS is_completed boolean NOT NULL DEFAULT false`,
+    );
+    await db.execute(
+      sql`ALTER TABLE recap_shares ADD COLUMN IF NOT EXISTS completed_at timestamptz`,
+    );
+    await db.execute(
+      sql`ALTER TABLE recap_shares ADD COLUMN IF NOT EXISTS in_finance boolean NOT NULL DEFAULT false`,
+    );
+    await db.execute(
+      sql`ALTER TABLE recap_shares ADD COLUMN IF NOT EXISTS in_finance_at timestamptz`,
+    );
+    recapCompletionColumnsEnsured = true;
+  } catch (err) {
+    if (isTransientDbError(err)) return;
+    recapCompletionColumnsEnsured = true;
+  }
+}
+
 const VALID_PAYMENT_STATUSES = new Set<RecapPaymentStatus>([
   'unpaid',
   'paid',
@@ -1851,6 +1891,10 @@ function serializeRecap(row: typeof recaps.$inferSelect) {
           paymentStatuses: row.paymentStatuses as Record<string, RecapPaymentStatusEntry>,
         }
       : {}),
+    isCompleted: Boolean(row.isCompleted),
+    completedAt: row.completedAt ? row.completedAt.toISOString() : null,
+    inFinance: Boolean(row.inFinance),
+    inFinanceAt: row.inFinanceAt ? row.inFinanceAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -1879,6 +1923,10 @@ function serializeRecapShare(row: typeof recapShares.$inferSelect) {
           paymentStatuses: row.paymentStatuses as Record<string, RecapPaymentStatusEntry>,
         }
       : {}),
+    isCompleted: Boolean(row.isCompleted),
+    completedAt: row.completedAt ? row.completedAt.toISOString() : null,
+    inFinance: Boolean(row.inFinance),
+    inFinanceAt: row.inFinanceAt ? row.inFinanceAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -2378,7 +2426,7 @@ export async function getUserEarningsSummaryDb(userId: string): Promise<{
   totalEarnings: number;
   items: Array<{
     id: string;
-    role: 'owner' | 'partner';
+    role: 'owner' | 'partner' | 'personal';
     sourceId: string;
     sourceTitle: string;
     ownerName?: string;
@@ -2388,6 +2436,8 @@ export async function getUserEarningsSummaryDb(userId: string): Promise<{
   }>;
 }> {
   try {
+    await ensureRecapCompletionColumnsDb();
+    await ensurePersonalPaymentsTableDb();
     const [existingLedger, activeRecaps, activeShares] = await Promise.all([
       db.select().from(earningsLedger).where(eq(earningsLedger.userId, userId)),
       db.select().from(recaps).where(eq(recaps.ownerId, userId)),
@@ -2403,6 +2453,24 @@ export async function getUserEarningsSummaryDb(userId: string): Promise<{
     const shareOwnerMap = new Map(
       activeShares.map((sh) => [`partner:${sh.shareId}`, sh.ownerName]),
     );
+
+    const personalSourceIds = Array.from(
+      new Set(
+        existingLedger
+          .filter((entry) => entry.role === 'personal')
+          .map((entry) => entry.sourceId),
+      ),
+    );
+    const personalOwnerMap = new Map<string, string>();
+    if (personalSourceIds.length > 0) {
+      const ppRows = await db
+        .select({ id: personalPayments.id, ownerName: personalPayments.ownerName })
+        .from(personalPayments)
+        .where(inArray(personalPayments.id, personalSourceIds));
+      for (const pp of ppRows) {
+        if (pp.ownerName) personalOwnerMap.set(pp.id, pp.ownerName);
+      }
+    }
 
     for (const r of activeRecaps) {
       const ledgerId = `owner:${r.id}`;
@@ -2481,11 +2549,21 @@ export async function getUserEarningsSummaryDb(userId: string): Promise<{
     const items = entries.map((entry) => {
       const amount = Number(entry.amount) || 0;
       totalEarnings += amount;
+      const role: 'owner' | 'partner' | 'personal' =
+        entry.role === 'partner'
+          ? 'partner'
+          : entry.role === 'personal'
+            ? 'personal'
+            : 'owner';
       const ownerName =
-        entry.role === 'partner' ? shareOwnerMap.get(entry.id) : undefined;
+        role === 'partner'
+          ? shareOwnerMap.get(entry.id)
+          : role === 'personal'
+            ? personalOwnerMap.get(entry.sourceId)
+            : undefined;
       return {
         id: entry.id,
-        role: (entry.role === 'partner' ? 'partner' : 'owner') as 'owner' | 'partner',
+        role,
         sourceId: entry.sourceId,
         sourceTitle: entry.sourceTitle || 'Rekapitulasi',
         ...(ownerName ? { ownerName } : {}),
@@ -2553,6 +2631,7 @@ function filterSubmissionsForPartnerServer(
 
 export async function listUserRecapsDb(ownerId: string) {
   try {
+    await ensureRecapCompletionColumnsDb();
     const rows = await db
       .select()
       .from(recaps)
@@ -2609,6 +2688,7 @@ export async function createRecapDb(input: {
       : 'all';
 
   try {
+    await ensureRecapCompletionColumnsDb();
     const ownedForms = await db
       .select()
       .from(forms)
@@ -2802,6 +2882,7 @@ export async function createRecapDb(input: {
 export async function getRecapByIdDb(recapId: string, viewerUid: string) {
   if (!isSafeId(recapId)) return null;
   try {
+    await ensureRecapCompletionColumnsDb();
     const rows = await db
       .select()
       .from(recaps)
@@ -2877,6 +2958,10 @@ export async function getRecapByIdDb(recapId: string, viewerUid: string) {
 
     return {
       ...serialized,
+      isCompleted: Boolean(share.isCompleted),
+      completedAt: share.completedAt ? share.completedAt.toISOString() : null,
+      inFinance: Boolean(share.inFinance),
+      inFinanceAt: share.inFinanceAt ? share.inFinanceAt.toISOString() : null,
       feeConfig: partnerFeeConfig ?? undefined,
       paymentStatuses:
         (share.paymentStatuses as Record<string, RecapPaymentStatusEntry> | null) ??
@@ -2900,6 +2985,7 @@ export async function deleteRecapRecordDb(recapId: string, ownerId: string) {
     throw new AppHttpError(400, 'ID rekap tidak valid.');
   }
   try {
+    await ensureRecapCompletionColumnsDb();
     await db.transaction(async (tx) => {
       const rows = await tx
         .select()
@@ -3102,6 +3188,7 @@ export async function updateRecapFeeConfigDb(
   }
   const cleanIncoming = sanitizeFeeConfig(feeConfig);
   try {
+    await ensureRecapCompletionColumnsDb();
     const now = new Date();
     const existingRows = await db
       .select()
@@ -3258,6 +3345,72 @@ export async function updateRecapPaymentStatusesDb(
     if (isAppHttpError(error)) throw error;
     logDbError('updateRecapPaymentStatusesDb', error);
     throw new Error('Gagal memperbarui status pembayaran rekap.', { cause: error });
+  }
+}
+
+export async function updateRecapCompletionDb(
+  recapId: string,
+  ownerId: string,
+  completed: boolean,
+) {
+  if (!isSafeId(recapId)) {
+    throw new AppHttpError(400, 'ID rekap tidak valid.');
+  }
+  const isCompleted = Boolean(completed);
+  try {
+    await ensureRecapCompletionColumnsDb();
+    const now = new Date();
+    const updated = await db
+      .update(recaps)
+      .set({
+        isCompleted,
+        completedAt: isCompleted ? now : null,
+        updatedAt: now,
+      })
+      .where(and(eq(recaps.id, recapId), eq(recaps.ownerId, ownerId)))
+      .returning();
+
+    if (!updated[0]) {
+      throw new AppHttpError(404, 'Rekap tidak ditemukan.');
+    }
+    return serializeRecap(updated[0]);
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('updateRecapCompletionDb', error);
+    throw new Error('Gagal memperbarui status selesai rekap.', { cause: error });
+  }
+}
+
+export async function updateRecapInFinanceDb(
+  recapId: string,
+  ownerId: string,
+  inFinance: boolean,
+) {
+  if (!isSafeId(recapId)) {
+    throw new AppHttpError(400, 'ID rekap tidak valid.');
+  }
+  const flag = Boolean(inFinance);
+  try {
+    await ensureRecapCompletionColumnsDb();
+    const now = new Date();
+    const updated = await db
+      .update(recaps)
+      .set({
+        inFinance: flag,
+        inFinanceAt: flag ? now : null,
+        updatedAt: now,
+      })
+      .where(and(eq(recaps.id, recapId), eq(recaps.ownerId, ownerId)))
+      .returning();
+
+    if (!updated[0]) {
+      throw new AppHttpError(404, 'Rekap tidak ditemukan.');
+    }
+    return serializeRecap(updated[0]);
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('updateRecapInFinanceDb', error);
+    throw new Error('Gagal memperbarui status rekap di Keuangan.', { cause: error });
   }
 }
 
@@ -3428,8 +3581,170 @@ export async function updateRecapSharePaymentStatusesDb(
   }
 }
 
+export async function updateRecapShareCompletionDb(
+  shareId: string,
+  actorUid: string,
+  completed: boolean,
+) {
+  if (!isSafeConnectionId(shareId)) {
+    throw new AppHttpError(400, 'ID bagikan rekap tidak valid.');
+  }
+  const isCompleted = Boolean(completed);
+  try {
+    await ensureRecapCompletionColumnsDb();
+    const now = new Date();
+    const rows = await db
+      .select()
+      .from(recapShares)
+      .where(eq(recapShares.shareId, shareId))
+      .limit(1);
+
+    const share = rows[0];
+    if (!share) {
+      throw new AppHttpError(404, 'Bagikan rekap tidak ditemukan.');
+    }
+    if (share.partnerId !== actorUid) {
+      throw new AppHttpError(403, 'Anda tidak memiliki izin mengubah status selesai rekap ini.');
+    }
+    if (share.status !== 'accepted') {
+      throw new AppHttpError(400, 'Undangan rekap harus diterima terlebih dahulu.');
+    }
+
+    const updated = await db
+      .update(recapShares)
+      .set({
+        isCompleted,
+        completedAt: isCompleted ? now : null,
+        updatedAt: now,
+      })
+      .where(and(eq(recapShares.shareId, shareId), eq(recapShares.partnerId, actorUid)))
+      .returning();
+
+    if (!updated[0]) {
+      throw new AppHttpError(404, 'Bagikan rekap tidak ditemukan.');
+    }
+    return serializeRecapShare(updated[0]);
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('updateRecapShareCompletionDb', error);
+    throw new Error('Gagal memperbarui status selesai rekap bagikan.', {
+      cause: error,
+    });
+  }
+}
+
+export async function updateRecapShareInFinanceDb(
+  shareId: string,
+  actorUid: string,
+  inFinance: boolean,
+) {
+  if (!isSafeConnectionId(shareId)) {
+    throw new AppHttpError(400, 'ID bagikan rekap tidak valid.');
+  }
+  const flag = Boolean(inFinance);
+  try {
+    await ensureRecapCompletionColumnsDb();
+    const now = new Date();
+    const rows = await db
+      .select()
+      .from(recapShares)
+      .where(eq(recapShares.shareId, shareId))
+      .limit(1);
+
+    const share = rows[0];
+    if (!share) {
+      throw new AppHttpError(404, 'Bagikan rekap tidak ditemukan.');
+    }
+    if (share.partnerId !== actorUid) {
+      throw new AppHttpError(403, 'Anda tidak memiliki izin mengatur rekap ini.');
+    }
+    if (share.status !== 'accepted') {
+      throw new AppHttpError(400, 'Undangan rekap harus diterima terlebih dahulu.');
+    }
+
+    const updated = await db
+      .update(recapShares)
+      .set({
+        inFinance: flag,
+        inFinanceAt: flag ? now : null,
+        updatedAt: now,
+      })
+      .where(and(eq(recapShares.shareId, shareId), eq(recapShares.partnerId, actorUid)))
+      .returning();
+
+    if (!updated[0]) {
+      throw new AppHttpError(404, 'Bagikan rekap tidak ditemukan.');
+    }
+    return serializeRecapShare(updated[0]);
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('updateRecapShareInFinanceDb', error);
+    throw new Error('Gagal memperbarui status rekap bagikan di Keuangan.', {
+      cause: error,
+    });
+  }
+}
+
+export async function pullRecapsIntoFinanceDb(
+  userId: string,
+  rawRecapIds: unknown,
+  rawShareIds: unknown,
+) {
+  const recapIds = Array.isArray(rawRecapIds)
+    ? Array.from(new Set(rawRecapIds.filter(isSafeId))).slice(0, 100)
+    : [];
+  const shareIds = Array.isArray(rawShareIds)
+    ? Array.from(new Set(rawShareIds.filter(isSafeConnectionId))).slice(0, 100)
+    : [];
+
+  if (recapIds.length === 0 && shareIds.length === 0) {
+    throw new AppHttpError(400, 'Pilih minimal satu rekap untuk ditarik ke Keuangan.');
+  }
+
+  try {
+    await ensureRecapCompletionColumnsDb();
+    const now = new Date();
+    let updatedRecapsCount = 0;
+    let updatedSharesCount = 0;
+
+    if (recapIds.length > 0) {
+      const updatedRecaps = await db
+        .update(recaps)
+        .set({ inFinance: true, inFinanceAt: now, updatedAt: now })
+        .where(and(eq(recaps.ownerId, userId), inArray(recaps.id, recapIds)))
+        .returning({ id: recaps.id });
+      updatedRecapsCount = updatedRecaps.length;
+    }
+
+    if (shareIds.length > 0) {
+      const updatedShares = await db
+        .update(recapShares)
+        .set({ inFinance: true, inFinanceAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(recapShares.partnerId, userId),
+            eq(recapShares.status, 'accepted'),
+            inArray(recapShares.shareId, shareIds),
+          ),
+        )
+        .returning({ shareId: recapShares.shareId });
+      updatedSharesCount = updatedShares.length;
+    }
+
+    return {
+      updatedRecapsCount,
+      updatedSharesCount,
+    };
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('pullRecapsIntoFinanceDb', error);
+    throw new Error('Gagal menarik rekapitulasi ke Keuangan.', { cause: error });
+  }
+}
+
 export async function listOwnedRecapSharesDb(ownerId: string) {
   try {
+    await ensureRecapCompletionColumnsDb();
     const rows = await db
       .select()
       .from(recapShares)
@@ -3447,6 +3762,7 @@ export async function listOwnedRecapSharesDb(ownerId: string) {
 
 export async function listIncomingRecapSharesDb(partnerId: string) {
   try {
+    await ensureRecapCompletionColumnsDb();
     const rows = await db
       .select()
       .from(recapShares)
@@ -3461,6 +3777,7 @@ export async function listIncomingRecapSharesDb(partnerId: string) {
 
 export async function getPendingRecapShareCountDb(partnerId: string) {
   try {
+    await ensureRecapCompletionColumnsDb();
     const rows = await db
       .select()
       .from(recapShares)
@@ -3606,6 +3923,10 @@ export async function shareRecapToPartnersDb(input: {
               totalSubmissions: partnerSubs.length,
               feeConfig: partnerInitialFeeConfig,
               paymentStatuses: null,
+              isCompleted: false,
+              completedAt: null,
+              inFinance: false,
+              inFinanceAt: null,
               updatedAt: now,
             })
             .where(eq(recapShares.shareId, shareId));

@@ -1,32 +1,34 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowDownToLine,
   ArrowLeft,
+  ArrowRight,
   Check,
   CheckCheck,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
-  Copy,
   CreditCard,
   FileDown,
   FileSpreadsheet,
   FileText,
-  Globe,
   Loader2,
-  Lock,
   Pencil,
   Plus,
-  Trash2,
-  Users,
+  RefreshCw,
+  RotateCcw,
   Wallet,
   XCircle,
 } from 'lucide-react';
+import { useMaintenance } from '@/src/components/MaintenanceGuard';
+import { SuccessToast, type SuccessToastItem } from '@/src/components/SuccessToast';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
+import { useModalFocusTrap } from '@/src/utils/useModalFocusTrap';
 import {
   INITIAL_RECAP_FILTER_STATE,
   RecapGroupFilterControls,
@@ -34,36 +36,64 @@ import {
   type RecapFilterState,
 } from '@/src/components/RecapGroupFilterControls';
 import {
+  PAYMENT_STATUS_META,
+  PaymentActionCell,
+  formatRupiah,
+} from '@/src/features/finance/financePaymentShared';
+import {
+  FinancePendapatanTab,
+  type PaymentFieldErrors,
+} from '@/src/features/finance/FinancePendapatanTab';
+import { PullRecapsModal } from '@/src/features/finance/PullRecapsModal';
+import {
+  CreatePersonalPaymentModal,
+  PersonalPaymentCard,
+  PersonalPaymentDetailView,
+  buildConnectedPayeeOptions,
+} from '@/src/features/finance/PersonalPaymentSection';
+import {
+  subscribeUserPersonalPayments,
+  updatePersonalPaymentCompletion,
+} from '@/src/services/personalPaymentService';
+import {
   buildMultiFormSummary,
   filterSubmissionsForPartnerShare,
   getFeesForGroupFromConfig,
   getLockedRowsForGroupFromConfig,
   getRecapById,
+  pullRecapsIntoFinance,
   resolveOwnerTotalPayout,
   seedDummyRecapFinance,
   subscribeIncomingRecapShares,
   subscribeOwnedRecapShares,
   subscribeUserEarningsSummary,
   subscribeUserRecaps,
+  updateRecapCompletion,
   updateRecapFeeConfig,
+  updateRecapInFinance,
   updateRecapPaymentStatuses,
+  updateRecapShareCompletion,
   updateRecapShareFeeConfig,
+  updateRecapShareInFinance,
   updateRecapSharePaymentStatuses,
 } from '@/src/services/recapService';
 import {
   addMyPaymentMethod,
   deleteMyPaymentMethod,
-  getPaymentInfo,
-  PAYMENT_HOLDER_MAX_LENGTH,
-  PAYMENT_NUMBER_MAX_LENGTH,
-  PAYMENT_PROVIDER_MAX_LENGTH,
   selectDisplayedPaymentMethod,
+  subscribeJoinedTeamConnections,
   subscribeMyPaymentInfo,
   subscribeMyPaymentMethods,
+  subscribeMyTeamConnections,
   updateMyPaymentMethod,
 } from '@/src/services/teamService';
+import {
+  setDashboardEarningsWidgetEnabled,
+  subscribeDashboardEarningsWidgetEnabled,
+} from '@/src/utils/dashboardWidgets';
 import type {
   EarningsLedgerItem,
+  PersonalPaymentRecord,
   RecapApprovalFilter,
   RecapFeeConfig,
   RecapPaymentStatus,
@@ -72,76 +102,24 @@ import type {
   RecapShareRecord,
   RecapSubmissionItem,
 } from '@/src/types/recap';
-import {
-  maskAccountHolder,
-  type PaymentInfo,
-  type PaymentMethod,
-  type VisibilityScope,
+import type {
+  PaymentInfo,
+  PaymentMethod,
+  TeamConnection,
+  VisibilityScope,
 } from '@/src/types/user';
 import { formatIndonesianDate, formatIndonesianDateTime } from '@/src/utils/date';
 import { exportRecapToPdf } from '@/src/utils/recapPdfExport';
 import { exportRecapToSpreadsheet } from '@/src/utils/recapSpreadsheetExport';
 
 type FinanceTab = 'pembayaran' | 'pendapatan';
-
-const PAYMENT_STATUS_META: Record<
-  RecapPaymentStatus,
-  {
-    label: string;
-    buttonClass: string;
-  }
-> = {
-  unpaid: {
-    label: 'Belum Dibayar',
-    buttonClass: 'text-slate-500 hover:text-slate-700 hover:bg-slate-100',
-  },
-  paid: {
-    label: 'Sudah Dibayar',
-    buttonClass: 'text-emerald-600 hover:text-emerald-800 hover:bg-emerald-50',
-  },
-  hold: {
-    label: 'Ditahan',
-    buttonClass: 'text-amber-600 hover:text-amber-800 hover:bg-amber-50',
-  },
-  issue: {
-    label: 'Kendala Rekening',
-    buttonClass: 'text-orange-600 hover:text-orange-800 hover:bg-orange-50',
-  },
-  cancelled: {
-    label: 'Dibatalkan',
-    buttonClass: 'text-red-500 hover:text-red-700 hover:bg-red-50',
-  },
-};
-
-function renderPaymentStatusIcon(status: RecapPaymentStatus) {
-  switch (status) {
-    case 'paid':
-      return <CheckCircle2 className="w-4 h-4" />;
-    case 'hold':
-      return <Clock className="w-4 h-4" />;
-    case 'issue':
-      return <AlertTriangle className="w-4 h-4" />;
-    case 'cancelled':
-      return <XCircle className="w-4 h-4" />;
-    case 'unpaid':
-    default:
-      return <CreditCard className="w-4 h-4" />;
-  }
-}
+type RecapCompletionFilter = 'all' | 'pending' | 'completed';
 
 function formatPaymentStatusForExport(entry?: RecapPaymentStatusEntry): string {
   const status: RecapPaymentStatus = entry?.status ?? 'unpaid';
   const label = PAYMENT_STATUS_META[status].label;
   const note = entry?.note?.trim();
   return note ? `${label} (${note})` : label;
-}
-
-function formatRupiah(amount: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    maximumFractionDigits: 0,
-  }).format(amount);
 }
 
 function getUserIdForLabel(
@@ -249,258 +227,7 @@ function buildInitialLockedByGroup(
   return out;
 }
 
-interface PaymentActionCellProps {
-  userId: string | null;
-  rowLabel: string;
-  subtotal: number;
-  statusEntry?: RecapPaymentStatusEntry;
-  onUpdateStatus: (status: RecapPaymentStatus, note?: string) => void;
-}
 
-function PaymentActionCell({
-  userId,
-  rowLabel,
-  subtotal,
-  statusEntry,
-  onUpdateStatus,
-}: PaymentActionCellProps) {
-  const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null | undefined>(undefined);
-  const [loading, setLoading] = useState(false);
-  const [showModal, setShowModal] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState(false);
-  const [noteInput, setNoteInput] = useState('');
-
-  const currentStatus: RecapPaymentStatus = statusEntry?.status ?? 'unpaid';
-  const meta = PAYMENT_STATUS_META[currentStatus];
-
-  const handleOpenModal = async () => {
-    setNoteInput(statusEntry?.note ?? '');
-    if (!userId || paymentInfo !== undefined) {
-      setShowModal(true);
-      return;
-    }
-    setLoading(true);
-    try {
-      const info = await getPaymentInfo(userId);
-      setPaymentInfo(info);
-    } catch {
-      setPaymentInfo(null);
-    } finally {
-      setLoading(false);
-      setShowModal(true);
-    }
-  };
-
-  const handleCopy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopyError(false);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopyError(true);
-      window.setTimeout(() => setCopyError(false), 2500);
-    }
-  };
-
-  const handleSelectStatus = (nextStatus: RecapPaymentStatus) => {
-    onUpdateStatus(nextStatus, noteInput.trim());
-    setShowModal(false);
-  };
-
-  const buttonTitle = statusEntry?.note
-    ? `${meta.label} (${statusEntry.note})`
-    : meta.label;
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          void handleOpenModal();
-        }}
-        title={buttonTitle}
-        aria-label={`Pembayaran ${rowLabel}: ${meta.label}`}
-        className={`inline-flex items-center justify-center p-1.5 rounded-lg transition-colors cursor-pointer ${meta.buttonClass}`}
-      >
-        {loading ? (
-          <Loader2 className="w-4 h-4 animate-spin" />
-        ) : (
-          renderPaymentStatusIcon(currentStatus)
-        )}
-      </button>
-
-      {showModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 text-left">
-          <div
-            className="fixed inset-0"
-            onClick={() => setShowModal(false)}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 bg-white rounded-xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Informasi & Status Pembayaran
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                <span className="font-medium text-slate-700">{rowLabel}</span>
-                {subtotal > 0 && (
-                  <span className="font-mono tabular-nums text-emerald-700 font-semibold">
-                    {' '}· {formatRupiah(subtotal)}
-                  </span>
-                )}
-              </p>
-            </div>
-
-            {paymentInfo ? (
-              <div className="space-y-2.5 bg-slate-50 p-3.5 rounded-lg border border-slate-200 text-sm">
-                <div>
-                  <span className="text-xs text-slate-500 block">Bank / E-Wallet</span>
-                  <span className="font-semibold text-slate-900">
-                    {paymentInfo.providerName}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 block">Nomor Rekening / Akun</span>
-                  <div className="flex items-center justify-between gap-2 mt-0.5">
-                    <span className="font-mono font-medium text-slate-900">
-                      {paymentInfo.accountNumber}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(paymentInfo.accountNumber)}
-                      className="px-2 py-1 text-xs bg-white border border-slate-300 rounded hover:bg-slate-100 text-slate-700 flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                    >
-                      {copied ? (
-                        <Check className="w-3 h-3 text-emerald-600" />
-                      ) : (
-                        <Copy className="w-3 h-3" />
-                      )}
-                      <span>
-                        {copyError ? 'Gagal' : copied ? 'Disalin' : 'Salin'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500 block">Atas Nama (a.n.)</span>
-                  <span className="font-medium text-slate-900">
-                    {maskAccountHolder(paymentInfo.accountHolder)}
-                  </span>
-                </div>
-              </div>
-            ) : userId ? (
-              <div className="flex items-start gap-2.5 p-3 bg-amber-50 text-amber-800 rounded-lg border border-amber-200 text-xs">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <p>
-                  Belum mengisi informasi rekening atau belum terhubung sebagai tim/partner langsung dengan Anda.
-                </p>
-              </div>
-            ) : (
-              <div className="p-3 bg-slate-50 text-slate-600 rounded-lg border border-slate-200 text-xs">
-                Informasi rekening ditampilkan pada pengelompokan Pengguna atau Tim.
-              </div>
-            )}
-
-            <div className="pt-2 border-t border-slate-100 space-y-3">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-500">Status saat ini:</span>
-                <span className="font-semibold text-slate-800">{meta.label}</span>
-              </div>
-
-              <input
-                type="text"
-                maxLength={120}
-                value={noteInput}
-                onChange={(e) => setNoteInput(e.target.value)}
-                placeholder="Catatan singkat (opsional)"
-                aria-label="Catatan status pembayaran"
-                className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
-              />
-
-              <button
-                type="button"
-                onClick={() => handleSelectStatus('paid')}
-                className="w-full py-2 px-3 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Tandai Sudah Dibayar</span>
-              </button>
-
-              <div>
-                <p className="text-[11px] font-medium text-slate-500 mb-1.5">
-                  Kondisi Lain
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectStatus('hold')}
-                    className={`px-2.5 py-2 text-xs font-medium rounded-lg border flex items-center gap-1.5 transition-colors cursor-pointer ${
-                      currentStatus === 'hold'
-                        ? 'bg-amber-50 border-amber-300 text-amber-800'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                    <span>Ditahan</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectStatus('issue')}
-                    className={`px-2.5 py-2 text-xs font-medium rounded-lg border flex items-center gap-1.5 transition-colors cursor-pointer ${
-                      currentStatus === 'issue'
-                        ? 'bg-orange-50 border-orange-300 text-orange-800'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
-                    <span>Kendala Rekening</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectStatus('cancelled')}
-                    className={`px-2.5 py-2 text-xs font-medium rounded-lg border flex items-center gap-1.5 transition-colors cursor-pointer ${
-                      currentStatus === 'cancelled'
-                        ? 'bg-red-50 border-red-300 text-red-700'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                    <span>Dibatalkan</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectStatus('unpaid')}
-                    className={`px-2.5 py-2 text-xs font-medium rounded-lg border flex items-center gap-1.5 transition-colors cursor-pointer ${
-                      currentStatus === 'unpaid'
-                        ? 'bg-slate-100 border-slate-300 text-slate-900'
-                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <CreditCard className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                    <span>Belum Dibayar</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="pt-1 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setShowModal(false)}
-                className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 cursor-pointer"
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
 
 interface FinanceRecapPayoutPanelProps {
   recap: RecapRecord;
@@ -509,6 +236,9 @@ interface FinanceRecapPayoutPanelProps {
   isRecipient: boolean;
   formsBreakdown: Array<{ formTitle: string; count: number; quota?: number | null }>;
   pdfWatermark: boolean;
+  maintenanceLocked?: boolean;
+  onUnsavedFeesChange?: (dirty: boolean) => void;
+  onSuccessToast?: (message: string) => void;
 }
 
 function FinanceRecapPayoutPanel({
@@ -518,6 +248,9 @@ function FinanceRecapPayoutPanel({
   isRecipient,
   formsBreakdown,
   pdfWatermark,
+  maintenanceLocked = false,
+  onUnsavedFeesChange,
+  onSuccessToast,
 }: FinanceRecapPayoutPanelProps) {
   const submissions = recap.summaryData.submissions ?? [];
   const isQuotaMode = !isRecipient && recap.summaryData.recapBasis === 'quota';
@@ -591,10 +324,19 @@ function FinanceRecapPayoutPanel({
   const quickFeeInputRef = useRef<HTMLInputElement | null>(null);
   const firstRowFeeInputRef = useRef<HTMLInputElement | null>(null);
   const baseFeeInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfModalRef = useRef<HTMLDivElement>(null);
+  const pdfTitleId = useId();
+  const bulkModalRef = useRef<HTMLDivElement>(null);
+  const bulkTitleId = useId();
   const submitSuccessTimerRef = useRef<number | null>(null);
   const lastContextKeyRef = useRef<string>('');
   const lastServerFeeJsonRef = useRef<string>('');
   const lastServerStatusJsonRef = useRef<string>('');
+
+  useModalFocusTrap(pdfConfirmOpen, pdfModalRef, () => setPdfConfirmOpen(false));
+  useModalFocusTrap(bulkPaymentModalOpen, bulkModalRef, () =>
+    setBulkPaymentModalOpen(false),
+  );
 
   const contextKey = `${recap.id}:${shareRecord?.id ?? 'owner'}`;
 
@@ -675,6 +417,16 @@ function FinanceRecapPayoutPanel({
     serverFeeConfig,
     serverPaymentStatuses,
   ]);
+
+  useEffect(() => {
+    onUnsavedFeesChange?.(hasUnsavedFees);
+  }, [hasUnsavedFees, onUnsavedFeesChange]);
+
+  useEffect(() => {
+    return () => {
+      onUnsavedFeesChange?.(false);
+    };
+  }, [onUnsavedFeesChange]);
 
   useEffect(() => {
     return () => {
@@ -954,6 +706,7 @@ function FinanceRecapPayoutPanel({
       setEditingUnlocked(false);
       setHasUnsavedFees(false);
       setSubmitSuccess(true);
+      onSuccessToast?.('Nominal fee berhasil disimpan.');
       if (submitSuccessTimerRef.current !== null) {
         window.clearTimeout(submitSuccessTimerRef.current);
       }
@@ -976,6 +729,7 @@ function FinanceRecapPayoutPanel({
     status: RecapPaymentStatus,
     note?: string,
   ) => {
+    if (maintenanceLocked) return;
     const cleanNote = (note ?? '').trim().slice(0, 120);
     const previousStatuses = paymentStatuses;
     const nextStatuses = { ...paymentStatuses };
@@ -997,6 +751,7 @@ function FinanceRecapPayoutPanel({
       } else if (!isRecipient) {
         await updateRecapPaymentStatuses(recap.id, nextStatuses);
       }
+      onSuccessToast?.('Status pembayaran diperbarui.');
     } catch (error) {
       setPaymentStatuses(previousStatuses);
       setSummaryError(
@@ -1012,6 +767,7 @@ function FinanceRecapPayoutPanel({
     note?: string,
     onlyUnpaid = false,
   ) => {
+    if (maintenanceLocked) return;
     const cleanNote = (note ?? '').trim().slice(0, 120);
     const previousStatuses = paymentStatuses;
     const nextStatuses = { ...paymentStatuses };
@@ -1046,6 +802,7 @@ function FinanceRecapPayoutPanel({
       } else if (!isRecipient) {
         await updateRecapPaymentStatuses(recap.id, nextStatuses);
       }
+      onSuccessToast?.('Status pembayaran diperbarui sekaligus.');
     } catch (error) {
       setPaymentStatuses(previousStatuses);
       setSummaryError(
@@ -1344,7 +1101,7 @@ function FinanceRecapPayoutPanel({
 
   if (submissions.length === 0 && (!isQuotaMode || summary.rows.length === 0)) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-8 text-center">
         <p className="text-sm text-slate-500">
           Belum ada data tugas pada rekap ini untuk dihitung pembayarannya.
         </p>
@@ -1353,27 +1110,33 @@ function FinanceRecapPayoutPanel({
   }
 
   const isAnyExporting = exportingPdf || exportingXlsx || exportingCsv;
-  const isBaseFeeInputDisabled = isRecipient || (!editingUnlocked && baseFeeLocked);
+  const isBaseFeeInputDisabled =
+    maintenanceLocked || isRecipient || (!editingUnlocked && baseFeeLocked);
 
   return (
-    <section className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-      <div className="p-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="text-base font-semibold text-slate-900 mr-1">
-            Rincian Pembayaran
-          </h2>
+    <section className="fb-finance-surface border border-slate-200/80 rounded-3xl overflow-hidden">
+      <div className="p-5 sm:p-6 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" />
+            </span>
+            <h2 className="text-base font-semibold text-slate-900">
+              Rincian Pembayaran
+            </h2>
+          </div>
 
           <div className="relative">
             <button
               type="button"
               disabled={isAnyExporting}
               onClick={() => setExportDropdownOpen(!exportDropdownOpen)}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="min-h-10 sm:min-h-9 px-3.5 py-1.5 text-xs font-semibold rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               {isAnyExporting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <FileDown className="w-3.5 h-3.5" />
+                <FileDown className="w-3.5 h-3.5 text-brand-600" />
               )}
               <span>Export</span>
               <ChevronDown className="w-3.5 h-3.5 text-slate-500 ml-0.5" />
@@ -1386,11 +1149,11 @@ function FinanceRecapPayoutPanel({
                   onClick={() => setExportDropdownOpen(false)}
                   aria-hidden="true"
                 />
-                <div className="absolute left-0 mt-1.5 w-48 bg-white rounded-xl shadow-lg border border-slate-200 py-1.5 z-30 text-xs text-slate-700">
+                <div className="absolute left-0 mt-1.5 w-48 bg-white rounded-2xl shadow-lg border border-slate-200 py-1.5 z-30 text-xs text-slate-700 fb-modal-panel">
                   <button
                     type="button"
                     onClick={handleExportPdfClick}
-                    className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
+                    className="w-full text-left px-3.5 py-2.5 sm:py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
                   >
                     <FileDown className="w-4 h-4 text-rose-600" />
                     <span>Export ke PDF (.pdf)</span>
@@ -1398,7 +1161,7 @@ function FinanceRecapPayoutPanel({
                   <button
                     type="button"
                     onClick={handleExportXlsx}
-                    className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
+                    className="w-full text-left px-3.5 py-2.5 sm:py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
                   >
                     <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                     <span>Export ke Excel (.xlsx)</span>
@@ -1406,7 +1169,7 @@ function FinanceRecapPayoutPanel({
                   <button
                     type="button"
                     onClick={handleExportCsv}
-                    className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
+                    className="w-full text-left px-3.5 py-2.5 sm:py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
                   >
                     <FileText className="w-4 h-4 text-blue-600" />
                     <span>Export ke CSV (.csv)</span>
@@ -1420,6 +1183,7 @@ function FinanceRecapPayoutPanel({
         <RecapGroupFilterControls
           activeGroupBy={activeGroupBy}
           hasApprovement={hasApprovement}
+          showTabLabels
           onChangeGroupBy={(next) => {
             setGroupBy(next);
             setEditingUnlocked(false);
@@ -1438,16 +1202,16 @@ function FinanceRecapPayoutPanel({
       {summaryError && (
         <div
           role="alert"
-          className="mx-4 mt-3 flex items-center gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700"
+          className="mx-5 mt-4 flex items-center gap-2.5 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700"
         >
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{summaryError}</span>
         </div>
       )}
 
-      <div className="p-4 bg-brand-50/50 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+      <div className="p-4 sm:px-6 bg-brand-50/50 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
         <div className="flex flex-wrap items-center gap-3 w-full lg:w-auto">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <label
               htmlFor="finance-base-fee"
               className="font-semibold text-slate-700 whitespace-nowrap"
@@ -1462,7 +1226,7 @@ function FinanceRecapPayoutPanel({
               disabled={isBaseFeeInputDisabled}
               value={baseFeeStr}
               onChange={(e) => handleBaseFeeChange(e.target.value)}
-              className={`px-3 py-1.5 border rounded-lg w-32 font-mono tabular-nums ${
+              className={`px-3 py-1.5 border rounded-xl w-32 font-mono tabular-nums transition-colors ${
                 isBaseFeeInputDisabled
                   ? 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
                   : 'bg-white border-slate-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500'
@@ -1472,7 +1236,7 @@ function FinanceRecapPayoutPanel({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-200/80 text-slate-700">
+        <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 pt-2.5 lg:pt-0 border-t lg:border-t-0 border-slate-200/80 text-slate-700">
           {effectiveBaseFee > 0 && (
             <div className="flex flex-wrap items-center gap-4">
               <div>
@@ -1504,15 +1268,22 @@ function FinanceRecapPayoutPanel({
             </div>
           )}
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {hasUnsavedFees && (
+              <span className="inline-flex items-center px-2.5 py-1 text-xs font-medium rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                Belum disimpan
+              </span>
+            )}
+
             {!editingUnlocked && hasLockedValuesInView && (
               <button
                 type="button"
+                disabled={maintenanceLocked}
                 onClick={() => {
                   setEditingUnlocked(true);
                   setSubmitSuccess(false);
                 }}
-                className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 min-h-10 sm:min-h-9 px-3.5 py-1.5 text-xs font-semibold rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Pencil className="w-3.5 h-3.5" />
                 <span>Ubah</span>
@@ -1521,9 +1292,9 @@ function FinanceRecapPayoutPanel({
 
             <button
               type="button"
-              disabled={submittingFees}
+              disabled={submittingFees || maintenanceLocked}
               onClick={() => void handleSubmitFeeConfig()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-brand-600 hover:bg-brand-700 disabled:opacity-60 text-white transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-10 sm:min-h-9 px-4 py-1.5 text-xs font-semibold rounded-full bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap disabled:cursor-not-allowed"
             >
               {submittingFees ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1542,186 +1313,356 @@ function FinanceRecapPayoutPanel({
         </div>
       </div>
 
-      <div className="max-h-[32rem] overflow-y-auto">
+      <div className="md:max-h-[32rem] md:overflow-y-auto">
         {summary.rows.length === 0 ? (
-          <p className="py-10 text-center text-sm text-slate-500">
+          <p className="py-12 text-center text-sm text-slate-500">
             Tidak ada data yang cocok dengan filter yang dipilih.
           </p>
         ) : (
-          <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
-              <tr className="bg-brand-50/40 border-b border-slate-200 text-xs">
-                <th
-                  colSpan={2}
-                  className="py-2 px-4 text-right font-medium text-slate-600"
-                >
-                  <label htmlFor="finance-quick-fee-input">
+          <>
+            {/* Mobile Cards View (< md) */}
+            <div className="md:hidden">
+              <div className="p-4 bg-brand-50/40 border-b border-slate-200/80 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="finance-quick-fee-mobile"
+                    className="font-medium text-slate-700"
+                  >
                     {quickFeeScopeLabel}
                   </label>
-                </th>
-                <th className="py-2 px-4 text-right whitespace-nowrap w-36">
-                  <input
-                    id="finance-quick-fee-input"
-                    ref={quickFeeInputRef}
-                    type="number"
-                    min={0}
-                    disabled={!hasEditableVisibleRows}
-                    value={quickFeeStr}
-                    onChange={(e) => handleQuickFeeChange(e.target.value)}
-                    placeholder="0"
-                    aria-label={quickFeeScopeLabel}
-                    className={`w-32 px-2 py-1 text-right text-xs font-mono tabular-nums border rounded ${
-                      !hasEditableVisibleRows
-                        ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
-                        : 'bg-white border-brand-300 text-slate-900 focus:outline-none focus:ring-1 focus:ring-brand-600'
-                    }`}
-                  />
-                </th>
-                <th colSpan={2} className="py-2 px-4" />
-              </tr>
-              <tr className="text-xs font-medium text-slate-600">
-                <th className="py-3 px-4">{activeLabel}</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap w-24">Total</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap w-36">
-                  Fee Satuan (Rp)
-                </th>
-                <th className="py-3 px-4 text-right whitespace-nowrap w-36">
-                  Subtotal
-                </th>
-                <th className="py-3 px-4 text-center whitespace-nowrap w-28">
                   <button
                     type="button"
+                    disabled={maintenanceLocked}
                     onClick={() => {
                       setBulkNoteInput('');
                       setBulkOnlyUnpaid(false);
                       setBulkPaymentModalOpen(true);
                     }}
-                    title="Atur status pembayaran sekaligus"
-                    aria-label="Atur status pembayaran sekaligus"
-                    className="inline-flex items-center justify-center gap-1 px-2 py-1 rounded-md text-xs font-medium text-slate-700 hover:text-brand-700 hover:bg-brand-50 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-9 px-3 py-1 rounded-full bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
                   >
-                    <span>Status</span>
                     <CheckCheck className="w-3.5 h-3.5 text-brand-600" />
+                    <span>Status Sekaligus</span>
                   </button>
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {summary.rows.map((row, rowIdx) => {
-                const resolvedUserId = getUserIdForLabel(
-                  filteredSubmissions,
-                  activeGroupBy,
-                  row.label,
-                );
-                const currentFee = Math.max(0, Number(currentGroupFees[row.key]) || 0);
-                const subtotal = row.count * currentFee;
-                const isRowLocked =
-                  !editingUnlocked && lockedSetForActiveGroup.has(row.key);
-                const inputVal =
-                  draftFeeStrs[activeGroupBy]?.[row.key] !== undefined
-                    ? draftFeeStrs[activeGroupBy][row.key]
-                    : String(currentFee);
-                return (
-                  <tr key={row.key} className="hover:bg-slate-50 transition-colors">
-                    <td
-                      className={`py-2.5 px-4 ${
-                        row.isEmpty ? 'text-slate-400' : 'text-slate-800'
+                </div>
+                <input
+                  id="finance-quick-fee-mobile"
+                  type="number"
+                  min={0}
+                  disabled={!hasEditableVisibleRows || maintenanceLocked}
+                  value={quickFeeStr}
+                  onChange={(e) => handleQuickFeeChange(e.target.value)}
+                  placeholder="Isi fee seragam (Rp)"
+                  className={`w-full min-h-11 px-3.5 py-2 text-xs font-mono tabular-nums border rounded-xl ${
+                    !hasEditableVisibleRows || maintenanceLocked
+                      ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                      : 'bg-white border-brand-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-600'
+                  }`}
+                />
+              </div>
+
+              <div className="divide-y divide-slate-100">
+                {summary.rows.map((row) => {
+                  const resolvedUserId = getUserIdForLabel(
+                    filteredSubmissions,
+                    activeGroupBy,
+                    row.label,
+                  );
+                  const currentFee = Math.max(0, Number(currentGroupFees[row.key]) || 0);
+                  const subtotal = row.count * currentFee;
+                  const isRowLocked =
+                    maintenanceLocked ||
+                    (!editingUnlocked && lockedSetForActiveGroup.has(row.key));
+                  const inputVal =
+                    draftFeeStrs[activeGroupBy]?.[row.key] !== undefined
+                      ? draftFeeStrs[activeGroupBy][row.key]
+                      : String(currentFee);
+                  const statusEntry = effectivePaymentStatuses[row.key];
+                  const statusMeta =
+                    PAYMENT_STATUS_META[statusEntry?.status ?? 'unpaid'];
+
+                  return (
+                    <div key={row.key} className="p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-sm font-semibold truncate ${
+                              row.isEmpty ? 'text-slate-400' : 'text-slate-900'
+                            }`}
+                          >
+                            {row.label}
+                          </p>
+                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                            {row.count} item ·{' '}
+                            <span className={`font-semibold ${statusMeta.textClass}`}>
+                              {statusMeta.label}
+                            </span>
+                          </p>
+                          {statusEntry?.note && (
+                            <p className="text-xs text-slate-500 mt-0.5 truncate">
+                              {statusEntry.note}
+                            </p>
+                          )}
+                        </div>
+                        <PaymentActionCell
+                          userId={resolvedUserId}
+                          rowLabel={row.label}
+                          subtotal={subtotal}
+                          disabled={maintenanceLocked}
+                          statusEntry={statusEntry}
+                          onUpdateStatus={(status, note) =>
+                            handleUpdatePaymentStatus(row.key, status, note)
+                          }
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex-1 max-w-[180px]">
+                          <label
+                            htmlFor={`mobile-row-fee-${row.key}`}
+                            className="sr-only"
+                          >
+                            Fee satuan untuk {row.label}
+                          </label>
+                          <input
+                            id={`mobile-row-fee-${row.key}`}
+                            type="number"
+                            min={0}
+                            disabled={isRowLocked}
+                            value={inputVal}
+                            onChange={(e) =>
+                              handleRowFeeChange(row.key, e.target.value)
+                            }
+                            onBlur={() => handleRowFeeBlur(row.key)}
+                            className={`w-full min-h-11 px-3 py-2 text-xs font-mono tabular-nums border rounded-xl ${
+                              isRowLocked
+                                ? 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
+                                : 'bg-slate-50 border-slate-200 text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600'
+                            }`}
+                          />
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="block text-xs text-slate-500">Subtotal</span>
+                          <span className="font-mono tabular-nums font-bold text-sm text-emerald-700">
+                            {formatRupiah(subtotal)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="p-4 bg-slate-50/80 border-t border-slate-200 flex items-center justify-between gap-3 text-xs">
+                <div>
+                  <p className="font-semibold text-slate-800 tabular-nums">
+                    {summary.rows.length} kelompok · {summary.totalMatches} total
+                  </p>
+                  <p className="text-slate-500 font-mono tabular-nums mt-0.5">
+                    {paidCount}/{summary.rows.length} sudah dibayar
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-slate-500">Grand Total</p>
+                  <p className="font-mono tabular-nums font-bold text-base text-emerald-800">
+                    {formatRupiah(grandTotalPayment)}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Desktop Table View (>= md) */}
+            <table className="hidden md:table w-full text-left border-collapse">
+              <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
+                <tr className="bg-brand-50/40 border-b border-slate-200 text-xs">
+                  <th
+                    colSpan={2}
+                    className="py-2.5 px-5 text-right font-medium text-slate-600"
+                  >
+                    <label htmlFor="finance-quick-fee-input">
+                      {quickFeeScopeLabel}
+                    </label>
+                  </th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap w-36">
+                    <input
+                      id="finance-quick-fee-input"
+                      ref={quickFeeInputRef}
+                      type="number"
+                      min={0}
+                      disabled={!hasEditableVisibleRows || maintenanceLocked}
+                      value={quickFeeStr}
+                      onChange={(e) => handleQuickFeeChange(e.target.value)}
+                      placeholder="0"
+                      aria-label={quickFeeScopeLabel}
+                      className={`w-32 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums border rounded-xl ${
+                        !hasEditableVisibleRows || maintenanceLocked
+                          ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                          : 'bg-white border-brand-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-600'
                       }`}
+                    />
+                  </th>
+                  <th colSpan={2} className="py-2.5 px-4" />
+                </tr>
+                <tr className="text-xs font-medium text-slate-600">
+                  <th className="py-3 px-5">{activeLabel}</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap w-24">Total</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap w-36">
+                    Fee Satuan (Rp)
+                  </th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap w-36">
+                    Subtotal
+                  </th>
+                  <th className="py-3 px-4 text-center whitespace-nowrap w-28">
+                    <button
+                      type="button"
+                      disabled={maintenanceLocked}
+                      onClick={() => {
+                        setBulkNoteInput('');
+                        setBulkOnlyUnpaid(false);
+                        setBulkPaymentModalOpen(true);
+                      }}
+                      title="Atur status pembayaran sekaligus"
+                      aria-label="Atur status pembayaran sekaligus"
+                      className="inline-flex items-center justify-center gap-1 min-h-9 px-3 py-1 rounded-full text-xs font-medium text-slate-700 hover:text-brand-700 hover:bg-brand-50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      <span>{row.label}</span>
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium text-slate-900">
-                      {row.count}
-                    </td>
-                    <td className="py-2 px-4 text-right">
-                      <input
-                        ref={rowIdx === 0 ? firstRowFeeInputRef : undefined}
-                        type="number"
-                        min={0}
-                        disabled={isRowLocked}
-                        aria-label={`Fee satuan untuk ${row.label}`}
-                        value={inputVal}
-                        onChange={(e) =>
-                          handleRowFeeChange(row.key, e.target.value)
-                        }
-                        onBlur={() => handleRowFeeBlur(row.key)}
-                        className={`w-32 px-2 py-1 text-right text-xs font-mono tabular-nums border rounded ${
-                          isRowLocked
-                            ? 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
-                            : 'bg-slate-50 border-slate-200 text-slate-900 focus:outline-none focus:bg-white focus:ring-1 focus:ring-brand-600'
+                      <span>Status</span>
+                      <CheckCheck className="w-3.5 h-3.5 text-brand-600" />
+                    </button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {summary.rows.map((row, rowIdx) => {
+                  const resolvedUserId = getUserIdForLabel(
+                    filteredSubmissions,
+                    activeGroupBy,
+                    row.label,
+                  );
+                  const currentFee = Math.max(0, Number(currentGroupFees[row.key]) || 0);
+                  const subtotal = row.count * currentFee;
+                  const isRowLocked =
+                    maintenanceLocked ||
+                    (!editingUnlocked && lockedSetForActiveGroup.has(row.key));
+                  const inputVal =
+                    draftFeeStrs[activeGroupBy]?.[row.key] !== undefined
+                      ? draftFeeStrs[activeGroupBy][row.key]
+                      : String(currentFee);
+                  return (
+                    <tr key={row.key} className="hover:bg-slate-50/70 transition-colors">
+                      <td
+                        className={`py-3 px-5 ${
+                          row.isEmpty ? 'text-slate-400' : 'text-slate-800'
                         }`}
-                      />
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
-                      {formatRupiah(subtotal)}
-                    </td>
-                    <td className="py-2 px-4 text-center">
-                      <PaymentActionCell
-                        userId={resolvedUserId}
-                        rowLabel={row.label}
-                        subtotal={subtotal}
-                        statusEntry={effectivePaymentStatuses[row.key]}
-                        onUpdateStatus={(status, note) =>
-                          handleUpdatePaymentStatus(row.key, status, note)
-                        }
-                      />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot className="bg-slate-50 border-t border-slate-200 text-sm">
-              <tr>
-                <td className="py-2.5 px-4 font-medium text-slate-700">
-                  Total ({summary.rows.length} kelompok)
-                </td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
-                  {summary.totalMatches}
-                </td>
-                <td className="py-2.5 px-4 text-right text-xs text-slate-500 font-medium">
-                  Grand Total:
-                </td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-emerald-800 text-base">
-                  {formatRupiah(grandTotalPayment)}
-                </td>
-                <td className="py-2.5 px-4 text-center text-xs font-medium text-slate-600 whitespace-nowrap font-mono tabular-nums">
-                  {paidCount}/{summary.rows.length}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+                      >
+                        <span>{row.label}</span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900">
+                        {row.count}
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <input
+                          ref={rowIdx === 0 ? firstRowFeeInputRef : undefined}
+                          type="number"
+                          min={0}
+                          disabled={isRowLocked}
+                          aria-label={`Fee satuan untuk ${row.label}`}
+                          value={inputVal}
+                          onChange={(e) =>
+                            handleRowFeeChange(row.key, e.target.value)
+                          }
+                          onBlur={() => handleRowFeeBlur(row.key)}
+                          className={`w-32 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums border rounded-xl ${
+                            isRowLocked
+                              ? 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
+                              : 'bg-slate-50 border-slate-200 text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600'
+                          }`}
+                        />
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
+                        {formatRupiah(subtotal)}
+                      </td>
+                      <td className="py-2.5 px-4 text-center">
+                        <PaymentActionCell
+                          userId={resolvedUserId}
+                          rowLabel={row.label}
+                          subtotal={subtotal}
+                          disabled={maintenanceLocked}
+                          statusEntry={effectivePaymentStatuses[row.key]}
+                          onUpdateStatus={(status, note) =>
+                            handleUpdatePaymentStatus(row.key, status, note)
+                          }
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot className="bg-slate-50/80 border-t border-slate-200 text-sm">
+                <tr>
+                  <td className="py-3 px-5 font-medium text-slate-700">
+                    Total ({summary.rows.length} kelompok)
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
+                    {summary.totalMatches}
+                  </td>
+                  <td className="py-3 px-4 text-right text-xs text-slate-500 font-medium">
+                    Grand Total:
+                  </td>
+                  <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-emerald-800 text-base">
+                    {formatRupiah(grandTotalPayment)}
+                  </td>
+                  <td className="py-3 px-4 text-center text-xs font-medium text-slate-600 whitespace-nowrap font-mono tabular-nums">
+                    {paidCount}/{summary.rows.length}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </>
         )}
       </div>
 
       {pdfConfirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
           <div
             className="fixed inset-0"
             onClick={() => setPdfConfirmOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200">
-            <h3 className="text-base font-bold text-slate-900">
-              Nilai Fee Belum Diisi
-            </h3>
-            <p className="mt-2 text-sm text-slate-600">
-              Nominal fee pembayaran belum diisi. Anda dapat mengekspor PDF tanpa penghitungan biaya atau mengisi nominal fee terlebih dahulu.
-            </p>
-            <div className="mt-5 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
+          <div
+            ref={pdfModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={pdfTitleId}
+            tabIndex={-1}
+            className="relative z-10 bg-white rounded-3xl shadow-xl max-w-md w-full p-6 border border-slate-200 outline-none fb-modal-panel"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+                <FileDown className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 id={pdfTitleId} className="text-base font-bold text-slate-900">
+                  Nilai Fee Belum Diisi
+                </h3>
+                <p className="mt-1.5 text-sm text-slate-600 leading-relaxed">
+                  Nominal fee pembayaran belum diisi. Anda dapat mengekspor PDF tanpa penghitungan biaya atau mengisi nominal fee terlebih dahulu.
+                </p>
+              </div>
+            </div>
+            <div className="mt-6 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setPdfConfirmOpen(false);
                   void runPdfExport(false);
                 }}
-                className="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                className="min-h-11 sm:min-h-9 px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-full transition-colors cursor-pointer"
               >
                 Export Tanpa Fee
               </button>
               <button
                 type="button"
                 onClick={handleFillPaymentFirst}
-                className="px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer"
+                className="min-h-11 sm:min-h-9 px-5 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs transition-colors cursor-pointer"
               >
                 Isi Nominal Fee
               </button>
@@ -1731,24 +1672,39 @@ function FinanceRecapPayoutPanel({
       )}
 
       {bulkPaymentModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 text-left">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] text-left fb-modal-backdrop">
           <div
             className="fixed inset-0"
             onClick={() => setBulkPaymentModalOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative z-10 bg-white rounded-xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4">
-            <div>
-              <h3 className="text-base font-semibold text-slate-900">
-                Status Pembayaran Sekaligus
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Terapkan ke{' '}
-                <span className="font-semibold text-slate-700">
-                  {bulkOnlyUnpaid ? unpaidVisibleCount : summary.rows.length}
-                </span>{' '}
-                baris ditampilkan
-              </p>
+          <div
+            ref={bulkModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={bulkTitleId}
+            tabIndex={-1}
+            className="relative z-10 bg-white rounded-3xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4 outline-none fb-modal-panel"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+                <CheckCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3
+                  id={bulkTitleId}
+                  className="text-base font-semibold text-slate-900"
+                >
+                  Status Pembayaran Sekaligus
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Terapkan ke{' '}
+                  <span className="font-semibold text-slate-700">
+                    {bulkOnlyUnpaid ? unpaidVisibleCount : summary.rows.length}
+                  </span>{' '}
+                  baris ditampilkan
+                </p>
+              </div>
             </div>
 
             {unpaidVisibleCount > 0 && unpaidVisibleCount < summary.rows.length && (
@@ -1770,7 +1726,7 @@ function FinanceRecapPayoutPanel({
               onChange={(e) => setBulkNoteInput(e.target.value)}
               placeholder="Catatan singkat (opsional)"
               aria-label="Catatan status pembayaran sekaligus"
-              className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
+              className="w-full min-h-10 px-3.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
             />
 
             <button
@@ -1778,14 +1734,14 @@ function FinanceRecapPayoutPanel({
               onClick={() =>
                 handleBulkUpdatePaymentStatus('paid', bulkNoteInput, bulkOnlyUnpaid)
               }
-              className="w-full py-2 px-3 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full min-h-11 sm:min-h-10 py-2 px-4 text-xs font-semibold rounded-full bg-emerald-600 hover:bg-emerald-700 text-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4" />
               <span>Tandai Sudah Dibayar</span>
             </button>
 
             <div>
-              <p className="text-[11px] font-medium text-slate-500 mb-1.5">
+              <p className="text-xs font-medium text-slate-500 mb-1.5">
                 Kondisi Lain
               </p>
               <div className="grid grid-cols-2 gap-1.5">
@@ -1794,7 +1750,7 @@ function FinanceRecapPayoutPanel({
                   onClick={() =>
                     handleBulkUpdatePaymentStatus('hold', bulkNoteInput, bulkOnlyUnpaid)
                   }
-                  className="px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-10 sm:min-h-9 px-2.5 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                   <span>Ditahan</span>
@@ -1804,7 +1760,7 @@ function FinanceRecapPayoutPanel({
                   onClick={() =>
                     handleBulkUpdatePaymentStatus('issue', bulkNoteInput, bulkOnlyUnpaid)
                   }
-                  className="px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-10 sm:min-h-9 px-2.5 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <AlertTriangle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
                   <span>Kendala Rekening</span>
@@ -1818,7 +1774,7 @@ function FinanceRecapPayoutPanel({
                       bulkOnlyUnpaid,
                     )
                   }
-                  className="px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-10 sm:min-h-9 px-2.5 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
                   <span>Dibatalkan</span>
@@ -1832,7 +1788,7 @@ function FinanceRecapPayoutPanel({
                       bulkOnlyUnpaid,
                     )
                   }
-                  className="px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-10 sm:min-h-9 px-2.5 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <CreditCard className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                   <span>Belum Dibayar</span>
@@ -1844,7 +1800,7 @@ function FinanceRecapPayoutPanel({
               <button
                 type="button"
                 onClick={() => setBulkPaymentModalOpen(false)}
-                className="px-4 py-2 text-sm font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 cursor-pointer"
+                className="min-h-11 sm:min-h-9 px-4 py-2 text-sm font-medium bg-white border border-slate-200 text-slate-700 rounded-full hover:bg-slate-50 transition-colors cursor-pointer"
               >
                 Tutup
               </button>
@@ -1858,6 +1814,8 @@ function FinanceRecapPayoutPanel({
 
 export function FinancePage() {
   const { profile, entitlement, refreshEntitlement, updateVisibilitySettings } = useAuth();
+  const { effectivePhase } = useMaintenance();
+  const isMaintenanceLocked = effectivePhase === 'locked';
   const [searchParams, setSearchParams] = useSearchParams();
 
   const tabParam = searchParams.get('tab');
@@ -1868,38 +1826,104 @@ export function FinancePage() {
   const [recaps, setRecaps] = useState<RecapRecord[]>([]);
   const [ownedShares, setOwnedShares] = useState<RecapShareRecord[]>([]);
   const [incomingShares, setIncomingShares] = useState<RecapShareRecord[]>([]);
+  const [personalPayments, setPersonalPayments] = useState<PersonalPaymentRecord[]>([]);
+  const [ownedConnections, setOwnedConnections] = useState<TeamConnection[]>([]);
+  const [joinedConnections, setJoinedConnections] = useState<TeamConnection[]>([]);
   const [loadingRecaps, setLoadingRecaps] = useState(true);
   const [loadingIncoming, setLoadingIncoming] = useState(true);
+  const [loadingPersonal, setLoadingPersonal] = useState(true);
+  const [transactionsLoadError, setTransactionsLoadError] = useState<string | null>(
+    null,
+  );
+  const [transactionsRetryTick, setTransactionsRetryTick] = useState(0);
   const [activeSelection, setActiveSelection] = useState<{
     recap: RecapRecord;
     shareId?: string;
   } | null>(null);
+  const [activePersonalPaymentId, setActivePersonalPaymentId] = useState<string | null>(
+    null,
+  );
+  const [pullModalOpen, setPullModalOpen] = useState(false);
+  const [personalModalOpen, setPersonalModalOpen] = useState(false);
   const [openingShareId, setOpeningShareId] = useState<string | null>(null);
+  const [completionFilter, setCompletionFilter] =
+    useState<RecapCompletionFilter>('all');
+  const [togglingCompletionKey, setTogglingCompletionKey] = useState<
+    string | null
+  >(null);
+  const [removingFinanceKey, setRemovingFinanceKey] = useState<string | null>(
+    null,
+  );
+  const [recapPanelHasUnsavedFees, setRecapPanelHasUnsavedFees] = useState(false);
+  const [pendingUnsavedAction, setPendingUnsavedAction] = useState<
+    (() => void) | null
+  >(null);
+  const [confirmRemoveFinanceTarget, setConfirmRemoveFinanceTarget] = useState<{
+    recap: RecapRecord;
+    share?: RecapShareRecord;
+  } | null>(null);
   const [seedingDummy, setSeedingDummy] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
+
+  const removeFinanceModalRef = useRef<HTMLDivElement>(null);
+  const removeFinanceTitleId = useId();
+  const leaveUnsavedModalRef = useRef<HTMLDivElement>(null);
+  const leaveUnsavedTitleId = useId();
+
+  useModalFocusTrap(
+    Boolean(confirmRemoveFinanceTarget),
+    removeFinanceModalRef,
+    () => {
+      if (!removingFinanceKey) setConfirmRemoveFinanceTarget(null);
+    },
+  );
+  useModalFocusTrap(Boolean(pendingUnsavedAction), leaveUnsavedModalRef, () =>
+    setPendingUnsavedAction(null),
+  );
 
   // Earnings State
   const [totalEarnings, setTotalEarnings] = useState<number>(0);
   const [earningsItems, setEarningsItems] = useState<EarningsLedgerItem[]>([]);
   const [earningsLoaded, setEarningsLoaded] = useState(false);
+  const [earningsLoadError, setEarningsLoadError] = useState<string | null>(null);
+  const [earningsRetryTick, setEarningsRetryTick] = useState(0);
+  const [dashboardEarningsWidget, setDashboardEarningsWidget] = useState(false);
 
   // Payment Methods State
   const [myPayment, setMyPayment] = useState<PaymentInfo | null>(null);
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
   const [paymentMethodsLoaded, setPaymentMethodsLoaded] = useState(false);
+  const [paymentMethodsLoadError, setPaymentMethodsLoadError] = useState<string | null>(null);
+  const [paymentMethodsRetryTick, setPaymentMethodsRetryTick] = useState(0);
   const [paymentFormMode, setPaymentFormMode] = useState<'closed' | 'add' | 'edit'>('closed');
   const [editingPaymentId, setEditingPaymentId] = useState<string | null>(null);
   const [providerInput, setProviderInput] = useState('');
   const [numberInput, setNumberInput] = useState('');
   const [holderInput, setHolderInput] = useState('');
+  const [paymentFieldErrors, setPaymentFieldErrors] = useState<PaymentFieldErrors>({});
   const [savingPayment, setSavingPayment] = useState(false);
   const [selectingPaymentId, setSelectingPaymentId] = useState<string | null>(null);
   const [savingVisibility, setSavingVisibility] = useState(false);
-  const [paymentFeedback, setPaymentFeedback] = useState<{
-    type: 'error' | 'success';
-    message: string;
-  } | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [copiedMethodId, setCopiedMethodId] = useState<string | null>(null);
+  const [confirmDeleteMethodId, setConfirmDeleteMethodId] = useState<string | null>(null);
+  const [successToast, setSuccessToast] = useState<SuccessToastItem | null>(null);
+  const toastIdRef = useRef(0);
+  const providerInputRef = useRef<HTMLInputElement | null>(null);
   const legacyMigratedRef = useRef(false);
+
+  const showSuccessToast = (message: string) => {
+    toastIdRef.current += 1;
+    setSuccessToast({ id: toastIdRef.current, message });
+  };
+
+  useEffect(() => {
+    if (!successToast) return;
+    const timer = window.setTimeout(() => {
+      setSuccessToast(null);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [successToast]);
 
   const profileUid = profile?.uid ?? null;
 
@@ -1908,51 +1932,149 @@ export function FinancePage() {
       setRecaps([]);
       setOwnedShares([]);
       setIncomingShares([]);
-      setTotalEarnings(0);
-      setEarningsItems([]);
-      setMyPayment(null);
-      setPaymentMethods([]);
-      setPaymentMethodsLoaded(false);
-      setEarningsLoaded(false);
+      setPersonalPayments([]);
+      setOwnedConnections([]);
+      setJoinedConnections([]);
+      setDashboardEarningsWidget(false);
+      setTransactionsLoadError(null);
       setLoadingRecaps(false);
       setLoadingIncoming(false);
+      setLoadingPersonal(false);
       return;
     }
 
+    setTransactionsLoadError(null);
     setLoadingRecaps(true);
     setLoadingIncoming(true);
+    setLoadingPersonal(true);
 
-    const unsubRecaps = subscribeUserRecaps(profileUid, (data) => {
-      setRecaps(data);
-      setLoadingRecaps(false);
-    });
+    const handleSubscribeErr = () => {
+      setTransactionsLoadError(
+        'Gagal memuat daftar transaksi keuangan. Silakan coba lagi.',
+      );
+    };
+
+    const unsubRecaps = subscribeUserRecaps(
+      profileUid,
+      (data) => {
+        setRecaps(data);
+        setLoadingRecaps(false);
+      },
+      () => {
+        setLoadingRecaps(false);
+        handleSubscribeErr();
+      },
+    );
     const unsubOwnedShares = subscribeOwnedRecapShares(profileUid, setOwnedShares);
-    const unsubIncomingShares = subscribeIncomingRecapShares(profileUid, (shares) => {
-      setIncomingShares(shares);
-      setLoadingIncoming(false);
-    });
-    const unsubEarnings = subscribeUserEarningsSummary(profileUid, (summary) => {
-      setTotalEarnings(summary.totalEarnings);
-      setEarningsItems(summary.items);
-      setEarningsLoaded(true);
-    });
-    const unsubPayment = subscribeMyPaymentInfo(profileUid, (info) => {
-      setMyPayment(info);
-    });
-    const unsubMethods = subscribeMyPaymentMethods(profileUid, (methods) => {
-      setPaymentMethods(methods);
-      setPaymentMethodsLoaded(true);
-    });
+    const unsubIncomingShares = subscribeIncomingRecapShares(
+      profileUid,
+      (shares) => {
+        setIncomingShares(shares);
+        setLoadingIncoming(false);
+      },
+      () => {
+        setLoadingIncoming(false);
+        handleSubscribeErr();
+      },
+    );
+    const unsubPersonal = subscribeUserPersonalPayments(
+      profileUid,
+      (payments) => {
+        setPersonalPayments(payments);
+        setLoadingPersonal(false);
+      },
+      () => {
+        setLoadingPersonal(false);
+        handleSubscribeErr();
+      },
+    );
+    const unsubOwnedConn = subscribeMyTeamConnections(profileUid, setOwnedConnections);
+    const unsubJoinedConn = subscribeJoinedTeamConnections(
+      profileUid,
+      setJoinedConnections,
+    );
+    const unsubEarningsWidget = subscribeDashboardEarningsWidgetEnabled(
+      profileUid,
+      setDashboardEarningsWidget,
+    );
 
     return () => {
       unsubRecaps();
       unsubOwnedShares();
       unsubIncomingShares();
+      unsubPersonal();
+      unsubOwnedConn();
+      unsubJoinedConn();
+      unsubEarningsWidget();
+    };
+  }, [profileUid, transactionsRetryTick]);
+
+  useEffect(() => {
+    if (!profileUid) {
+      setTotalEarnings(0);
+      setEarningsItems([]);
+      setEarningsLoaded(false);
+      setEarningsLoadError(null);
+      return;
+    }
+
+    setEarningsLoadError(null);
+    const unsubEarnings = subscribeUserEarningsSummary(
+      profileUid,
+      (summary) => {
+        setTotalEarnings(summary.totalEarnings);
+        setEarningsItems(summary.items);
+        setEarningsLoaded(true);
+        setEarningsLoadError(null);
+      },
+      (err) => {
+        setEarningsLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memuat ringkasan dan riwayat pendapatan.',
+        );
+      },
+    );
+
+    return () => {
       unsubEarnings();
+    };
+  }, [earningsRetryTick, profileUid]);
+
+  useEffect(() => {
+    if (!profileUid) {
+      setMyPayment(null);
+      setPaymentMethods([]);
+      setPaymentMethodsLoaded(false);
+      setPaymentMethodsLoadError(null);
+      return;
+    }
+
+    setPaymentMethodsLoadError(null);
+    const unsubPayment = subscribeMyPaymentInfo(profileUid, (info) => {
+      setMyPayment(info);
+    });
+    const unsubMethods = subscribeMyPaymentMethods(
+      profileUid,
+      (methods) => {
+        setPaymentMethods(methods);
+        setPaymentMethodsLoaded(true);
+        setPaymentMethodsLoadError(null);
+      },
+      (err) => {
+        setPaymentMethodsLoadError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memuat daftar rekening pembayaran.',
+        );
+      },
+    );
+
+    return () => {
       unsubPayment();
       unsubMethods();
     };
-  }, [profileUid]);
+  }, [paymentMethodsRetryTick, profileUid]);
 
   useEffect(() => {
     if (!requestedRecapId || !profileUid) return;
@@ -2009,6 +2131,40 @@ export function FinancePage() {
     [incomingShares],
   );
 
+  const pulledRecaps = useMemo(
+    () => recaps.filter((r) => Boolean(r.inFinance)),
+    [recaps],
+  );
+  const unpulledRecaps = useMemo(
+    () => recaps.filter((r) => !r.inFinance),
+    [recaps],
+  );
+  const pulledAcceptedShares = useMemo(
+    () => acceptedIncomingShares.filter((s) => Boolean(s.inFinance)),
+    [acceptedIncomingShares],
+  );
+  const unpulledAcceptedShares = useMemo(
+    () => acceptedIncomingShares.filter((s) => !s.inFinance),
+    [acceptedIncomingShares],
+  );
+  const totalUnpulledCount = unpulledRecaps.length + unpulledAcceptedShares.length;
+
+  const connectedPayees = useMemo(
+    () =>
+      profileUid
+        ? buildConnectedPayeeOptions(profileUid, ownedConnections, joinedConnections)
+        : [],
+    [joinedConnections, ownedConnections, profileUid],
+  );
+
+  const activePersonalPayment = useMemo(
+    () =>
+      activePersonalPaymentId
+        ? (personalPayments.find((p) => p.id === activePersonalPaymentId) ?? null)
+        : null,
+    [activePersonalPaymentId, personalPayments],
+  );
+
   const shareCountByRecapId = useMemo(() => {
     const counts = new Map<string, number>();
     for (const s of ownedShares) {
@@ -2045,11 +2201,23 @@ export function FinancePage() {
     }
   }, [activeSelection?.shareId, activeShareRecord, loadingIncoming]);
 
+  const guardUnsavedRecapFees = (action: () => void) => {
+    if (activeSelection && recapPanelHasUnsavedFees) {
+      setPendingUnsavedAction(() => action);
+      return;
+    }
+    action();
+  };
+
   const handleSwitchTab = (nextTab: FinanceTab) => {
-    setActiveSelection(null);
-    setPageError(null);
-    setSearchParams(nextTab === 'pendapatan' ? { tab: 'pendapatan' } : {}, {
-      replace: true,
+    guardUnsavedRecapFees(() => {
+      setRecapPanelHasUnsavedFees(false);
+      setActiveSelection(null);
+      setActivePersonalPaymentId(null);
+      setPageError(null);
+      setSearchParams(nextTab === 'pendapatan' ? { tab: 'pendapatan' } : {}, {
+        replace: true,
+      });
     });
   };
 
@@ -2063,6 +2231,7 @@ export function FinancePage() {
         setPageError('Rekap ini sudah tidak tersedia atau telah dihapus oleh pembuatnya.');
         return;
       }
+      setActivePersonalPaymentId(null);
       setActiveSelection({ recap: recapData, shareId: share.id });
     } catch {
       setPageError('Gagal membuka pembayaran untuk rekap ini.');
@@ -2071,22 +2240,303 @@ export function FinancePage() {
     }
   };
 
+  const handlePullSelectedRecaps = async (
+    recapIds: string[],
+    shareIds: string[],
+  ) => {
+    if (isMaintenanceLocked) return;
+    await pullRecapsIntoFinance({ recapIds, shareIds });
+    const nowIso = new Date().toISOString();
+    if (recapIds.length > 0) {
+      const pulledSet = new Set(recapIds);
+      setRecaps((curr) =>
+        curr.map((item) =>
+          pulledSet.has(item.id)
+            ? { ...item, inFinance: true, inFinanceAt: nowIso }
+            : item,
+        ),
+      );
+    }
+    if (shareIds.length > 0) {
+      const pulledShareSet = new Set(shareIds);
+      setIncomingShares((curr) =>
+        curr.map((item) =>
+          pulledShareSet.has(item.id)
+            ? { ...item, inFinance: true, inFinanceAt: nowIso }
+            : item,
+        ),
+      );
+    }
+    showSuccessToast('Rekap berhasil ditarik ke Keuangan.');
+  };
+
+  const handleRemoveRecapFromFinance = async (
+    recap: RecapRecord,
+    share?: RecapShareRecord,
+  ) => {
+    if (isMaintenanceLocked) return;
+    const key = share ? `share:${share.id}` : `recap:${recap.id}`;
+    if (removingFinanceKey) return;
+    setPageError(null);
+    setRemovingFinanceKey(key);
+    try {
+      if (share) {
+        const updated = await updateRecapShareInFinance(share.id, false);
+        setIncomingShares((curr) =>
+          curr.map((item) => (item.id === updated.id ? updated : item)),
+        );
+      } else {
+        const updated = await updateRecapInFinance(recap.id, false);
+        setRecaps((curr) =>
+          curr.map((item) => (item.id === updated.id ? updated : item)),
+        );
+      }
+      setConfirmRemoveFinanceTarget(null);
+      setRecapPanelHasUnsavedFees(false);
+      setActiveSelection(null);
+      showSuccessToast('Rekap dikeluarkan dari Keuangan.');
+    } catch (error) {
+      setPageError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal mengeluarkan rekap dari Keuangan.',
+      );
+    } finally {
+      setRemovingFinanceKey(null);
+    }
+  };
+
+  const handleToggleRecapCompletion = async (recap: RecapRecord) => {
+    if (isMaintenanceLocked) return;
+    const key = `recap:${recap.id}`;
+    if (togglingCompletionKey) return;
+    const nextCompleted = !recap.isCompleted;
+    const prevRecaps = recaps;
+    const prevSelection = activeSelection;
+    const optimisticAt = nextCompleted ? new Date().toISOString() : null;
+
+    setPageError(null);
+    setTogglingCompletionKey(key);
+    setRecaps((current) =>
+      current.map((item) =>
+        item.id === recap.id
+          ? { ...item, isCompleted: nextCompleted, completedAt: optimisticAt }
+          : item,
+      ),
+    );
+    if (activeSelection && !activeSelection.shareId && activeSelection.recap.id === recap.id) {
+      setActiveSelection({
+        ...activeSelection,
+        recap: {
+          ...activeSelection.recap,
+          isCompleted: nextCompleted,
+          completedAt: optimisticAt,
+        },
+      });
+    }
+
+    try {
+      const updated = await updateRecapCompletion(recap.id, nextCompleted);
+      setRecaps((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setActiveSelection((current) => {
+        if (!current || current.shareId || current.recap.id !== updated.id) {
+          return current;
+        }
+        return { ...current, recap: updated };
+      });
+      showSuccessToast(
+        nextCompleted
+          ? 'Pembayaran rekap ditandai selesai.'
+          : 'Status selesai rekap dibatalkan.',
+      );
+    } catch (error) {
+      setRecaps(prevRecaps);
+      setActiveSelection(prevSelection);
+      setPageError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal memperbarui status selesai rekap.',
+      );
+    } finally {
+      setTogglingCompletionKey(null);
+    }
+  };
+
+  const handleToggleShareCompletion = async (share: RecapShareRecord) => {
+    if (isMaintenanceLocked) return;
+    const key = `share:${share.id}`;
+    if (togglingCompletionKey) return;
+    const nextCompleted = !share.isCompleted;
+    const prevIncoming = incomingShares;
+    const prevSelection = activeSelection;
+    const optimisticAt = nextCompleted ? new Date().toISOString() : null;
+
+    setPageError(null);
+    setTogglingCompletionKey(key);
+    setIncomingShares((current) =>
+      current.map((item) =>
+        item.id === share.id
+          ? { ...item, isCompleted: nextCompleted, completedAt: optimisticAt }
+          : item,
+      ),
+    );
+    if (activeSelection?.shareId === share.id) {
+      setActiveSelection({
+        ...activeSelection,
+        recap: {
+          ...activeSelection.recap,
+          isCompleted: nextCompleted,
+          completedAt: optimisticAt,
+        },
+      });
+    }
+
+    try {
+      const updated = await updateRecapShareCompletion(share.id, nextCompleted);
+      setIncomingShares((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      setActiveSelection((current) => {
+        if (!current || current.shareId !== updated.id) return current;
+        return {
+          ...current,
+          recap: {
+            ...current.recap,
+            isCompleted: updated.isCompleted,
+            completedAt: updated.completedAt,
+          },
+        };
+      });
+      showSuccessToast(
+        nextCompleted
+          ? 'Pembayaran rekap ditandai selesai.'
+          : 'Status selesai rekap dibatalkan.',
+      );
+    } catch (error) {
+      setIncomingShares(prevIncoming);
+      setActiveSelection(prevSelection);
+      setPageError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal memperbarui status selesai rekap.',
+      );
+    } finally {
+      setTogglingCompletionKey(null);
+    }
+  };
+
+  const handleTogglePersonalCompletion = async (payment: PersonalPaymentRecord) => {
+    if (isMaintenanceLocked) return;
+    const key = `personal:${payment.id}`;
+    if (togglingCompletionKey) return;
+    const nextCompleted = !payment.isCompleted;
+    const prevPayments = personalPayments;
+    const optimisticAt = nextCompleted ? new Date().toISOString() : null;
+
+    setPageError(null);
+    setTogglingCompletionKey(key);
+    setPersonalPayments((curr) =>
+      curr.map((item) =>
+        item.id === payment.id
+          ? { ...item, isCompleted: nextCompleted, completedAt: optimisticAt }
+          : item,
+      ),
+    );
+
+    try {
+      const updated = await updatePersonalPaymentCompletion(
+        payment.id,
+        nextCompleted,
+      );
+      setPersonalPayments((curr) =>
+        curr.map((item) => (item.id === updated.id ? updated : item)),
+      );
+      showSuccessToast(
+        nextCompleted
+          ? 'Pembayaran langsung ditandai selesai.'
+          : 'Status selesai pembayaran dibatalkan.',
+      );
+    } catch (error) {
+      setPersonalPayments(prevPayments);
+      setPageError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal memperbarui status selesai pembayaran personal.',
+      );
+    } finally {
+      setTogglingCompletionKey(null);
+    }
+  };
+
+  const totalCombinedItemsCount =
+    personalPayments.length + pulledRecaps.length + pulledAcceptedShares.length;
+  const completedCombinedCount = useMemo(
+    () =>
+      personalPayments.filter((p) => Boolean(p.isCompleted)).length +
+      pulledRecaps.filter((r) => Boolean(r.isCompleted)).length +
+      pulledAcceptedShares.filter((s) => Boolean(s.isCompleted)).length,
+    [personalPayments, pulledAcceptedShares, pulledRecaps],
+  );
+  const pendingCombinedCount = totalCombinedItemsCount - completedCombinedCount;
+
+  const filteredPersonalPayments = useMemo(() => {
+    if (completionFilter === 'pending') {
+      return personalPayments.filter((p) => !p.isCompleted);
+    }
+    if (completionFilter === 'completed') {
+      return personalPayments.filter((p) => Boolean(p.isCompleted));
+    }
+    return personalPayments;
+  }, [completionFilter, personalPayments]);
+
+  const filteredRecaps = useMemo(() => {
+    if (completionFilter === 'pending') {
+      return pulledRecaps.filter((r) => !r.isCompleted);
+    }
+    if (completionFilter === 'completed') {
+      return pulledRecaps.filter((r) => Boolean(r.isCompleted));
+    }
+    return pulledRecaps;
+  }, [completionFilter, pulledRecaps]);
+
+  const filteredAcceptedShares = useMemo(() => {
+    if (completionFilter === 'pending') {
+      return pulledAcceptedShares.filter((s) => !s.isCompleted);
+    }
+    if (completionFilter === 'completed') {
+      return pulledAcceptedShares.filter((s) => Boolean(s.isCompleted));
+    }
+    return pulledAcceptedShares;
+  }, [completionFilter, pulledAcceptedShares]);
+
   const openAddPaymentForm = () => {
-    setPaymentFeedback(null);
+    setPaymentError(null);
+    setPaymentFieldErrors({});
+    setConfirmDeleteMethodId(null);
     setEditingPaymentId(null);
     setProviderInput('');
     setNumberInput('');
     setHolderInput('');
     setPaymentFormMode('add');
+    window.setTimeout(() => {
+      providerInputRef.current?.focus();
+    }, 40);
   };
 
   const openEditPaymentForm = (method: PaymentMethod) => {
-    setPaymentFeedback(null);
+    setPaymentError(null);
+    setPaymentFieldErrors({});
+    setConfirmDeleteMethodId(null);
     setEditingPaymentId(method.id);
     setProviderInput(method.providerName);
     setNumberInput(method.accountNumber);
     setHolderInput(method.accountHolder);
     setPaymentFormMode('edit');
+    window.setTimeout(() => {
+      providerInputRef.current?.focus();
+    }, 40);
   };
 
   const closePaymentForm = () => {
@@ -2095,6 +2545,7 @@ export function FinancePage() {
     setProviderInput('');
     setNumberInput('');
     setHolderInput('');
+    setPaymentFieldErrors({});
   };
 
   const activePaymentId = myPayment?.activeMethodId ?? paymentMethods[0]?.id ?? null;
@@ -2102,7 +2553,24 @@ export function FinancePage() {
   const handleSavePayment = async (e: FormEvent) => {
     e.preventDefault();
     if (!profile) return;
-    setPaymentFeedback(null);
+    setPaymentError(null);
+
+    const nextErrors: PaymentFieldErrors = {};
+    if (!providerInput.trim()) {
+      nextErrors.providerName = 'Nama Bank atau E-Wallet wajib diisi.';
+    }
+    if (!numberInput.trim()) {
+      nextErrors.accountNumber = 'Nomor rekening atau nomor E-Wallet wajib diisi.';
+    }
+    if (!holderInput.trim()) {
+      nextErrors.accountHolder = 'Nama pemilik rekening wajib diisi.';
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setPaymentFieldErrors(nextErrors);
+      return;
+    }
+
+    setPaymentFieldErrors({});
     setSavingPayment(true);
     try {
       if (paymentFormMode === 'edit' && editingPaymentId) {
@@ -2118,10 +2586,7 @@ export function FinancePage() {
           },
           isDisplayed,
         );
-        setPaymentFeedback({
-          type: 'success',
-          message: 'Informasi rekening diperbarui.',
-        });
+        showSuccessToast('Informasi rekening diperbarui.');
       } else {
         const shouldDisplay = paymentMethods.length === 0 || !myPayment;
         await addMyPaymentMethod(
@@ -2133,20 +2598,15 @@ export function FinancePage() {
           },
           shouldDisplay,
         );
-        setPaymentFeedback({
-          type: 'success',
-          message: 'Rekening penarikan ditambahkan.',
-        });
+        showSuccessToast('Rekening penarikan ditambahkan.');
       }
       closePaymentForm();
     } catch (error) {
-      setPaymentFeedback({
-        type: 'error',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Gagal menyimpan informasi rekening.',
-      });
+      setPaymentError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal menyimpan informasi rekening.',
+      );
     } finally {
       setSavingPayment(false);
     }
@@ -2154,30 +2614,36 @@ export function FinancePage() {
 
   const handleSelectDisplayedPayment = async (method: PaymentMethod) => {
     if (!profile || selectingPaymentId || activePaymentId === method.id) return;
-    setPaymentFeedback(null);
+    setPaymentError(null);
     setSelectingPaymentId(method.id);
     try {
       await selectDisplayedPaymentMethod(profile.uid, method);
-      setPaymentFeedback({
-        type: 'success',
-        message: 'Rekening utama diperbarui.',
-      });
+      showSuccessToast('Rekening utama diperbarui.');
     } catch (error) {
-      setPaymentFeedback({
-        type: 'error',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Gagal memilih rekening utama.',
-      });
+      setPaymentError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal memilih rekening utama.',
+      );
     } finally {
       setSelectingPaymentId(null);
     }
   };
 
+  const handleCopyAccountNumber = async (method: PaymentMethod) => {
+    setPaymentError(null);
+    try {
+      await navigator.clipboard.writeText(method.accountNumber);
+      setCopiedMethodId(method.id);
+      window.setTimeout(() => setCopiedMethodId(null), 2000);
+    } catch {
+      setPaymentError('Gagal menyalin nomor rekening ke clipboard.');
+    }
+  };
+
   const handleDeletePaymentMethod = async (method: PaymentMethod) => {
     if (!profile) return;
-    setPaymentFeedback(null);
+    setPaymentError(null);
     setSavingPayment(true);
     try {
       const remaining = paymentMethods.filter((m) => m.id !== method.id);
@@ -2188,19 +2654,15 @@ export function FinancePage() {
         wasDisplayed,
         remaining[0] ?? null,
       );
+      setConfirmDeleteMethodId(null);
       if (editingPaymentId === method.id) {
         closePaymentForm();
       }
-      setPaymentFeedback({
-        type: 'success',
-        message: 'Rekening dihapus.',
-      });
+      showSuccessToast('Rekening dihapus.');
     } catch (error) {
-      setPaymentFeedback({
-        type: 'error',
-        message:
-          error instanceof Error ? error.message : 'Gagal menghapus rekening.',
-      });
+      setPaymentError(
+        error instanceof Error ? error.message : 'Gagal menghapus rekening.',
+      );
     } finally {
       setSavingPayment(false);
     }
@@ -2210,24 +2672,19 @@ export function FinancePage() {
     if (!profile || savingVisibility || (profile.paymentVisibility ?? 'team') === scope) {
       return;
     }
-    setPaymentFeedback(null);
+    setPaymentError(null);
     setSavingVisibility(true);
     try {
       await updateVisibilitySettings({ paymentVisibility: scope });
       const scopeLabel =
         scope === 'private' ? 'Privat' : scope === 'public' ? 'Publik' : 'Tim Terhubung';
-      setPaymentFeedback({
-        type: 'success',
-        message: `Visibilitas rekening diubah menjadi ${scopeLabel}.`,
-      });
+      showSuccessToast(`Visibilitas rekening diubah menjadi ${scopeLabel}.`);
     } catch (error) {
-      setPaymentFeedback({
-        type: 'error',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Gagal memperbarui visibilitas rekening.',
-      });
+      setPaymentError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal memperbarui visibilitas rekening.',
+      );
     } finally {
       setSavingVisibility(false);
     }
@@ -2235,13 +2692,58 @@ export function FinancePage() {
 
   if (!profile) {
     return (
-      <div className="max-w-md mx-auto py-8">
-        <AuthFormCard reason="Masuk atau daftar akun Forbuz untuk mengelola pembayaran tugas, pendapatan, dan rekening penarikan." />
+      <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-10 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas flex items-center justify-center">
+        <div className="w-full max-w-md">
+          <AuthFormCard reason="Masuk atau daftar akun Forbuz untuk mengelola transaksi tim, dompet pendapatan, dan rekening penarikan." />
+        </div>
       </div>
     );
   }
 
   const isAccountSecured = Boolean(profile.hasPassword || profile.hasGoogleLinked);
+
+  if (activeTab === 'pembayaran' && activePersonalPayment) {
+    return (
+      <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
+        <div className="max-w-5xl mx-auto relative z-10 fb-panel-enter">
+          {isMaintenanceLocked && (
+            <div className="mb-5 flex items-center gap-2.5 p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-800">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>
+                Mode pemeliharaan aktif. Pengubahan data keuangan dinonaktifkan sementara.
+              </span>
+            </div>
+          )}
+          <PersonalPaymentDetailView
+            payment={activePersonalPayment}
+            contacts={connectedPayees}
+            isTogglingCompletion={
+              togglingCompletionKey === `personal:${activePersonalPayment.id}`
+            }
+            maintenanceLocked={isMaintenanceLocked}
+            onBack={() => setActivePersonalPaymentId(null)}
+            onUpdated={(updated) => {
+              setPersonalPayments((curr) =>
+                curr.map((item) => (item.id === updated.id ? updated : item)),
+              );
+            }}
+            onDeleted={(deletedId) => {
+              setPersonalPayments((curr) =>
+                curr.filter((item) => item.id !== deletedId),
+              );
+              setActivePersonalPaymentId(null);
+            }}
+            onToggleCompletion={(p) => void handleTogglePersonalCompletion(p)}
+            onSuccessToast={showSuccessToast}
+          />
+          <SuccessToast
+            toast={successToast}
+            onDismiss={() => setSuccessToast(null)}
+          />
+        </div>
+      </div>
+    );
+  }
 
   if (activeTab === 'pembayaran' && activeRecap) {
     const rawSubmissions = activeRecap.summaryData.submissions ?? [];
@@ -2282,678 +2784,1047 @@ export function FinancePage() {
     const activeRecapShares = ownedShares.filter(
       (s) => s.recapId === activeRecap.id,
     );
+    const isDetailCompleted = Boolean(
+      isRecipient
+        ? (activeShareRecord?.isCompleted ?? activeRecap.isCompleted)
+        : activeRecap.isCompleted,
+    );
+    const detailCompletedAt = isRecipient
+      ? (activeShareRecord?.completedAt ?? activeRecap.completedAt)
+      : activeRecap.completedAt;
+    const isDetailInFinance = Boolean(
+      isRecipient
+        ? (activeShareRecord?.inFinance ?? activeRecap.inFinance)
+        : activeRecap.inFinance,
+    );
+    const detailToggleKey =
+      isRecipient && activeShareRecord
+        ? `share:${activeShareRecord.id}`
+        : `recap:${activeRecap.id}`;
+    const isTogglingDetail = togglingCompletionKey === detailToggleKey;
+    const isRemovingFinance = removingFinanceKey === detailToggleKey;
 
     return (
-      <div className="space-y-6">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => setActiveSelection(null)}
-            aria-label="Kembali ke daftar pembayaran"
-            className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shrink-0"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold text-slate-900 truncate">
-              {activeRecap.title}
-            </h1>
-            <p className="text-xs text-slate-500">
-              {formatIndonesianDateTime(activeRecap.createdAt)}
-              {isRecipient && activeShareRecord
-                ? ` · Dari ${activeShareRecord.ownerName}`
-                : ''}
-              {activeRecap.summaryData.hasApprovement &&
-              activeRecap.summaryData.approvalFilter &&
-              activeRecap.summaryData.approvalFilter !== 'all'
-                ? ` · Filter: ${RECAP_APPROVAL_FILTER_LABELS[activeRecap.summaryData.approvalFilter]}`
-                : ''}
-            </p>
-          </div>
-        </div>
+      <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
+        <div className="max-w-5xl mx-auto relative z-10 space-y-6 fb-panel-enter">
+          {isMaintenanceLocked && (
+            <div className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-800">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>
+                Mode pemeliharaan aktif. Pengubahan data keuangan dinonaktifkan sementara.
+              </span>
+            </div>
+          )}
 
-        <FinanceRecapPayoutPanel
-          recap={{ ...activeRecap, summaryData }}
-          shareRecord={activeShareRecord}
-          ownedShares={activeRecapShares}
-          isRecipient={isRecipient}
-          formsBreakdown={formsBreakdown}
-          pdfWatermark={entitlement.limits.pdfWatermark}
-        />
+          <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <button
+                type="button"
+                onClick={() =>
+                  guardUnsavedRecapFees(() => {
+                    setRecapPanelHasUnsavedFees(false);
+                    setActiveSelection(null);
+                  })
+                }
+                aria-label="Kembali ke daftar pembayaran"
+                className="inline-flex items-center justify-center min-w-11 min-h-11 sm:min-w-10 sm:min-h-10 text-slate-600 hover:text-slate-900 bg-slate-100/80 hover:bg-slate-200/80 rounded-full transition-colors cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 truncate">
+                    {activeRecap.title}
+                  </h1>
+                  {isDetailCompleted && (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 shrink-0 whitespace-nowrap">
+                      <CheckCircle2 className="w-4 h-4" />
+                      Selesai
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {formatIndonesianDateTime(activeRecap.createdAt)}
+                  {isRecipient && activeShareRecord
+                    ? ` · Dari ${activeShareRecord.ownerName}`
+                    : ''}
+                  {activeRecap.summaryData.hasApprovement &&
+                  activeRecap.summaryData.approvalFilter &&
+                  activeRecap.summaryData.approvalFilter !== 'all'
+                    ? ` · Filter: ${RECAP_APPROVAL_FILTER_LABELS[activeRecap.summaryData.approvalFilter]}`
+                    : ''}
+                  {isDetailCompleted && detailCompletedAt
+                    ? ` · Ditandai selesai ${formatIndonesianDate(detailCompletedAt)}`
+                    : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              {isDetailInFinance && (
+                <button
+                  type="button"
+                  disabled={isRemovingFinance || isMaintenanceLocked}
+                  onClick={() =>
+                    guardUnsavedRecapFees(() =>
+                      setConfirmRemoveFinanceTarget({
+                        recap: activeRecap,
+                        share: isRecipient ? activeShareRecord : undefined,
+                      }),
+                    )
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 rounded-full transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isRemovingFinance && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  )}
+                  <span>Keluarkan dari Keuangan</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={isTogglingDetail || isMaintenanceLocked}
+                onClick={() => {
+                  if (isRecipient && activeShareRecord) {
+                    void handleToggleShareCompletion(activeShareRecord);
+                  } else if (!isRecipient) {
+                    void handleToggleRecapCompletion(activeRecap);
+                  }
+                }}
+                className={`inline-flex items-center justify-center gap-2 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold rounded-full border transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                  isDetailCompleted
+                    ? 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    : 'bg-emerald-600 text-white border-emerald-600 hover:bg-emerald-700 shadow-xs'
+                }`}
+              >
+                {isTogglingDetail ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : isDetailCompleted ? (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {isDetailCompleted ? 'Batalkan Selesai' : 'Tandai Selesai'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {pageError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{pageError}</span>
+            </div>
+          )}
+
+          <FinanceRecapPayoutPanel
+            recap={{ ...activeRecap, summaryData }}
+            shareRecord={activeShareRecord}
+            ownedShares={activeRecapShares}
+            isRecipient={isRecipient}
+            formsBreakdown={formsBreakdown}
+            pdfWatermark={entitlement.limits.pdfWatermark}
+            maintenanceLocked={isMaintenanceLocked}
+            onUnsavedFeesChange={setRecapPanelHasUnsavedFees}
+            onSuccessToast={showSuccessToast}
+          />
+
+          {confirmRemoveFinanceTarget && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+              <div
+                className="fixed inset-0"
+                onClick={() => {
+                  if (!removingFinanceKey) setConfirmRemoveFinanceTarget(null);
+                }}
+                aria-hidden="true"
+              />
+              <div
+                ref={removeFinanceModalRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={removeFinanceTitleId}
+                tabIndex={-1}
+                className="relative z-10 bg-white rounded-3xl shadow-xl max-w-md w-full p-6 border border-slate-200 space-y-4 outline-none fb-modal-panel"
+              >
+                <div className="space-y-1.5">
+                  <h3
+                    id={removeFinanceTitleId}
+                    className="text-base font-bold text-slate-900"
+                  >
+                    Keluarkan dari Keuangan?
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Rekap{' '}
+                    <strong className="text-slate-900">
+                      {confirmRemoveFinanceTarget.recap.title}
+                    </strong>{' '}
+                    akan dikeluarkan dari daftar Keuangan. Data rekapitulasi tetap tersimpan di halaman Rekapitulasi dan dapat ditarik kembali kapan saja.
+                  </p>
+                </div>
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={Boolean(removingFinanceKey)}
+                    onClick={() => setConfirmRemoveFinanceTarget(null)}
+                    className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-full transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(removingFinanceKey)}
+                    onClick={() =>
+                      void handleRemoveRecapFromFinance(
+                        confirmRemoveFinanceTarget.recap,
+                        confirmRemoveFinanceTarget.share,
+                      )
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-full transition-colors cursor-pointer"
+                  >
+                    {removingFinanceKey && (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    )}
+                    <span>Keluarkan</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {pendingUnsavedAction && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+              <div
+                className="fixed inset-0"
+                onClick={() => setPendingUnsavedAction(null)}
+                aria-hidden="true"
+              />
+              <div
+                ref={leaveUnsavedModalRef}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={leaveUnsavedTitleId}
+                tabIndex={-1}
+                className="relative z-10 bg-white rounded-3xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4 outline-none fb-modal-panel"
+              >
+                <div className="space-y-1.5">
+                  <h3
+                    id={leaveUnsavedTitleId}
+                    className="text-base font-bold text-slate-900"
+                  >
+                    Perubahan Fee Belum Disimpan
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Anda mengubah nominal fee namun belum menekan tombol Simpan Fee. Melanjutkan sekarang akan membuang perubahan yang belum disimpan.
+                  </p>
+                </div>
+                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPendingUnsavedAction(null)}
+                    className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-full transition-colors cursor-pointer"
+                  >
+                    Tetap di Halaman
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextAction = pendingUnsavedAction;
+                      setPendingUnsavedAction(null);
+                      setRecapPanelHasUnsavedFees(false);
+                      nextAction();
+                    }}
+                    className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-full transition-colors cursor-pointer"
+                  >
+                    Buang &amp; Lanjutkan
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <SuccessToast
+            toast={successToast}
+            onDismiss={() => setSuccessToast(null)}
+          />
+        </div>
       </div>
     );
   }
 
-  return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-slate-200">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Keuangan
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Kelola pembayaran tugas tim, ringkasan pendapatan, dan rekening penarikan Anda.
-          </p>
-        </div>
+  const handleFinanceTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const order: FinanceTab[] = ['pembayaran', 'pendapatan'];
+    const idx = order.indexOf(activeTab);
+    if (idx === -1) return;
+    let nextTab: FinanceTab | null = null;
+    if (e.key === 'ArrowRight') nextTab = order[(idx + 1) % order.length];
+    else if (e.key === 'ArrowLeft') nextTab = order[(idx - 1 + order.length) % order.length];
+    else if (e.key === 'Home') nextTab = order[0];
+    else if (e.key === 'End') nextTab = order[order.length - 1];
+    if (nextTab) {
+      e.preventDefault();
+      handleSwitchTab(nextTab);
+      document.getElementById(`finance-tab-${nextTab}`)?.focus();
+    }
+  };
 
+  return (
+    <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
+      {/* Ambient soft-blue decorative curves behind content */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1200 220"
+        preserveAspectRatio="none"
+        className="pointer-events-none select-none absolute inset-x-0 bottom-0 w-full h-36 sm:h-48 text-brand-100/70 dark:text-brand-900/20"
+      >
+        <path
+          fill="currentColor"
+          d="M0,120 C240,190 480,70 760,125 C960,165 1090,115 1200,85 L1200,220 L0,220 Z"
+        />
+      </svg>
+
+      <div className="max-w-5xl mx-auto relative z-10 space-y-7">
+        {/* Hero Intro */}
+        <header className="flex items-start justify-between gap-6">
+          <div className="min-w-0 max-w-xl">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-brand-100 border border-brand-200 text-brand-600 flex items-center justify-center shrink-0 shadow-xs">
+                <Wallet className="w-6 h-6" />
+              </div>
+              <h1 className="text-[28px] sm:text-[32px] font-bold tracking-tight text-slate-900 leading-tight">
+                Keuangan
+              </h1>
+            </div>
+            <p className="mt-3 text-sm sm:text-[15px] text-slate-600 leading-relaxed">
+              Kelola transaksi tim, ringkasan dompet pendapatan, dan rekening penarikan Anda.
+            </p>
+          </div>
+
+          {/* Subtle geometric accent matching hero proportion on wider screens */}
+          <div
+            aria-hidden="true"
+            className="hidden sm:flex items-center justify-center relative w-28 h-24 shrink-0 pointer-events-none select-none"
+          >
+            <div className="absolute inset-0 rounded-full bg-brand-200/40 dark:bg-brand-500/15 blur-xl" />
+            <div className="relative w-20 h-16 rounded-2xl bg-gradient-to-br from-brand-500 to-indigo-600 shadow-lg shadow-brand-600/25 -rotate-6 flex items-center justify-center border border-white/30">
+              <div className="w-10 h-10 rounded-xl bg-white/18 border border-white/25 flex items-center justify-center text-white">
+                <Wallet className="w-5 h-5" />
+              </div>
+            </div>
+          </div>
+        </header>
+
+        {/* Unified Segmented Tab Bar */}
         <div
           role="tablist"
           aria-label="Menu Keuangan"
-          className="inline-flex items-center p-1 bg-slate-100 border border-slate-200 rounded-xl self-start sm:self-auto"
+          onKeyDown={handleFinanceTabKeyDown}
+          className="grid grid-cols-2 w-full sm:max-w-[500px] p-1.5 fb-finance-surface border border-slate-200/80 rounded-full"
         >
           <button
+            id="finance-tab-pembayaran"
             type="button"
             role="tab"
+            tabIndex={activeTab === 'pembayaran' ? 0 : -1}
             aria-selected={activeTab === 'pembayaran'}
+            aria-controls="finance-panel-pembayaran"
             onClick={() => handleSwitchTab('pembayaran')}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-2 px-4 min-h-11 text-xs sm:text-sm rounded-full transition-all duration-200 motion-reduce:transition-none cursor-pointer whitespace-nowrap ${
               activeTab === 'pembayaran'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-brand-50 text-brand-700 font-semibold shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 font-medium'
             }`}
           >
-            Pembayaran Tugas
+            <CreditCard className="w-4 h-4 shrink-0" />
+            <span>Transaksi</span>
           </button>
           <button
+            id="finance-tab-pendapatan"
             type="button"
             role="tab"
+            tabIndex={activeTab === 'pendapatan' ? 0 : -1}
             aria-selected={activeTab === 'pendapatan'}
+            aria-controls="finance-panel-pendapatan"
             onClick={() => handleSwitchTab('pendapatan')}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center justify-center gap-2 px-4 min-h-11 text-xs sm:text-sm rounded-full transition-all duration-200 motion-reduce:transition-none cursor-pointer whitespace-nowrap ${
               activeTab === 'pendapatan'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
+                ? 'bg-brand-50 text-brand-700 font-semibold shadow-xs'
+                : 'text-slate-600 hover:text-slate-900 font-medium'
             }`}
           >
-            Pendapatan Saya
+            <Wallet className="w-4 h-4 shrink-0" />
+            <span>Dompet Saya</span>
           </button>
         </div>
-      </div>
 
-      {pageError && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700"
-        >
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{pageError}</span>
-        </div>
-      )}
+        {isMaintenanceLocked && (
+          <div className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-800">
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>
+              Mode pemeliharaan aktif. Pengubahan data keuangan dinonaktifkan sementara.
+            </span>
+          </div>
+        )}
 
-      {activeTab === 'pembayaran' ? (
-        <div className="space-y-8">
-          <section className="space-y-3">
-            <h2 className="text-base font-semibold text-slate-900">
-              Pembayaran Rekap Saya
-            </h2>
+        {pageError && (
+          <div
+            role="alert"
+            className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{pageError}</span>
+          </div>
+        )}
 
-            {loadingRecaps ? (
-              <div className="flex justify-center py-10">
-                <Loader2 className="w-6 h-6 text-brand-600 animate-spin" />
-              </div>
-            ) : recaps.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-xs space-y-3">
-                <div className="w-11 h-11 bg-brand-50 text-brand-600 rounded-full flex items-center justify-center mx-auto">
-                  <Wallet className="w-5 h-5" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-base font-semibold text-slate-900">
-                    Belum ada rekap untuk dibayar
-                  </h3>
-                  <p className="text-sm text-slate-500 max-w-md mx-auto">
-                    Buat rekapitulasi terlebih dahulu di menu Rekapitulasi untuk menghitung fee dan mencatat pembayaran tugas.
-                  </p>
-                </div>
-                <div className="pt-1 flex flex-wrap items-center justify-center gap-2">
-                  <Link
-                    to="/recap"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors"
-                  >
-                    <span>Buka Rekapitulasi</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </Link>
-                  {import.meta.env.DEV && acceptedIncomingShares.length === 0 && (
-                    <button
-                      type="button"
-                      disabled={seedingDummy}
-                      onClick={async () => {
-                        if (seedingDummy) return;
-                        setPageError(null);
-                        setSeedingDummy(true);
-                        try {
-                          await seedDummyRecapFinance();
-                          await refreshEntitlement();
-                        } catch (err) {
-                          setPageError(
-                            err instanceof Error
-                              ? err.message
-                              : 'Gagal mengisi data dummy.',
-                          );
-                        } finally {
-                          setSeedingDummy(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+        {activeTab === 'pembayaran' ? (
+          <div
+            key="pembayaran"
+            id="finance-panel-pembayaran"
+            role="tabpanel"
+            aria-labelledby="finance-tab-pembayaran"
+            className="space-y-6 fb-panel-enter"
+          >
+            {/* Dominant Blue Gradient Highlight Card + Filter Bar when populated */}
+            {!loadingRecaps &&
+              !loadingIncoming &&
+              !loadingPersonal &&
+              !transactionsLoadError &&
+              totalCombinedItemsCount > 0 && (
+                <>
+                  <section className="fb-finance-highlight rounded-[26px] p-5 sm:p-7 text-white relative overflow-hidden">
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 320 220"
+                      className="pointer-events-none select-none absolute -right-4 -bottom-6 w-56 sm:w-72 h-auto text-white opacity-[0.09]"
                     >
-                      {seedingDummy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      <span>Isi Data Dummy</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {recaps.map((recap) => {
-                  const sharedCount = shareCountByRecapId.get(recap.id) ?? 0;
-                  const isQuota = recap.summaryData?.recapBasis === 'quota';
-                  const defaultGroup = isQuota ? '__formTitle__' : '__userName__';
-                  const initialFees = buildInitialFeesByGroup(
-                    recap.feeConfig,
-                    defaultGroup,
-                  );
-                  const payout = resolveOwnerTotalPayout(recap, initialFees);
-                  return (
-                    <button
-                      key={recap.id}
-                      type="button"
-                      onClick={() => setActiveSelection({ recap })}
-                      className="text-left bg-white p-5 rounded-xl border border-slate-200 shadow-xs hover:border-brand-300 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
-                    >
-                      <div className="space-y-1.5">
-                        <h3 className="font-semibold text-slate-900 text-base line-clamp-1">
-                          {recap.title}
-                        </h3>
-                        <p className="text-xs text-slate-500">
-                          {formatIndonesianDateTime(recap.createdAt)}
-                          {sharedCount > 0 ? ` · ${sharedCount} partner` : ''}
-                        </p>
+                      <circle cx="210" cy="140" r="110" fill="currentColor" />
+                      <circle cx="135" cy="165" r="72" fill="currentColor" />
+                    </svg>
+
+                    <div className="relative z-10 flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+                      <div className="min-w-0 space-y-3">
+                        <div className="inline-flex items-center gap-2.5">
+                          <span className="w-10 h-10 rounded-xl bg-white/18 border border-white/25 flex items-center justify-center shrink-0">
+                            <CreditCard className="w-5 h-5 text-white" />
+                          </span>
+                          <span className="text-sm font-semibold text-white/95">
+                            Ringkasan Transaksi
+                          </span>
+                        </div>
+
+                        <div>
+                          <p className="text-3xl sm:text-[40px] leading-tight font-bold font-display tracking-tight tabular-nums text-white">
+                            {pendingCombinedCount > 0
+                              ? `${pendingCombinedCount} Transaksi Aktif`
+                              : `${completedCombinedCount} Transaksi Selesai`}
+                          </p>
+                          <p className="mt-1.5 text-xs sm:text-sm text-blue-50/90 leading-relaxed tabular-nums">
+                            {totalCombinedItemsCount} total transaksi · {completedCombinedCount} selesai
+                            {totalUnpulledCount > 0
+                              ? ` · ${totalUnpulledCount} rekap siap ditarik`
+                              : ''}
+                          </p>
+                        </div>
                       </div>
 
-                      <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-600">
-                        <div className="flex items-center gap-2 font-mono tabular-nums truncate">
-                          <span className="font-sans">
-                            {recap.summaryData?.totalForms ?? 0} Formulir
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-sans">
-                            {isQuota
-                              ? `${recap.summaryData?.totalQuota ?? 0} Kuota`
-                              : `${recap.summaryData?.totalSubmissions ?? 0} Jawaban`}
-                          </span>
-                          {payout.totalPayout > 0 && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-semibold text-emerald-700">
-                                {formatRupiah(payout.totalPayout)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1 font-semibold text-brand-600 shrink-0">
-                          <span>Atur Fee</span>
-                          <ChevronRight className="w-4 h-4" />
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {acceptedIncomingShares.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-base font-semibold text-slate-900">
-                Pembayaran Rekap Dibagikan
-              </h2>
-
-              {loadingIncoming ? (
-                <div className="flex justify-center py-8">
-                  <Loader2 className="w-5 h-5 text-brand-600 animate-spin" />
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {acceptedIncomingShares.map((share) => {
-                    const baseFee = Math.max(0, Number(share.feeConfig?.baseFee) || 0);
-                    return (
-                      <button
-                        key={share.id}
-                        type="button"
-                        onClick={() => void handleOpenSharedRecap(share)}
-                        className="text-left bg-white p-5 rounded-xl border border-slate-200 shadow-xs hover:border-brand-300 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
-                      >
-                        <div className="space-y-1.5">
-                          <h3 className="font-semibold text-slate-900 text-base line-clamp-1">
-                            {share.recapTitle}
-                          </h3>
-                          <p className="text-xs text-slate-500">
-                            Dari {share.ownerName} ·{' '}
-                            {formatIndonesianDateTime(
-                              share.recapCreatedAt ?? share.createdAt,
-                            )}
-                          </p>
-                        </div>
-
-                        <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-600">
-                          <div className="flex items-center gap-2 truncate">
-                            <span>{share.totalForms} Formulir</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{share.totalSubmissions} Jawaban</span>
-                            {baseFee > 0 && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span className="font-mono tabular-nums font-semibold text-emerald-700">
-                                  {formatRupiah(baseFee * share.totalSubmissions)}
-                                </span>
-                              </>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1 font-semibold text-brand-600 shrink-0">
-                            {openingShareId === share.id ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <>
-                                <span>Atur Fee</span>
-                                <ChevronRight className="w-4 h-4" />
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-6">
-          {/* 1. Ringkasan & Riwayat Pendapatan */}
-          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-            <div className="p-6 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
-                  <Wallet className="w-4 h-4 text-brand-600" />
-                  <span>Total Pendapatan Tercatat</span>
-                </div>
-                <p className="mt-1.5 text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900">
-                  {formatRupiah(totalEarnings)}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Akumulasi pendapatan bersih yang tercatat dari seluruh pembayaran rekapitulasi.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-6">
-              {!earningsLoaded ? (
-                <div className="space-y-3">
-                  <div className="h-12 bg-slate-100 rounded-lg animate-pulse" />
-                  <div className="h-12 bg-slate-100 rounded-lg animate-pulse" />
-                </div>
-              ) : earningsItems.length === 0 ? (
-                <p className="text-sm text-slate-500 text-center py-6">
-                  Belum ada pendapatan tercatat. Simpan nominal fee di tab Pembayaran Tugas untuk mulai mencatat.
-                </p>
-              ) : (
-                <ul className="divide-y divide-slate-100">
-                  {earningsItems.map((item) => {
-                    const roleText =
-                      item.role === 'partner'
-                        ? `Partner${item.ownerName ? ` · Dari ${item.ownerName}` : ''}`
-                        : 'Pembuat Rekap';
-                    return (
-                      <li
-                        key={item.id}
-                        className="py-3.5 first:pt-0 last:pb-0 flex items-start justify-between gap-4"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 truncate">
-                            {item.sourceTitle}
-                          </p>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            {roleText}
-                            {item.isRecapDeleted ? ' · Rekap dihapus' : ''} ·{' '}
-                            {formatIndonesianDate(item.updatedAt)}
-                          </p>
-                        </div>
-                        <span
-                          className={`text-sm font-mono tabular-nums font-semibold shrink-0 ${
-                            item.amount >= 0 ? 'text-emerald-700' : 'text-red-600'
-                          }`}
-                        >
-                          {formatRupiah(item.amount)}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-          </section>
-
-          {/* 2. Rekening Bank & E-Wallet */}
-          <section className="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-blue-50 text-brand-600 flex items-center justify-center shrink-0">
-                  <CreditCard className="w-4 h-4" />
-                </div>
-                <div>
-                  <h2 className="text-base font-semibold text-slate-900">
-                    Rekening Bank &amp; E-Wallet
-                  </h2>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {profile.paymentVisibility === 'private'
-                      ? 'Pilih satu rekening utama. Saat ini informasi rekening Anda bersifat Privat.'
-                      : profile.paymentVisibility === 'public'
-                        ? 'Pilih satu rekening utama. Saat ini informasi rekening dapat dilihat secara Publik (nama pemilik disamarkan).'
-                        : 'Pilih satu rekening utama yang ditampilkan kepada tim terhubung untuk pencairan fee.'}
-                  </p>
-                </div>
-              </div>
-
-              {isAccountSecured &&
-                paymentMethods.length > 0 &&
-                paymentFormMode === 'closed' && (
-                  <button
-                    type="button"
-                    onClick={openAddPaymentForm}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Tambah Rekening
-                  </button>
-                )}
-            </div>
-
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-800">
-                  Siapa yang dapat melihat Rekening Anda?
-                </p>
-                <p className="text-xs text-slate-500">
-                  {profile.paymentVisibility === 'private'
-                    ? 'Privat — hanya Anda sendiri yang dapat melihatnya.'
-                    : profile.paymentVisibility === 'public'
-                      ? 'Publik — siapa pun yang membuka tautan profil Anda dapat melihat rekening utama.'
-                      : 'Tim Terhubung — hanya pengguna atau tim yang terhubung yang dapat melihatnya.'}
-                </p>
-              </div>
-              <div
-                role="group"
-                aria-label="Visibilitas info rekening"
-                className="inline-flex items-center p-0.5 bg-white border border-slate-200 rounded-xl shrink-0 self-start sm:self-center"
-              >
-                <button
-                  type="button"
-                  disabled={savingVisibility}
-                  onClick={() => void handleChangePaymentVisibility('private')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    profile.paymentVisibility === 'private'
-                      ? 'bg-slate-900 text-white font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  Privat
-                </button>
-                <button
-                  type="button"
-                  disabled={savingVisibility}
-                  onClick={() => void handleChangePaymentVisibility('team')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    (profile.paymentVisibility ?? 'team') === 'team'
-                      ? 'bg-slate-900 text-white font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  Tim
-                </button>
-                <button
-                  type="button"
-                  disabled={savingVisibility}
-                  onClick={() => void handleChangePaymentVisibility('public')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    profile.paymentVisibility === 'public'
-                      ? 'bg-brand-600 text-white font-semibold'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Globe className="w-3.5 h-3.5" />
-                  Publik
-                </button>
-              </div>
-            </div>
-
-            {paymentMethods.length > 0 && (
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                {paymentMethods.map((method) => {
-                  const isSelected = activePaymentId === method.id;
-                  const isSelecting = selectingPaymentId === method.id;
-
-                  return (
-                    <div
-                      key={method.id}
-                      className={`px-4 py-3.5 flex items-center justify-between gap-3 transition-colors ${
-                        isSelected ? 'bg-brand-50/40' : 'bg-white hover:bg-slate-50/60'
-                      }`}
-                    >
-                      <label className="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="active-payment-method"
-                          checked={isSelected}
-                          disabled={Boolean(selectingPaymentId)}
-                          onChange={() => void handleSelectDisplayedPayment(method)}
-                          className="text-brand-600 focus:ring-brand-600 shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-semibold text-slate-900">
-                              {method.providerName}
-                            </span>
-                            <span className="text-sm font-mono tabular-nums text-slate-700">
-                              {method.accountNumber}
-                            </span>
-                            {isSelected && (
-                              <span className="text-xs font-semibold text-brand-700">
-                                · Utama
-                              </span>
-                            )}
-                            {isSelecting && (
-                              <Loader2 className="w-3.5 h-3.5 text-brand-600 animate-spin" />
-                            )}
-                          </div>
-                          <p className="text-xs text-slate-500 truncate">
-                            a.n. {maskAccountHolder(method.accountHolder)}
-                          </p>
-                        </div>
-                      </label>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {isAccountSecured && (
-                          <button
-                            type="button"
-                            disabled={savingPayment}
-                            onClick={() => openEditPaymentForm(method)}
-                            aria-label={`Ubah ${method.providerName}`}
-                            title="Ubah"
-                            className="p-1.5 text-slate-400 hover:text-slate-800 rounded-lg transition-colors cursor-pointer"
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                        )}
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
                         <button
                           type="button"
-                          disabled={savingPayment}
-                          onClick={() => void handleDeletePaymentMethod(method)}
-                          aria-label={`Hapus ${method.providerName}`}
-                          title="Hapus"
-                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition-colors cursor-pointer"
+                          disabled={isMaintenanceLocked}
+                          onClick={() => setPullModalOpen(true)}
+                          className="fb-highlight-pill-ghost inline-flex items-center justify-center gap-1.5 min-h-11 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-full transition-all active:scale-[0.98] cursor-pointer tabular-nums whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <ArrowDownToLine className="w-4 h-4" />
+                          <span>
+                            Tarik dari Rekapitulasi
+                            {totalUnpulledCount > 0 ? ` (${totalUnpulledCount})` : ''}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isMaintenanceLocked}
+                          onClick={() => setPersonalModalOpen(true)}
+                          className="fb-highlight-pill-cta inline-flex items-center justify-center gap-1.5 min-h-11 px-5 py-2.5 text-xs sm:text-sm font-semibold rounded-full transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Plus className="w-4 h-4" />
+                          <span>Buat Pembayaran</span>
                         </button>
                       </div>
                     </div>
-                  );
-                })}
+                  </section>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <div
+                      role="group"
+                      aria-label="Filter status keuangan"
+                      className="inline-flex items-center p-1 fb-finance-surface border border-slate-200/80 rounded-full max-w-full overflow-x-auto"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setCompletionFilter('all')}
+                        className={`min-h-10 sm:min-h-8 px-3.5 py-1.5 text-xs font-semibold rounded-full transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                          completionFilter === 'all'
+                            ? 'bg-brand-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Semua ({totalCombinedItemsCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCompletionFilter('pending')}
+                        className={`min-h-10 sm:min-h-8 px-3.5 py-1.5 text-xs font-semibold rounded-full transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                          completionFilter === 'pending'
+                            ? 'bg-brand-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Belum Selesai ({pendingCombinedCount})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCompletionFilter('completed')}
+                        className={`min-h-10 sm:min-h-8 px-3.5 py-1.5 text-xs font-semibold rounded-full transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                          completionFilter === 'completed'
+                            ? 'bg-brand-600 text-white shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Selesai ({completedCombinedCount})
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+
+            {loadingRecaps || loadingIncoming || loadingPersonal ? (
+              <div className="space-y-5" aria-label="Memuat transaksi">
+                <div className="h-44 rounded-[26px] bg-brand-100/70 border border-brand-200/60 animate-pulse" />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {[1, 2, 3, 4].map((idx) => (
+                    <div
+                      key={idx}
+                      className="fb-finance-surface rounded-3xl border border-slate-200/80 p-5 space-y-4"
+                    >
+                      <div className="space-y-2">
+                        <div className="h-5 w-48 bg-slate-100 rounded-lg animate-pulse" />
+                        <div className="h-3.5 w-36 bg-slate-100 rounded animate-pulse" />
+                      </div>
+                      <div className="h-3.5 w-52 bg-slate-100 rounded animate-pulse" />
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+                        <div className="h-8 w-28 bg-slate-100 rounded-full animate-pulse" />
+                        <div className="h-4 w-24 bg-slate-100 rounded animate-pulse" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
-            )}
-
-            {!isAccountSecured ? (
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Buat password atau kaitkan akun Google terlebih dahulu di menu <strong>Akun</strong> sebelum menyimpan atau mengubah rekening penarikan.
-                </p>
-                <Link
-                  to="/account#keamanan"
-                  className="px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors whitespace-nowrap shrink-0 self-start sm:self-center"
-                >
-                  Amankan Akun
-                </Link>
-              </div>
-            ) : paymentFormMode !== 'closed' ? (
-              <form
-                onSubmit={handleSavePayment}
-                className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-4"
-              >
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label
-                      htmlFor="finance-payment-provider"
-                      className="block text-xs font-medium text-slate-700 mb-1.5"
-                    >
-                      Bank / E-Wallet
-                    </label>
-                    <input
-                      id="finance-payment-provider"
-                      type="text"
-                      required
-                      maxLength={PAYMENT_PROVIDER_MAX_LENGTH}
-                      value={providerInput}
-                      onChange={(e) => {
-                        setProviderInput(e.target.value);
-                        if (paymentFeedback) setPaymentFeedback(null);
-                      }}
-                      placeholder="BCA, Mandiri, GoPay..."
-                      className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="finance-payment-number"
-                      className="block text-xs font-medium text-slate-700 mb-1.5"
-                    >
-                      Nomor Rekening / Akun
-                    </label>
-                    <input
-                      id="finance-payment-number"
-                      type="text"
-                      required
-                      maxLength={PAYMENT_NUMBER_MAX_LENGTH}
-                      value={numberInput}
-                      onChange={(e) => {
-                        setNumberInput(e.target.value);
-                        if (paymentFeedback) setPaymentFeedback(null);
-                      }}
-                      placeholder="1234567890"
-                      className="w-full px-3.5 py-2.5 text-sm font-mono tabular-nums text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="finance-payment-holder"
-                      className="block text-xs font-medium text-slate-700 mb-1.5"
-                    >
-                      Atas Nama
-                    </label>
-                    <input
-                      id="finance-payment-holder"
-                      type="text"
-                      required
-                      maxLength={PAYMENT_HOLDER_MAX_LENGTH}
-                      value={holderInput}
-                      onChange={(e) => {
-                        setHolderInput(e.target.value);
-                        if (paymentFeedback) setPaymentFeedback(null);
-                      }}
-                      placeholder="Nama pemilik rekening"
-                      className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="submit"
-                    disabled={savingPayment}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    {savingPayment && <Loader2 className="w-4 h-4 animate-spin" />}
-                    {paymentFormMode === 'edit' ? 'Perbarui Rekening' : 'Simpan Rekening'}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={savingPayment}
-                    onClick={closePaymentForm}
-                    className="px-4 py-2 text-sm font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                </div>
-              </form>
-            ) : paymentMethods.length === 0 ? (
-              !paymentMethodsLoaded ? (
-                <div className="h-16 bg-slate-50 border border-slate-200 rounded-xl animate-pulse" />
-              ) : (
-                <div className="p-6 bg-slate-50 border border-slate-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold text-slate-800">
-                      Belum ada rekening tersimpan
-                    </p>
-                    <p className="text-xs text-slate-500">
-                      Tambahkan rekening bank atau e-wallet untuk menerima pencairan fee.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={openAddPaymentForm}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-center"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Tambah Rekening
-                  </button>
-                </div>
-              )
-            ) : null}
-
-            {paymentFeedback && (
+            ) : transactionsLoadError ? (
               <div
                 role="alert"
-                className={`flex items-start gap-2.5 p-3.5 rounded-xl border text-sm ${
-                  paymentFeedback.type === 'success'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-red-50 border-red-200 text-red-700'
-                }`}
+                className="bg-red-50 border border-red-200 rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-red-700"
               >
-                {paymentFeedback.type === 'success' ? (
-                  <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-full bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                    <AlertCircle className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-red-800">
+                      Gagal Memuat Data Transaksi
+                    </p>
+                    <p>{transactionsLoadError}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTransactionsRetryTick((t) => t + 1)}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-red-700 bg-white hover:bg-red-100/70 border border-red-200 rounded-full transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Coba Lagi</span>
+                </button>
+              </div>
+            ) : totalCombinedItemsCount === 0 ? (
+              <div className="fb-finance-surface rounded-[28px] border border-slate-200/80 p-7 sm:p-11 text-center space-y-5">
+                <div className="w-14 h-14 bg-brand-50 border border-brand-100 text-brand-600 rounded-2xl flex items-center justify-center mx-auto shadow-xs">
+                  <Wallet className="w-7 h-7" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
+                    Belum ada pembayaran di Keuangan
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+                    Tarik rekapitulasi yang memerlukan perhitungan fee, atau buat pembayaran langsung kepada anggota maupun partner Anda.
+                  </p>
+                </div>
+                <div className="pt-1 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 max-w-md mx-auto sm:max-w-none">
+                  <button
+                    type="button"
+                    disabled={isMaintenanceLocked}
+                    onClick={() => setPullModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-10 px-5 py-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-full transition-colors cursor-pointer tabular-nums whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5 text-brand-600" />
+                    <span>
+                      Tarik dari Rekapitulasi
+                      {totalUnpulledCount > 0 ? ` (${totalUnpulledCount})` : ''}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isMaintenanceLocked}
+                    onClick={() => setPersonalModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-10 px-5 py-2.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Buat Pembayaran</span>
+                  </button>
+
+                  {totalUnpulledCount === 0 && (
+                    <Link
+                      to="/recap"
+                      className="inline-flex items-center justify-center gap-1 min-h-11 sm:min-h-10 px-4 py-2 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-full transition-colors"
+                    >
+                      <span>Buka Rekapitulasi</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </Link>
+                  )}
+
+                  {import.meta.env.DEV &&
+                    recaps.length === 0 &&
+                    acceptedIncomingShares.length === 0 && (
+                      <button
+                        type="button"
+                        disabled={seedingDummy || isMaintenanceLocked}
+                        onClick={async () => {
+                          if (seedingDummy || isMaintenanceLocked) return;
+                          setPageError(null);
+                          setSeedingDummy(true);
+                          try {
+                            await seedDummyRecapFinance();
+                            await refreshEntitlement();
+                          } catch (err) {
+                            setPageError(
+                              err instanceof Error
+                                ? err.message
+                                : 'Gagal mengisi data dummy.',
+                            );
+                          } finally {
+                            setSeedingDummy(false);
+                          }
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-10 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-60 rounded-full transition-colors cursor-pointer"
+                      >
+                        {seedingDummy && (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        )}
+                        <span>Isi Data Dummy</span>
+                      </button>
+                    )}
+                </div>
+              </div>
+            ) : filteredPersonalPayments.length === 0 &&
+              filteredRecaps.length === 0 &&
+              filteredAcceptedShares.length === 0 ? (
+              <div className="fb-finance-surface rounded-3xl border border-slate-200/80 p-8 sm:p-10 text-center space-y-3.5">
+                <div className="w-12 h-12 bg-emerald-50 border border-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <h3 className="text-base font-semibold text-slate-900">
+                    {completionFilter === 'pending'
+                      ? 'Semua pembayaran keuangan sudah ditandai selesai'
+                      : 'Belum ada pembayaran yang ditandai selesai'}
+                  </h3>
+                  <p className="text-sm text-slate-500 max-w-md mx-auto">
+                    {completionFilter === 'pending'
+                      ? 'Seluruh pembayaran di daftar Keuangan Anda telah selesai diproses.'
+                      : 'Gunakan aksi "Tandai Selesai" pada kartu atau halaman detail untuk menandai pembayaran yang sudah tuntas.'}
+                  </p>
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setCompletionFilter('all')}
+                    className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-full transition-colors cursor-pointer"
+                  >
+                    Tampilkan Semua
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-8">
+                {filteredPersonalPayments.length > 0 && (
+                  <section className="space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900">
+                        Pembayaran Langsung
+                      </h2>
+                      <span className="text-xs font-medium text-slate-500 tabular-nums">
+                        {filteredPersonalPayments.length} transaksi
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {filteredPersonalPayments.map((payment) => (
+                        <PersonalPaymentCard
+                          key={payment.id}
+                          payment={payment}
+                          disabled={isMaintenanceLocked}
+                          isTogglingCompletion={
+                            togglingCompletionKey === `personal:${payment.id}`
+                          }
+                          onOpen={(item) => setActivePersonalPaymentId(item.id)}
+                          onToggleCompletion={(item) =>
+                            void handleTogglePersonalCompletion(item)
+                          }
+                        />
+                      ))}
+                    </div>
+                  </section>
                 )}
-                <span>{paymentFeedback.message}</span>
+
+                {filteredRecaps.length > 0 && (
+                  <section className="space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900">
+                        Pembayaran Rekap Saya
+                      </h2>
+                      <span className="text-xs font-medium text-slate-500 tabular-nums">
+                        {filteredRecaps.length} rekap
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {filteredRecaps.map((recap) => {
+                        const sharedCount = shareCountByRecapId.get(recap.id) ?? 0;
+                        const isQuota = recap.summaryData?.recapBasis === 'quota';
+                        const defaultGroup = isQuota ? '__formTitle__' : '__userName__';
+                        const initialFees = buildInitialFeesByGroup(
+                          recap.feeConfig,
+                          defaultGroup,
+                        );
+                        const payout = resolveOwnerTotalPayout(recap, initialFees);
+                        const isCompleted = Boolean(recap.isCompleted);
+                        const isToggling = togglingCompletionKey === `recap:${recap.id}`;
+
+                        return (
+                          <div
+                            key={recap.id}
+                            className={`rounded-3xl border transition-all duration-200 motion-reduce:transition-none flex flex-col justify-between ${
+                              isCompleted
+                                ? 'bg-emerald-50/60 border-emerald-200/80 hover:border-emerald-300 shadow-xs'
+                                : 'fb-finance-surface border-slate-200/80 hover:border-brand-300 hover:-translate-y-0.5 hover:shadow-md'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setActiveSelection({ recap })}
+                              className="w-full text-left p-5 sm:p-6 pb-4 cursor-pointer flex-1 flex flex-col justify-between gap-3.5"
+                            >
+                              <div className="space-y-1.5">
+                                <div className="flex items-start justify-between gap-2.5">
+                                  <h3
+                                    className={`font-semibold text-base line-clamp-1 ${
+                                      isCompleted ? 'text-slate-700' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {recap.title}
+                                  </h3>
+                                  {isCompleted && (
+                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 shrink-0 whitespace-nowrap pt-0.5">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Selesai
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-500">
+                                  {formatIndonesianDateTime(recap.createdAt)}
+                                  {sharedCount > 0 ? ` · ${sharedCount} partner` : ''}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 font-mono tabular-nums text-xs text-slate-600 truncate">
+                                <span className="font-sans">
+                                  {recap.summaryData?.totalForms ?? 0} Formulir
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-sans">
+                                  {isQuota
+                                    ? `${recap.summaryData?.totalQuota ?? 0} Kuota`
+                                    : `${recap.summaryData?.totalSubmissions ?? 0} Jawaban`}
+                                </span>
+                                {payout.totalPayout > 0 && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-semibold text-emerald-700">
+                                      {formatRupiah(payout.totalPayout)}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </button>
+
+                            <div className="px-5 sm:px-6 py-3.5 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
+                              <button
+                                type="button"
+                                disabled={isToggling || isMaintenanceLocked}
+                                onClick={() => void handleToggleRecapCompletion(recap)}
+                                className={`inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3.5 py-1.5 rounded-full border font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                                  isCompleted
+                                    ? 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200'
+                                }`}
+                              >
+                                {isToggling ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : isCompleted ? (
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                ) : (
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {isCompleted ? 'Batalkan Selesai' : 'Tandai Selesai'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => setActiveSelection({ recap })}
+                                className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 font-semibold text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap shrink-0 py-1.5"
+                              >
+                                <span>Atur Fee</span>
+                                <ChevronRight className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {filteredAcceptedShares.length > 0 && (
+                  <section className="space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900">
+                        Pembayaran Rekap Dibagikan
+                      </h2>
+                      <span className="text-xs font-medium text-slate-500 tabular-nums">
+                        {filteredAcceptedShares.length} rekap
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {filteredAcceptedShares.map((share) => {
+                        const baseFee = Math.max(
+                          0,
+                          Number(share.feeConfig?.baseFee) || 0,
+                        );
+                        const isCompleted = Boolean(share.isCompleted);
+                        const isToggling = togglingCompletionKey === `share:${share.id}`;
+
+                        return (
+                          <div
+                            key={share.id}
+                            className={`rounded-3xl border transition-all duration-200 motion-reduce:transition-none flex flex-col justify-between ${
+                              isCompleted
+                                ? 'bg-emerald-50/60 border-emerald-200/80 hover:border-emerald-300 shadow-xs'
+                                : 'fb-finance-surface border-slate-200/80 hover:border-brand-300 hover:-translate-y-0.5 hover:shadow-md'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => void handleOpenSharedRecap(share)}
+                              className="w-full text-left p-5 sm:p-6 pb-4 cursor-pointer flex-1 flex flex-col justify-between gap-3.5"
+                            >
+                              <div className="space-y-1.5">
+                                <div className="flex items-start justify-between gap-2.5">
+                                  <h3
+                                    className={`font-semibold text-base line-clamp-1 ${
+                                      isCompleted ? 'text-slate-700' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {share.recapTitle}
+                                  </h3>
+                                  {isCompleted && (
+                                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 shrink-0 whitespace-nowrap pt-0.5">
+                                      <CheckCircle2 className="w-3.5 h-3.5" />
+                                      Selesai
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-slate-500">
+                                  Dari {share.ownerName} ·{' '}
+                                  {formatIndonesianDateTime(
+                                    share.recapCreatedAt ?? share.createdAt,
+                                  )}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 text-xs text-slate-600 truncate">
+                                <span>{share.totalForms} Formulir</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{share.totalSubmissions} Jawaban</span>
+                                {baseFee > 0 && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono tabular-nums font-semibold text-emerald-700">
+                                      {formatRupiah(baseFee * share.totalSubmissions)}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </button>
+
+                            <div className="px-5 sm:px-6 py-3.5 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
+                              <button
+                                type="button"
+                                disabled={isToggling || isMaintenanceLocked}
+                                onClick={() => void handleToggleShareCompletion(share)}
+                                className={`inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3.5 py-1.5 rounded-full border font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed ${
+                                  isCompleted
+                                    ? 'bg-white border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:text-emerald-700 hover:bg-emerald-50 hover:border-emerald-200'
+                                }`}
+                              >
+                                {isToggling ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : isCompleted ? (
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                ) : (
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {isCompleted ? 'Batalkan Selesai' : 'Tandai Selesai'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void handleOpenSharedRecap(share)}
+                                className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 font-semibold text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap shrink-0 py-1.5"
+                              >
+                                {openingShareId === share.id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <>
+                                    <span>Atur Fee</span>
+                                    <ChevronRight className="w-4 h-4" />
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
               </div>
             )}
-          </section>
-        </div>
-      )}
+          </div>
+        ) : (
+          <FinancePendapatanTab
+            paymentVisibility={profile.paymentVisibility ?? 'team'}
+            isAccountSecured={isAccountSecured}
+            maintenanceLocked={isMaintenanceLocked}
+            totalEarnings={totalEarnings}
+            earningsItems={earningsItems}
+            earningsLoaded={earningsLoaded}
+            earningsLoadError={earningsLoadError}
+            onRetryEarnings={() => setEarningsRetryTick((t) => t + 1)}
+            dashboardEarningsWidget={dashboardEarningsWidget}
+            onToggleDashboardWidget={(nextEnabled) => {
+              setDashboardEarningsWidgetEnabled(profileUid, nextEnabled);
+              showSuccessToast(
+                nextEnabled
+                  ? 'Widget banner pendapatan diaktifkan di Dashboard.'
+                  : 'Widget banner pendapatan disembunyikan dari Dashboard.',
+              );
+            }}
+            onGoToPembayaran={() => handleSwitchTab('pembayaran')}
+            paymentMethods={paymentMethods}
+            paymentMethodsLoaded={paymentMethodsLoaded}
+            paymentMethodsLoadError={paymentMethodsLoadError}
+            onRetryPaymentMethods={() => setPaymentMethodsRetryTick((t) => t + 1)}
+            activePaymentId={activePaymentId}
+            paymentFormMode={paymentFormMode}
+            providerInputRef={providerInputRef}
+            providerInput={providerInput}
+            numberInput={numberInput}
+            holderInput={holderInput}
+            paymentFieldErrors={paymentFieldErrors}
+            savingPayment={savingPayment}
+            selectingPaymentId={selectingPaymentId}
+            savingVisibility={savingVisibility}
+            paymentError={paymentError}
+            copiedMethodId={copiedMethodId}
+            confirmDeleteMethodId={confirmDeleteMethodId}
+            onProviderInputChange={(val) => {
+              setProviderInput(val);
+              if (paymentFieldErrors.providerName) {
+                setPaymentFieldErrors((prev) => ({ ...prev, providerName: undefined }));
+              }
+              if (paymentError) setPaymentError(null);
+            }}
+            onNumberInputChange={(val) => {
+              setNumberInput(val);
+              if (paymentFieldErrors.accountNumber) {
+                setPaymentFieldErrors((prev) => ({ ...prev, accountNumber: undefined }));
+              }
+              if (paymentError) setPaymentError(null);
+            }}
+            onHolderInputChange={(val) => {
+              setHolderInput(val);
+              if (paymentFieldErrors.accountHolder) {
+                setPaymentFieldErrors((prev) => ({ ...prev, accountHolder: undefined }));
+              }
+              if (paymentError) setPaymentError(null);
+            }}
+            onOpenAddPaymentForm={openAddPaymentForm}
+            onOpenEditPaymentForm={openEditPaymentForm}
+            onClosePaymentForm={closePaymentForm}
+            onSavePayment={handleSavePayment}
+            onSelectDisplayedPayment={handleSelectDisplayedPayment}
+            onCopyAccountNumber={handleCopyAccountNumber}
+            onSetConfirmDeleteMethodId={setConfirmDeleteMethodId}
+            onDeletePaymentMethod={handleDeletePaymentMethod}
+            onChangePaymentVisibility={handleChangePaymentVisibility}
+          />
+        )}
+
+        {pullModalOpen && (
+          <PullRecapsModal
+            availableRecaps={unpulledRecaps}
+            availableShares={unpulledAcceptedShares}
+            onClose={() => setPullModalOpen(false)}
+            onPullSelected={handlePullSelectedRecaps}
+          />
+        )}
+
+        {personalModalOpen && (
+          <CreatePersonalPaymentModal
+            contacts={connectedPayees}
+            onClose={() => setPersonalModalOpen(false)}
+            onCreated={(created) => {
+              setPersonalPayments((curr) => [created, ...curr]);
+              setActivePersonalPaymentId(created.id);
+              showSuccessToast('Pembayaran berhasil dibuat.');
+            }}
+          />
+        )}
+
+        <SuccessToast
+          toast={successToast}
+          onDismiss={() => setSuccessToast(null)}
+        />
+      </div>
     </div>
   );
 }

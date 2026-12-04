@@ -27,12 +27,13 @@ export async function getSocialAccounts(_uid: string): Promise<SocialAccount[]> 
 export function subscribeSocialAccounts(
   uid: string,
   onData: (accounts: SocialAccount[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   return createPollingSubscription(
     `social-accounts:${uid}`,
     () => getSocialAccounts(uid),
     onData,
-    undefined,
+    onError,
     10000,
   );
 }

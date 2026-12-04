@@ -124,8 +124,13 @@ export async function apiFetch<T>(
     timeoutMs = 30000,
   } = options;
 
-  const isTransientStatus = (status: number) =>
-    status === 0 || status === 408 || status === 502 || status === 503;
+  const isTransientError = (error: ApiError) =>
+    error.status === 0 ||
+    error.status === 408 ||
+    error.status === 502 ||
+    error.status === 503 ||
+    error.status === 504 ||
+    (error.status === 500 && error.code === 'GATEWAY_ERROR');
 
   const executeOnce = async (): Promise<T> => {
     const headers = buildSessionHeaders(
@@ -192,7 +197,9 @@ export async function apiFetch<T>(
               ? 'UNAUTHENTICATED'
               : response.status === 404
                 ? 'NOT_FOUND'
-                : 'API_ERROR';
+                : response.status === 500 && !jsonValid
+                  ? 'GATEWAY_ERROR'
+                  : 'API_ERROR';
       if (response.status === 401 && authMode === 'required') {
         notifyUnauthorizedSession();
       }
@@ -219,7 +226,7 @@ export async function apiFetch<T>(
       if (
         method === 'GET' &&
         error instanceof ApiError &&
-        isTransientStatus(error.status) &&
+        isTransientError(error) &&
         attempt < retryDelaysMs.length
       ) {
         const delay = retryDelaysMs[attempt] ?? 1000;
@@ -714,7 +721,9 @@ export function createRealtimeSubscription<T>(
     (error.status === 0 ||
       error.status === 408 ||
       error.status === 502 ||
-      error.status === 503);
+      error.status === 503 ||
+      error.status === 504 ||
+      (error.status === 500 && error.code === 'GATEWAY_ERROR'));
 
   const runFetch = async () => {
     if (disposed) return;

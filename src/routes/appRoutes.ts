@@ -79,6 +79,7 @@ import {
   getFormTemplateByIdDb,
   getSubmissionByIdDb,
   getSubmissionSensitiveFileForOwnerDb,
+  getUserFormSubmissionCountDb,
   getUserRevisionSubmissionForFormDb,
   listFormQuestionsDb,
   listFormSubmissionsDb,
@@ -139,6 +140,7 @@ import {
   listTakeItemsDb,
   listUserRecapsDb,
   listUserTakeItemListsDb,
+  pullRecapsIntoFinanceDb,
   resolveAuthorizedSharedSheet,
   ownerReleaseTakeItemDb,
   regenerateLiveSheetShareDb,
@@ -149,15 +151,27 @@ import {
   shareRecapToPartnersDb,
   takeItemFromListDb,
   updateLiveSheetShareAccessModeDb,
+  updateRecapCompletionDb,
   updateRecapFeeConfigDb,
+  updateRecapInFinanceDb,
   updateRecapPaymentStatusesDb,
+  updateRecapShareCompletionDb,
   updateRecapShareFeeConfigDb,
+  updateRecapShareInFinanceDb,
   updateRecapSharePaymentStatusesDb,
   updateRecapTitleDb,
   updateSharedSubmissionApprovalDb,
   updateTakeItemLabelDb,
   updateTakeItemListDb,
 } from '../db/takeItemsAndRecaps.ts';
+import {
+  createPersonalPaymentDb,
+  deletePersonalPaymentDb,
+  listUserPersonalPaymentsDb,
+  updatePersonalPaymentCompletionDb,
+  updatePersonalPaymentDb,
+  updatePersonalPaymentRecipientsDb,
+} from '../db/personalPayments.ts';
 import {
   listUserNotificationsDb,
   markAllNotificationsReadDb,
@@ -1160,14 +1174,46 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const formId = String(req.params.formId || '');
-        const raw = req.body?.responseLimit;
-        const responseLimit = raw === null ? null : Number(raw);
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const hasTotal = Object.prototype.hasOwnProperty.call(body, 'responseLimit');
+        const hasPerUser = Object.prototype.hasOwnProperty.call(
+          body,
+          'perUserResponseLimit',
+        );
+
+        let responseLimit: number | null | undefined = undefined;
+        if (hasTotal) {
+          const raw = body.responseLimit;
+          if (raw === null) {
+            responseLimit = null;
+          } else {
+            const parsed = Number(raw);
+            responseLimit = Number.isFinite(parsed) ? parsed : null;
+          }
+        }
+
+        let perUserResponseLimit: number | null | undefined = undefined;
+        if (hasPerUser) {
+          const rawPerUser = body.perUserResponseLimit;
+          if (rawPerUser === null) {
+            perUserResponseLimit = null;
+          } else {
+            const parsed = Number(rawPerUser);
+            if (!Number.isFinite(parsed) || parsed < 1) {
+              res
+                .status(400)
+                .json({ error: 'Batas pengisian per responden tidak valid.' });
+              return;
+            }
+            perUserResponseLimit = parsed;
+          }
+        }
+
         await updateFormResponseLimitDb(
           formId,
           req.user!.uid,
-          responseLimit !== null && Number.isFinite(responseLimit)
-            ? responseLimit
-            : null,
+          responseLimit,
+          perUserResponseLimit,
         );
         broadcastTopics(`form:${formId}`, `forms:mine:${req.user!.uid}`);
         res.json({ ok: true });
@@ -2108,6 +2154,22 @@ export function createAppRoutes(): Router {
     },
   );
 
+  router.get(
+    '/forms/:formId/my-submission-count',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const count = await getUserFormSubmissionCountDb(
+          String(req.params.formId || ''),
+          req.user!.uid,
+        );
+        res.json({ count });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memeriksa jumlah pengisian Anda.');
+      }
+    },
+  );
+
   router.patch(
     '/submissions/:submissionId/revise',
     requireAuth,
@@ -3021,6 +3083,48 @@ export function createAppRoutes(): Router {
     },
   );
 
+  router.patch(
+    '/recaps/:recapId/completion',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        if (typeof req.body?.isCompleted !== 'boolean') {
+          res.status(400).json({ error: 'Status selesai tidak valid.' });
+          return;
+        }
+        const recap = await updateRecapCompletionDb(
+          String(req.params.recapId || ''),
+          req.user!.uid,
+          req.body.isCompleted,
+        );
+        res.json({ ok: true, recap });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui status selesai rekap.');
+      }
+    },
+  );
+
+  router.patch(
+    '/recaps/:recapId/finance',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        if (typeof req.body?.inFinance !== 'boolean') {
+          res.status(400).json({ error: 'Status keuangan tidak valid.' });
+          return;
+        }
+        const recap = await updateRecapInFinanceDb(
+          String(req.params.recapId || ''),
+          req.user!.uid,
+          req.body.inFinance,
+        );
+        res.json({ ok: true, recap });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui status rekap di Keuangan.');
+      }
+    },
+  );
+
   router.delete(
     '/recaps/:recapId',
     requireAuth,
@@ -3146,6 +3250,65 @@ export function createAppRoutes(): Router {
     },
   );
 
+  router.patch(
+    '/recap-shares/:shareId/completion',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        if (typeof req.body?.isCompleted !== 'boolean') {
+          res.status(400).json({ error: 'Status selesai tidak valid.' });
+          return;
+        }
+        const share = await updateRecapShareCompletionDb(
+          String(req.params.shareId || ''),
+          req.user!.uid,
+          req.body.isCompleted,
+        );
+        res.json({ ok: true, share });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui status selesai rekap bagikan.');
+      }
+    },
+  );
+
+  router.patch(
+    '/recap-shares/:shareId/finance',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        if (typeof req.body?.inFinance !== 'boolean') {
+          res.status(400).json({ error: 'Status keuangan tidak valid.' });
+          return;
+        }
+        const share = await updateRecapShareInFinanceDb(
+          String(req.params.shareId || ''),
+          req.user!.uid,
+          req.body.inFinance,
+        );
+        res.json({ ok: true, share });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui status rekap bagikan di Keuangan.');
+      }
+    },
+  );
+
+  router.post(
+    '/finance/pull-recaps',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const result = await pullRecapsIntoFinanceDb(
+          req.user!.uid,
+          req.body?.recapIds,
+          req.body?.shareIds,
+        );
+        res.json({ ok: true, ...result });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menarik rekapitulasi ke Keuangan.');
+      }
+    },
+  );
+
   router.delete(
     '/recap-shares/:shareId',
     requireAuth,
@@ -3158,6 +3321,118 @@ export function createAppRoutes(): Router {
         res.json({ ok: true });
       } catch (error) {
         handleRouteError(res, error, 'Gagal mencabut bagikan rekap.');
+      }
+    },
+  );
+
+  // ==========================================================================
+  // Personal / Standalone Payments
+  // ==========================================================================
+  router.get(
+    '/personal-payments/mine',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const payments = await listUserPersonalPaymentsDb(req.user!.uid);
+        res.json({ payments });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat daftar pembayaran personal.');
+      }
+    },
+  );
+
+  router.post(
+    '/personal-payments',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const payment = await createPersonalPaymentDb({
+          ownerId: req.user!.uid,
+          ownerName: String(req.user!.name ?? ''),
+          title: req.body?.title,
+          category: req.body?.category,
+          note: req.body?.note,
+          paymentMode: req.body?.paymentMode,
+          recipients: req.body?.recipients,
+        });
+        res.json({ payment });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal membuat pembayaran personal.');
+      }
+    },
+  );
+
+  router.patch(
+    '/personal-payments/:paymentId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const payment = await updatePersonalPaymentDb(
+          String(req.params.paymentId || ''),
+          req.user!.uid,
+          {
+            title: req.body?.title,
+            category: req.body?.category,
+            note: req.body?.note,
+          },
+        );
+        res.json({ payment });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui pembayaran personal.');
+      }
+    },
+  );
+
+  router.put(
+    '/personal-payments/:paymentId/recipients',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const payment = await updatePersonalPaymentRecipientsDb(
+          String(req.params.paymentId || ''),
+          req.user!.uid,
+          req.body?.recipients,
+        );
+        res.json({ payment });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui penerima pembayaran personal.');
+      }
+    },
+  );
+
+  router.patch(
+    '/personal-payments/:paymentId/completion',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        if (typeof req.body?.isCompleted !== 'boolean') {
+          res.status(400).json({ error: 'Status selesai tidak valid.' });
+          return;
+        }
+        const payment = await updatePersonalPaymentCompletionDb(
+          String(req.params.paymentId || ''),
+          req.user!.uid,
+          req.body.isCompleted,
+        );
+        res.json({ ok: true, payment });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui status selesai pembayaran personal.');
+      }
+    },
+  );
+
+  router.delete(
+    '/personal-payments/:paymentId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        await deletePersonalPaymentDb(
+          String(req.params.paymentId || ''),
+          req.user!.uid,
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menghapus pembayaran personal.');
       }
     },
   );

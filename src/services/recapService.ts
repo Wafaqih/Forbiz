@@ -434,6 +434,7 @@ export function buildMultiFormSummary(
 export function subscribeUserRecaps(
   ownerId: string,
   onData: (recaps: RecapRecord[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   return createPollingSubscription(
     ['recaps:mine', `recaps:mine:${ownerId}`],
@@ -447,7 +448,7 @@ export function subscribeUserRecaps(
       return items;
     },
     onData,
-    undefined,
+    onError,
     6000,
   );
 }
@@ -1001,6 +1002,36 @@ export async function updateRecapPaymentStatuses(
   notifyTopic('recaps:mine');
 }
 
+export async function updateRecapCompletion(
+  recapId: string,
+  isCompleted: boolean,
+): Promise<RecapRecord> {
+  const res = await apiFetch<{ ok: true; recap: RecapRecord }>(
+    `/api/recaps/${encodeURIComponent(recapId)}/completion`,
+    {
+      method: 'PATCH',
+      body: { isCompleted: Boolean(isCompleted) },
+    },
+  );
+  notifyTopic('recaps:mine');
+  return hydrateTimestamps(res.recap);
+}
+
+export async function updateRecapInFinance(
+  recapId: string,
+  inFinance: boolean,
+): Promise<RecapRecord> {
+  const res = await apiFetch<{ ok: true; recap: RecapRecord }>(
+    `/api/recaps/${encodeURIComponent(recapId)}/finance`,
+    {
+      method: 'PATCH',
+      body: { inFinance: Boolean(inFinance) },
+    },
+  );
+  notifyTopic('recaps:mine');
+  return hydrateTimestamps(res.recap);
+}
+
 export async function updateRecapTitle(
   recapId: string,
   ownerId: string,
@@ -1057,9 +1088,62 @@ export async function updateRecapSharePaymentStatuses(
   notifyTopic('recap-shares:incoming', 'recap-shares:owned', 'earnings:mine');
 }
 
+export async function updateRecapShareCompletion(
+  shareId: string,
+  isCompleted: boolean,
+): Promise<RecapShareRecord> {
+  const res = await apiFetch<{ ok: true; share: RecapShareRecord }>(
+    `/api/recap-shares/${encodeURIComponent(shareId)}/completion`,
+    {
+      method: 'PATCH',
+      body: { isCompleted: Boolean(isCompleted) },
+    },
+  );
+  notifyTopic('recap-shares:incoming');
+  return hydrateTimestamps(res.share);
+}
+
+export async function updateRecapShareInFinance(
+  shareId: string,
+  inFinance: boolean,
+): Promise<RecapShareRecord> {
+  const res = await apiFetch<{ ok: true; share: RecapShareRecord }>(
+    `/api/recap-shares/${encodeURIComponent(shareId)}/finance`,
+    {
+      method: 'PATCH',
+      body: { inFinance: Boolean(inFinance) },
+    },
+  );
+  notifyTopic('recap-shares:incoming');
+  return hydrateTimestamps(res.share);
+}
+
+export async function pullRecapsIntoFinance(input: {
+  recapIds: string[];
+  shareIds: string[];
+}): Promise<{ updatedRecapsCount: number; updatedSharesCount: number }> {
+  const res = await apiFetch<{
+    ok: true;
+    updatedRecapsCount: number;
+    updatedSharesCount: number;
+  }>('/api/finance/pull-recaps', {
+    method: 'POST',
+    body: {
+      recapIds: input.recapIds,
+      shareIds: input.shareIds,
+    },
+  });
+  notifyTopic('recaps:mine', 'recap-shares:incoming');
+  return {
+    updatedRecapsCount: res.updatedRecapsCount ?? 0,
+    updatedSharesCount: res.updatedSharesCount ?? 0,
+  };
+}
+
 export function subscribeUserEarningsSummary(
   userId: string,
   onData: (summary: EarningsSummaryResponse) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   return createPollingSubscription(
     ['earnings:mine', `earnings:mine:${userId}`],
@@ -1071,7 +1155,7 @@ export function subscribeUserEarningsSummary(
       };
     },
     onData,
-    undefined,
+    onError,
     6000,
   );
 }
@@ -1102,6 +1186,7 @@ export function subscribeOwnedRecapShares(
 export function subscribeIncomingRecapShares(
   partnerId: string,
   onData: (shares: RecapShareRecord[]) => void,
+  onError?: (error: unknown) => void,
 ): Unsubscribe {
   return createPollingSubscription(
     ['recap-shares:incoming', `recap-shares:incoming:${partnerId}`],
@@ -1118,7 +1203,7 @@ export function subscribeIncomingRecapShares(
       return items;
     },
     onData,
-    undefined,
+    onError,
     6000,
   );
 }

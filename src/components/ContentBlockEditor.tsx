@@ -414,17 +414,6 @@ export function ContentBlockEditor({
                 />
                 <span>Gunakan Panduan Langkah-Langkah (Step-by-Step)</span>
               </label>
-
-              {settings.stepsEnabled && !disabled && steps.length < 15 && (
-                <button
-                  type="button"
-                  onClick={handleAddStep}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Langkah</span>
-                </button>
-              )}
             </div>
 
             {settings.stepsEnabled && steps.length > 0 && (
@@ -509,6 +498,19 @@ export function ContentBlockEditor({
                     />
                   </div>
                 ))}
+              </div>
+            )}
+
+            {settings.stepsEnabled && !disabled && steps.length < 15 && (
+              <div className="flex justify-start">
+                <button
+                  type="button"
+                  onClick={handleAddStep}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Langkah</span>
+                </button>
               </div>
             )}
           </div>

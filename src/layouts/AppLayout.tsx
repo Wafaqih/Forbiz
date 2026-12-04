@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   ArrowRight,
   ClipboardCheck,
@@ -49,6 +49,10 @@ const NAV_ITEMS = [
 export function AppLayout({ children }: AppLayoutProps) {
   const { profile, entitlement } = useAuth();
   const { theme, setTheme, savingTheme } = useTheme();
+  const location = useLocation();
+  const showSidebarUpgradeCard = Boolean(
+    profile && !entitlement.isActivePass && location.pathname !== '/account',
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [pendingRecapCount, setPendingRecapCount] = useState(0);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
@@ -177,7 +181,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             end={item.end}
             onClick={onNavigate}
             className={({ isActive }) =>
-              `flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap ${
+              `flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
                 isActive
                   ? 'bg-brand-50 text-brand-700'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -212,7 +216,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                 disabled={savingTheme}
                 title={theme === 'dark' ? 'Mode terang (aktif: gelap)' : 'Mode gelap (aktif: terang)'}
                 aria-label="Ganti tema tampilan"
-                className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {theme === 'dark' ? (
                   <Sun className="w-4 h-4 text-amber-500" />
@@ -236,7 +240,7 @@ export function AppLayout({ children }: AppLayoutProps) {
           {renderNavLinks()}
         </div>
 
-        {profile && !entitlement.isActivePass && (
+        {showSidebarUpgradeCard && (
           <div className="mt-6 p-4 rounded-2xl bg-blue-50/70 border border-blue-100 flex flex-col gap-2">
             <div className="flex items-center gap-2">
               <span className="w-5 h-5 rounded-full bg-amber-100 flex items-center justify-center text-amber-600 text-xs">
@@ -252,7 +256,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             <button
               type="button"
               onClick={() => setUpgradeModalOpen(true)}
-              className="mt-1 w-full py-2 px-3 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+              className="mt-1 w-full min-h-9 py-2 px-3 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
             >
               <span>Upgrade Sekarang</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -277,7 +281,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             disabled={savingTheme}
             title={theme === 'dark' ? 'Mode terang (aktif: gelap)' : 'Mode gelap (aktif: terang)'}
             aria-label="Ganti tema tampilan"
-            className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+            className="min-w-11 min-h-11 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
           >
             {theme === 'dark' ? (
               <Sun className="w-4 h-4 text-amber-500" />
@@ -300,7 +304,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             type="button"
             onClick={() => setMobileMenuOpen(true)}
             aria-label="Buka menu navigasi"
-            className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+            className="min-w-11 min-h-11 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -309,20 +313,20 @@ export function AppLayout({ children }: AppLayoutProps) {
 
       {/* Mobile Drawer */}
       <div
-        className={`md:hidden fixed inset-0 z-40 flex transition-opacity duration-300 ease-in-out ${
+        className={`md:hidden fixed inset-0 z-40 flex transition-opacity duration-300 ease-in-out motion-reduce:transition-none ${
           mobileMenuOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         aria-hidden={!mobileMenuOpen}
       >
         <div
-          className={`fixed inset-0 bg-slate-900/30 transition-opacity duration-300 ease-in-out ${
+          className={`fixed inset-0 bg-slate-900/30 transition-opacity duration-300 ease-in-out motion-reduce:transition-none ${
             mobileMenuOpen ? 'opacity-100' : 'opacity-0'
           }`}
           onClick={() => setMobileMenuOpen(false)}
           aria-hidden="true"
         />
         <div
-          className={`relative z-50 w-64 max-w-[80vw] bg-white h-full border-r border-slate-200 px-4 py-5 flex flex-col transform transition-transform duration-300 ease-in-out ${
+          className={`relative z-50 w-64 max-w-[80vw] bg-white h-full border-r border-slate-200 px-4 py-5 flex flex-col transform transition-transform duration-300 ease-in-out motion-reduce:transition-none ${
             mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >
@@ -342,7 +346,7 @@ export function AppLayout({ children }: AppLayoutProps) {
               type="button"
               onClick={() => setMobileMenuOpen(false)}
               aria-label="Tutup menu navigasi"
-              className="p-2 text-slate-500 hover:text-slate-900 rounded-lg cursor-pointer"
+              className="min-w-11 min-h-11 inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>

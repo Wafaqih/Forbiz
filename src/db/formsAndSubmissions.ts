@@ -150,6 +150,7 @@ export function serializeFormSummary(row: typeof forms.$inferSelect) {
     currentVersion: row.currentVersion,
     responseCount: row.responseCount,
     responseLimit: row.responseLimit ?? null,
+    perUserResponseLimit: row.perUserResponseLimit ?? null,
     takeItemListId: row.takeItemListId ?? null,
     takeItemListTitle: row.takeItemListTitle ?? null,
     batchGroupId: row.batchGroupId ?? null,
@@ -512,12 +513,28 @@ async function assertFormEditable(formId: string, ownerId: string) {
   return form;
 }
 
+let formQuotaColumnsEnsured = false;
+
+export async function ensureFormQuotaColumnsDb(): Promise<void> {
+  if (formQuotaColumnsEnsured) return;
+  try {
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS per_user_response_limit integer`,
+    );
+    formQuotaColumnsEnsured = true;
+  } catch (err) {
+    if (isTransientDbError(err)) return;
+    formQuotaColumnsEnsured = true;
+  }
+}
+
 export async function listUserFormsDb(
   ownerId: string,
   limitCount?: number,
   options?: { excludeArchived?: boolean },
 ) {
   try {
+    await ensureFormQuotaColumnsDb();
     const whereClause = options?.excludeArchived
       ? and(eq(forms.ownerId, ownerId), eq(forms.isArchived, false))
       : eq(forms.ownerId, ownerId);
@@ -586,6 +603,7 @@ export async function createDraftFormDb(
 export async function getFormByIdDb(formId: string) {
   if (!isSafeId(formId)) return null;
   try {
+    await ensureFormQuotaColumnsDb();
     const rows = await db.select().from(forms).where(eq(forms.id, formId)).limit(1);
     return rows[0] ? serializeFormSummary(rows[0]) : null;
   } catch (error) {
@@ -657,21 +675,40 @@ export async function updateFormMetadataDb(
 export async function updateFormResponseLimitDb(
   formId: string,
   ownerId: string,
-  responseLimit: number | null,
+  responseLimit?: number | null,
+  perUserResponseLimit?: number | null,
 ) {
   try {
+    await ensureFormQuotaColumnsDb();
     await assertFormEditable(formId, ownerId);
-    const sanitized =
-      responseLimit === null
-        ? null
-        : Math.min(FORM_RESPONSE_LIMIT_MAX, Math.max(1, Math.round(responseLimit)));
+    const patch: {
+      responseLimit?: number | null;
+      perUserResponseLimit?: number | null;
+      updatedAt: Date;
+    } = {
+      updatedAt: new Date(),
+    };
+
+    if (responseLimit !== undefined) {
+      patch.responseLimit =
+        responseLimit === null
+          ? null
+          : Math.min(FORM_RESPONSE_LIMIT_MAX, Math.max(1, Math.round(responseLimit)));
+    }
+
+    if (perUserResponseLimit !== undefined) {
+      patch.perUserResponseLimit =
+        perUserResponseLimit === null
+          ? null
+          : Math.min(
+              FORM_RESPONSE_LIMIT_MAX,
+              Math.max(1, Math.round(perUserResponseLimit)),
+            );
+    }
 
     await db
       .update(forms)
-      .set({
-        responseLimit: sanitized,
-        updatedAt: new Date(),
-      })
+      .set(patch)
       .where(eq(forms.id, formId));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
@@ -1196,6 +1233,7 @@ export async function createFormBatchDb(
         currentVersion: 1,
         responseCount: 0,
         responseLimit: sourceForm.responseLimit ?? null,
+        perUserResponseLimit: sourceForm.perUserResponseLimit ?? null,
         batchGroupId: groupId,
         batchNumber: nextBatchNumber,
         fee: Math.min(FORM_FEE_MAX, Math.max(0, Math.round(sourceForm.fee ?? 0))),
@@ -1905,6 +1943,7 @@ export async function submitFormResponseDb(input: {
   const cleanUserName = (input.userName.trim() || 'Pengguna').slice(0, 80);
 
   try {
+    await ensureFormQuotaColumnsDb();
     const txResult = await db.transaction(async (tx) => {
       const formRows = await tx
         .select()
@@ -1940,6 +1979,29 @@ export async function submitFormResponseDb(input: {
         currentActiveCount >= liveForm.responseLimit
       ) {
         throw new AppHttpError(400, 'Kuota pengisian formulir sudah penuh.');
+      }
+
+      if (
+        typeof liveForm.perUserResponseLimit === 'number' &&
+        liveForm.perUserResponseLimit >= 1
+      ) {
+        const userCountRows = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(submissions)
+          .where(
+            and(
+              eq(submissions.formId, liveForm.id),
+              eq(submissions.userId, input.userId),
+              sql`${submissions.approvalStatus} <> 'rejected'`,
+            ),
+          );
+        const userActiveCount = Math.max(0, userCountRows[0]?.count ?? 0);
+        if (userActiveCount >= liveForm.perUserResponseLimit) {
+          throw new AppHttpError(
+            400,
+            `Anda telah mencapai batas maksimal pengisian (${liveForm.perUserResponseLimit} kali) untuk formulir ini.`,
+          );
+        }
       }
 
       const now = new Date();
@@ -2213,6 +2275,29 @@ export async function getUserRevisionSubmissionForFormDb(
   } catch (error) {
     logDbError('getUserRevisionSubmissionForFormDb', error);
     throw new Error('Gagal memeriksa status revisi pengisian.', { cause: error });
+  }
+}
+
+export async function getUserFormSubmissionCountDb(
+  formId: string,
+  userId: string,
+): Promise<number> {
+  if (!isSafeId(formId) || !isSafeId(userId)) return 0;
+  try {
+    const rows = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(submissions)
+      .where(
+        and(
+          eq(submissions.formId, formId),
+          eq(submissions.userId, userId),
+          sql`${submissions.approvalStatus} <> 'rejected'`,
+        ),
+      );
+    return Math.max(0, rows[0]?.count ?? 0);
+  } catch (error) {
+    logDbError('getUserFormSubmissionCountDb', error);
+    throw new Error('Gagal memeriksa jumlah pengisian pengguna.', { cause: error });
   }
 }
 
@@ -3085,29 +3170,40 @@ let formTemplatesTableReadyPromise: Promise<void> | null = null;
 async function ensureFormTemplatesTableReady(): Promise<void> {
   if (!formTemplatesTableReadyPromise) {
     formTemplatesTableReadyPromise = (async () => {
-      await db.execute(sql`
-        CREATE TABLE IF NOT EXISTS "form_templates" (
-          "id" text PRIMARY KEY NOT NULL,
-          "owner_id" text NOT NULL,
-          "owner_name" text NOT NULL,
-          "name" text NOT NULL,
-          "description" text DEFAULT '' NOT NULL,
-          "source_form_id" text,
-          "source_form_status" text,
-          "settings" jsonb NOT NULL,
-          "questions" jsonb NOT NULL,
-          "usage_count" integer DEFAULT 0 NOT NULL,
-          "created_at" timestamp with time zone DEFAULT now() NOT NULL,
-          "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+      try {
+        const regCheck = await db.execute(
+          sql`SELECT to_regclass('public.form_templates') AS reg`,
         );
-      `);
-      await db.execute(sql`
-        CREATE INDEX IF NOT EXISTS "form_templates_owner_idx" ON "form_templates" ("owner_id");
-      `);
-    })().catch((err) => {
-      formTemplatesTableReadyPromise = null;
-      throw err;
-    });
+        const reg = (regCheck as { rows?: Array<{ reg?: unknown }> })?.rows?.[0]?.reg;
+        if (reg) return;
+
+        await db.execute(sql`
+          CREATE TABLE IF NOT EXISTS "form_templates" (
+            "id" text PRIMARY KEY NOT NULL,
+            "owner_id" text NOT NULL,
+            "owner_name" text NOT NULL,
+            "name" text NOT NULL,
+            "description" text DEFAULT '' NOT NULL,
+            "source_form_id" text,
+            "source_form_status" text,
+            "settings" jsonb NOT NULL,
+            "questions" jsonb NOT NULL,
+            "usage_count" integer DEFAULT 0 NOT NULL,
+            "created_at" timestamp with time zone DEFAULT now() NOT NULL,
+            "updated_at" timestamp with time zone DEFAULT now() NOT NULL
+          );
+        `);
+        await db.execute(sql`
+          CREATE INDEX IF NOT EXISTS "form_templates_owner_idx" ON "form_templates" ("owner_id");
+        `);
+      } catch (err) {
+        if (isTransientDbError(err)) {
+          formTemplatesTableReadyPromise = null;
+          throw err;
+        }
+        // Ignore permission errors if table is managed externally via migrations
+      }
+    })();
   }
   return formTemplatesTableReadyPromise;
 }
@@ -3212,6 +3308,17 @@ function sanitizeTemplateSettingsSnapshot(
       ? Math.min(FORM_RESPONSE_LIMIT_MAX, Math.round(rawLimit))
       : null;
 
+  const rawPerUserLimit =
+    s.perUserResponseLimit !== undefined
+      ? s.perUserResponseLimit
+      : base.perUserResponseLimit;
+  const perUserResponseLimit =
+    typeof rawPerUserLimit === 'number' &&
+    Number.isFinite(rawPerUserLimit) &&
+    rawPerUserLimit >= 1
+      ? Math.min(FORM_RESPONSE_LIMIT_MAX, Math.round(rawPerUserLimit))
+      : null;
+
   const rawBanner =
     typeof s.bannerUrl === 'string'
       ? s.bannerUrl.trim()
@@ -3288,6 +3395,7 @@ function sanitizeTemplateSettingsSnapshot(
 
   return {
     responseLimit,
+    perUserResponseLimit,
     takeItemListId,
     takeItemListTitle,
     fee,
@@ -3461,6 +3569,7 @@ export async function createFormTemplateFromFormDb(
 
     const settingsSnapshot: FormTemplateSettingsSnapshot = {
       responseLimit: sourceForm.responseLimit ?? null,
+      perUserResponseLimit: sourceForm.perUserResponseLimit ?? null,
       takeItemListId: sourceForm.takeItemListId ?? null,
       takeItemListTitle: sourceForm.takeItemListTitle ?? null,
       fee: Math.min(FORM_FEE_MAX, Math.max(0, Math.round(sourceForm.fee ?? 0))),
@@ -3781,6 +3890,15 @@ export async function createFormFromTemplateDb(
         currentVersion: 1,
         responseCount: 0,
         responseLimit: resolvedLimit,
+        perUserResponseLimit:
+          typeof settings.perUserResponseLimit === 'number' &&
+          Number.isFinite(settings.perUserResponseLimit) &&
+          settings.perUserResponseLimit >= 1
+            ? Math.min(
+                FORM_RESPONSE_LIMIT_MAX,
+                Math.round(settings.perUserResponseLimit),
+              )
+            : null,
         takeItemListId: resolvedTakeItemListId,
         takeItemListTitle: resolvedTakeItemListTitle,
         batchGroupId: null,
@@ -3919,6 +4037,7 @@ export async function createFormFromSystemPresetDb(input: {
         currentVersion: 1,
         responseCount: 0,
         responseLimit: resolvedLimit,
+        perUserResponseLimit: null,
         takeItemListId: null,
         takeItemListTitle: null,
         batchGroupId: null,
@@ -4084,33 +4203,44 @@ let formDistributionsTableReadyPromise: Promise<void> | null = null;
 async function ensureFormDistributionsTableReady(): Promise<void> {
   if (!formDistributionsTableReadyPromise) {
     formDistributionsTableReadyPromise = (async () => {
-      await db.execute(sql`
-        CREATE TABLE IF NOT EXISTS "form_distributions" (
-          "id" text PRIMARY KEY NOT NULL,
-          "form_id" text NOT NULL,
-          "form_title" text NOT NULL,
-          "form_description" text DEFAULT '' NOT NULL,
-          "owner_id" text NOT NULL,
-          "owner_name" text NOT NULL,
-          "recipient_id" text NOT NULL,
-          "recipient_name" text NOT NULL,
-          "connection_id" text,
-          "created_at" timestamp with time zone DEFAULT now() NOT NULL
+      try {
+        const regCheck = await db.execute(
+          sql`SELECT to_regclass('public.form_distributions') AS reg`,
         );
-      `);
-      await db.execute(sql`
-        CREATE INDEX IF NOT EXISTS "form_distributions_form_idx" ON "form_distributions" ("form_id");
-      `);
-      await db.execute(sql`
-        CREATE INDEX IF NOT EXISTS "form_distributions_recipient_idx" ON "form_distributions" ("recipient_id");
-      `);
-      await db.execute(sql`
-        CREATE INDEX IF NOT EXISTS "form_distributions_owner_idx" ON "form_distributions" ("owner_id");
-      `);
-    })().catch((err) => {
-      formDistributionsTableReadyPromise = null;
-      throw err;
-    });
+        const reg = (regCheck as { rows?: Array<{ reg?: unknown }> })?.rows?.[0]?.reg;
+        if (reg) return;
+
+        await db.execute(sql`
+          CREATE TABLE IF NOT EXISTS "form_distributions" (
+            "id" text PRIMARY KEY NOT NULL,
+            "form_id" text NOT NULL,
+            "form_title" text NOT NULL,
+            "form_description" text DEFAULT '' NOT NULL,
+            "owner_id" text NOT NULL,
+            "owner_name" text NOT NULL,
+            "recipient_id" text NOT NULL,
+            "recipient_name" text NOT NULL,
+            "connection_id" text,
+            "created_at" timestamp with time zone DEFAULT now() NOT NULL
+          );
+        `);
+        await db.execute(sql`
+          CREATE INDEX IF NOT EXISTS "form_distributions_form_idx" ON "form_distributions" ("form_id");
+        `);
+        await db.execute(sql`
+          CREATE INDEX IF NOT EXISTS "form_distributions_recipient_idx" ON "form_distributions" ("recipient_id");
+        `);
+        await db.execute(sql`
+          CREATE INDEX IF NOT EXISTS "form_distributions_owner_idx" ON "form_distributions" ("owner_id");
+        `);
+      } catch (err) {
+        if (isTransientDbError(err)) {
+          formDistributionsTableReadyPromise = null;
+          throw err;
+        }
+        // Ignore permission errors if table is managed externally via migrations
+      }
+    })();
   }
   return formDistributionsTableReadyPromise;
 }

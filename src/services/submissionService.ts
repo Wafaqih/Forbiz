@@ -17,11 +17,12 @@ import {
   SOCIAL_USERNAME_MAX_LENGTH,
 } from '@/src/services/socialMediaService';
 import { uploadSensitiveSubmissionFile } from '@/src/services/sensitiveFileService';
-import { hydrateTimestamps } from '@/src/types/timestamp';
+import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
 import {
   ApiError,
   apiFetch,
   buildSessionHeaders,
+  createRealtimeSubscription,
   isPermissionDeniedError,
   notifyTopic,
 } from '@/src/utils/apiClient';
@@ -593,6 +594,17 @@ export async function submitFormResponse(
     if (isFormQuotaFull(preCheck.form)) {
       throw new Error('Kuota pengisian formulir sudah penuh.');
     }
+    if (
+      typeof preCheck.form.perUserResponseLimit === 'number' &&
+      preCheck.form.perUserResponseLimit >= 1
+    ) {
+      const currentUserCount = await getMyFormSubmissionCount(form.id);
+      if (currentUserCount >= preCheck.form.perUserResponseLimit) {
+        throw new Error(
+          `Anda telah mencapai batas maksimal pengisian (${preCheck.form.perUserResponseLimit} kali) untuk formulir ini.`,
+        );
+      }
+    }
   }
 
   const { finalAnswers, questionSnapshots } = await buildFinalSubmissionAnswers({
@@ -649,6 +661,31 @@ export async function getMyRevisionSubmission(
     }
     throw error;
   }
+}
+
+export async function getMyFormSubmissionCount(
+  formId: string,
+): Promise<number> {
+  const res = await apiFetch<{ count: number }>(
+    `/api/forms/${encodeURIComponent(formId)}/my-submission-count`,
+  );
+  return Math.max(0, Number(res.count) || 0);
+}
+
+export function subscribeMyFormSubmissionCount(
+  formId: string,
+  userId: string,
+  onData: (count: number) => void,
+): Unsubscribe {
+  return createRealtimeSubscription(
+    ['submissions:mine', `submissions:mine:${userId}`, `form:${formId}`],
+    () => getMyFormSubmissionCount(formId),
+    onData,
+    (error) => {
+      if (error instanceof ApiError && error.status === 401) return;
+      console.error('Failed loading user submission count:', error);
+    },
+  );
 }
 
 export async function submitRevisionResponse(

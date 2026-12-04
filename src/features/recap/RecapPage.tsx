@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
   Bell,
   Calculator,
+  CheckCircle2,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -18,6 +19,7 @@ import {
   Square,
   Trash2,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import {
@@ -48,6 +50,8 @@ import {
   subscribeIncomingRecapShares,
   subscribeOwnedRecapShares,
   subscribeUserRecaps,
+  updateRecapInFinance,
+  updateRecapShareInFinance,
   updateRecapTitle,
 } from '@/src/services/recapService';
 import type { FormSummary } from '@/src/types/form';
@@ -997,6 +1001,55 @@ export function RecapPage() {
     }
   };
 
+  const [pushingToFinance, setPushingToFinance] = useState(false);
+
+  const handlePullActiveRecapToFinance = async (
+    recap: RecapRecord,
+    share?: RecapShareRecord,
+  ) => {
+    if (pushingToFinance) return;
+    setPushingToFinance(true);
+    setPageError(null);
+    try {
+      if (share) {
+        const updatedShare = await updateRecapShareInFinance(share.id, true);
+        setIncomingShares((curr) =>
+          curr.map((s) => (s.id === updatedShare.id ? updatedShare : s)),
+        );
+        setActiveSelection((curr) =>
+          curr && curr.shareId === share.id
+            ? {
+                ...curr,
+                recap: {
+                  ...curr.recap,
+                  inFinance: true,
+                  inFinanceAt: updatedShare.inFinanceAt,
+                },
+              }
+            : curr,
+        );
+      } else {
+        const updatedRecap = await updateRecapInFinance(recap.id, true);
+        setRecaps((curr) =>
+          curr.map((r) => (r.id === updatedRecap.id ? updatedRecap : r)),
+        );
+        setActiveSelection((curr) =>
+          curr && !curr.shareId && curr.recap.id === recap.id
+            ? { ...curr, recap: updatedRecap }
+            : curr,
+        );
+      }
+    } catch (error) {
+      setPageError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal menarik rekapitulasi ke Keuangan.',
+      );
+    } finally {
+      setPushingToFinance(false);
+    }
+  };
+
   if (activeRecap && profile) {
     const rawSubmissions = activeRecap.summaryData.submissions ?? [];
     const submissions = isRecipient && activeShareRecord
@@ -1125,48 +1178,83 @@ export function RecapPage() {
             </div>
           </div>
 
-          {!isRecipient && (
-            <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {Boolean(
+              isRecipient
+                ? (activeShareRecord?.inFinance ?? activeRecap.inFinance)
+                : activeRecap.inFinance,
+            ) ? (
+              <Link
+                to={isRecipient ? '/finance' : `/finance?recapId=${encodeURIComponent(activeRecap.id)}`}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Di Keuangan</span>
+              </Link>
+            ) : (
               <button
                 type="button"
-                onClick={() => setShareModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                disabled={pushingToFinance}
+                onClick={() =>
+                  void handlePullActiveRecapToFinance(
+                    activeRecap,
+                    isRecipient ? activeShareRecord : undefined,
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Share2 className="w-4 h-4" />
-                <span>Bagikan</span>
+                {pushingToFinance ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Wallet className="w-4 h-4 text-brand-600" />
+                )}
+                <span>Tarik ke Keuangan</span>
               </button>
+            )}
 
-              {confirmDeleteId === activeRecap.id ? (
-                <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
-                  <span className="text-xs text-red-700">Hapus?</span>
-                  <button
-                    type="button"
-                    disabled={deletingId === activeRecap.id}
-                    onClick={() => void handleDeleteRecap(activeRecap.id)}
-                    className="px-2 py-0.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded cursor-pointer"
-                  >
-                    Ya
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(null)}
-                    className="px-2 py-0.5 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                </div>
-              ) : (
+            {!isRecipient && (
+              <>
                 <button
                   type="button"
-                  onClick={() => setConfirmDeleteId(activeRecap.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  onClick={() => setShareModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Trash2 className="w-4 h-4" />
-                  <span>Hapus Rekap</span>
+                  <Share2 className="w-4 h-4" />
+                  <span>Bagikan</span>
                 </button>
-              )}
-            </div>
-          )}
+
+                {confirmDeleteId === activeRecap.id ? (
+                  <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                    <span className="text-xs text-red-700">Hapus?</span>
+                    <button
+                      type="button"
+                      disabled={deletingId === activeRecap.id}
+                      onClick={() => void handleDeleteRecap(activeRecap.id)}
+                      className="px-2 py-0.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded cursor-pointer"
+                    >
+                      Ya
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(null)}
+                      className="px-2 py-0.5 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteId(activeRecap.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Hapus Rekap</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
 
         {pageError && (
