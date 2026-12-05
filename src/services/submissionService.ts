@@ -1,6 +1,7 @@
 import type {
   FormQuestion,
   FormSummary,
+  MetricsRowAnswer,
   QuestionAnswerValue,
   QuestionSnapshot,
   SubmissionRecord,
@@ -26,6 +27,12 @@ import {
   isPermissionDeniedError,
   notifyTopic,
 } from '@/src/utils/apiClient';
+import {
+  isConsentAnswer,
+  isMetricsRowAnswer,
+  normalizeWhatsAppNumber,
+  parseNumericValue,
+} from '@/src/utils/formFieldUtils';
 
 export type FormFetchResult =
   | { state: 'ok'; form: FormSummary }
@@ -372,6 +379,7 @@ export interface SubmitFormInput {
   otherChoiceInputs?: Record<string, string>;
   otherTeamInputs?: Record<string, string>;
   pendingFiles: Record<string, File>;
+  pendingMultiFiles?: Record<string, File[]>;
 }
 
 export interface SubmitFormResult {
@@ -398,6 +406,8 @@ export interface SubmitRevisionInput {
   otherTeamInputs?: Record<string, string>;
   pendingFiles: Record<string, File>;
   existingFileAnswers?: Record<string, UploadedFileAnswer>;
+  pendingMultiFiles?: Record<string, File[]>;
+  existingMultiFileAnswers?: Record<string, UploadedFileAnswer[]>;
 }
 
 async function buildFinalSubmissionAnswers(input: {
@@ -409,6 +419,8 @@ async function buildFinalSubmissionAnswers(input: {
   otherTeamInputs?: Record<string, string>;
   pendingFiles: Record<string, File>;
   existingFileAnswers?: Record<string, UploadedFileAnswer>;
+  pendingMultiFiles?: Record<string, File[]>;
+  existingMultiFileAnswers?: Record<string, UploadedFileAnswer[]>;
 }): Promise<{
   finalAnswers: Record<string, QuestionAnswerValue>;
   questionSnapshots: QuestionSnapshot[];
@@ -422,6 +434,8 @@ async function buildFinalSubmissionAnswers(input: {
     otherTeamInputs = {},
     pendingFiles,
     existingFileAnswers = {},
+    pendingMultiFiles = {},
+    existingMultiFileAnswers = {},
   } = input;
 
   const finalAnswers: Record<string, QuestionAnswerValue> = {};
@@ -435,32 +449,67 @@ async function buildFinalSubmissionAnswers(input: {
       continue;
     }
     if (question.type === 'upload_file') {
-      const file = pendingFiles[question.id];
-      if (file) {
-        finalAnswers[question.id] = question.uploadSettings?.isSensitive
-          ? await uploadSensitiveSubmissionFile(
-              formId,
-              submissionId,
-              question.id,
-              file,
-            )
-          : await uploadSubmissionFile(
-              formId,
-              submissionId,
-              question.id,
-              file,
-            );
-      } else if (existingFileAnswers[question.id]) {
-        finalAnswers[question.id] = existingFileAnswers[question.id];
+      if (question.uploadSettings?.allowMultiple) {
+        const existingList = existingMultiFileAnswers[question.id] ?? [];
+        const filesToUpload = pendingMultiFiles[question.id] ?? [];
+        const maxFiles = Math.min(10, Math.max(2, question.uploadSettings.maxFiles ?? 5));
+        const uploadedList: UploadedFileAnswer[] = [];
+
+        for (const file of filesToUpload) {
+          if (existingList.length + uploadedList.length >= maxFiles) break;
+          const uploaded = question.uploadSettings.isSensitive
+            ? await uploadSensitiveSubmissionFile(
+                formId,
+                submissionId,
+                question.id,
+                file,
+              )
+            : await uploadSubmissionFile(
+                formId,
+                submissionId,
+                question.id,
+                file,
+              );
+          uploadedList.push(uploaded);
+        }
+
+        const combined = [...existingList, ...uploadedList].slice(0, maxFiles);
+        if (combined.length > 0) {
+          finalAnswers[question.id] = combined;
+        }
+      } else {
+        const file = pendingFiles[question.id];
+        if (file) {
+          finalAnswers[question.id] = question.uploadSettings?.isSensitive
+            ? await uploadSensitiveSubmissionFile(
+                formId,
+                submissionId,
+                question.id,
+                file,
+              )
+            : await uploadSubmissionFile(
+                formId,
+                submissionId,
+                question.id,
+                file,
+              );
+        } else if (existingFileAnswers[question.id]) {
+          finalAnswers[question.id] = existingFileAnswers[question.id];
+        }
       }
-    } else if (question.type === 'choice') {
+    } else if (
+      question.type === 'choice' ||
+      question.type === 'checkbox' ||
+      question.type === 'dropdown'
+    ) {
       const value = textAndChoiceAnswers[question.id];
       const allowOther = question.choiceSettings?.allowOther !== false;
       const customChoice = (otherChoiceInputs[question.id] ?? '').trim().slice(0, 150);
 
-      if (question.choiceSettings?.allowMultiple) {
+      if (question.type === 'checkbox' || (question.type === 'choice' && question.choiceSettings?.allowMultiple)) {
         if (Array.isArray(value) && value.length > 0) {
           const resolved = value
+            .filter((item): item is string => typeof item === 'string')
             .map((item) => {
               if (item === '__other__') {
                 return allowOther ? customChoice : '';
@@ -540,6 +589,67 @@ async function buildFinalSubmissionAnswers(input: {
           finalAnswers[question.id] = cleaned;
         }
       }
+    } else if (question.type === 'number') {
+      const parsed = parseNumericValue(textAndChoiceAnswers[question.id]);
+      if (parsed !== null) {
+        finalAnswers[question.id] = parsed;
+      }
+    } else if (question.type === 'date') {
+      const value = textAndChoiceAnswers[question.id];
+      if (typeof value === 'string' && value.trim().length > 0) {
+        finalAnswers[question.id] = value.trim().slice(0, 32);
+      }
+    } else if (question.type === 'metrics_row') {
+      const rawVal = textAndChoiceAnswers[question.id];
+      if (isMetricsRowAnswer(rawVal)) {
+        const fields = question.metricsSettings?.fields ?? [];
+        const cleanedValues: Record<string, string | number> = {};
+        for (const field of fields) {
+          const fieldVal = rawVal.values[field.id];
+          if (fieldVal === undefined || fieldVal === null) continue;
+          if (field.type === 'number' || field.type === 'currency') {
+            const parsed = parseNumericValue(fieldVal);
+            if (parsed !== null) {
+              cleanedValues[field.id] = parsed;
+            }
+          } else {
+            const trimmed = String(fieldVal).trim().slice(0, 300);
+            if (trimmed.length > 0) {
+              cleanedValues[field.id] = trimmed;
+            }
+          }
+        }
+        if (Object.keys(cleanedValues).length > 0) {
+          const metricAnswer: MetricsRowAnswer = {
+            kind: 'metrics_row',
+            values: cleanedValues,
+          };
+          finalAnswers[question.id] = metricAnswer;
+        }
+      }
+    } else if (question.type === 'consent') {
+      const rawVal = textAndChoiceAnswers[question.id];
+      if (isConsentAnswer(rawVal) && rawVal.agreed) {
+        finalAnswers[question.id] = {
+          kind: 'consent',
+          agreed: true,
+          agreedAt:
+            typeof rawVal.agreedAt === 'string' && rawVal.agreedAt
+              ? rawVal.agreedAt
+              : new Date().toISOString(),
+        };
+      }
+    } else if (question.type === 'whatsapp') {
+      const rawVal = textAndChoiceAnswers[question.id];
+      if (typeof rawVal === 'string' && rawVal.trim().length > 0) {
+        const normalized = normalizeWhatsAppNumber(
+          rawVal,
+          question.whatsappSettings?.defaultCountryCode ?? '+62',
+        );
+        if (normalized) {
+          finalAnswers[question.id] = normalized;
+        }
+      }
     } else {
       const value = textAndChoiceAnswers[question.id];
       if (typeof value === 'string' && value.trim().length > 0) {
@@ -577,11 +687,16 @@ export async function submitFormResponse(
     otherChoiceInputs = {},
     otherTeamInputs = {},
     pendingFiles,
+    pendingMultiFiles = {},
   } = input;
   const submissionId = generateClientSubmissionId();
   const cleanUserName = (userName.trim() || 'Pengguna').slice(0, 80);
 
-  if (Object.keys(pendingFiles).length > 0) {
+  const hasAnyPendingUpload =
+    Object.keys(pendingFiles).length > 0 ||
+    Object.values(pendingMultiFiles).some((arr) => arr.length > 0);
+
+  if (hasAnyPendingUpload) {
     const preCheck = await getFormForSubmission(form.id);
     if (preCheck.state !== 'ok') {
       throw new Error('Formulir tidak ditemukan.');
@@ -615,6 +730,7 @@ export async function submitFormResponse(
     otherChoiceInputs,
     otherTeamInputs,
     pendingFiles,
+    pendingMultiFiles,
   });
 
   const res = await apiFetch<{ submissionId: string }>('/api/submissions', {
@@ -702,6 +818,8 @@ export async function submitRevisionResponse(
     otherTeamInputs = {},
     pendingFiles,
     existingFileAnswers = {},
+    pendingMultiFiles = {},
+    existingMultiFileAnswers = {},
   } = input;
   const cleanUserName = (userName.trim() || 'Pengguna').slice(0, 80);
 
@@ -714,6 +832,8 @@ export async function submitRevisionResponse(
     otherTeamInputs,
     pendingFiles,
     existingFileAnswers,
+    pendingMultiFiles,
+    existingMultiFileAnswers,
   });
 
   const res = await apiFetch<{ submissionId: string }>(

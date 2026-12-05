@@ -15,6 +15,7 @@ import { MyFormsPage } from '@/src/features/forms/MyFormsPage';
 import { SubmissionDetailPage } from '@/src/features/forms/SubmissionDetailPage';
 import { SubmittedFormsPage } from '@/src/features/forms/SubmittedFormsPage';
 import { TemplateBuilderPage } from '@/src/features/forms/TemplateBuilderPage';
+import { TemplatePreviewPage } from '@/src/features/forms/TemplatePreviewPage';
 import { LiveSheetPage } from '@/src/features/live-sheet/LiveSheetPage';
 import { SharedLiveSheetPage } from '@/src/features/live-sheet/SharedLiveSheetPage';
 import { TakeItemEditorPage } from '@/src/features/take-item/TakeItemEditorPage';
@@ -56,6 +57,14 @@ function AppRoutes() {
                       <Route
                         path="/forms/templates/:templateId/edit"
                         element={<TemplateBuilderPage />}
+                      />
+                      <Route
+                        path="/forms/templates/system/:presetKey/preview"
+                        element={<TemplatePreviewPage mode="system" />}
+                      />
+                      <Route
+                        path="/forms/templates/:templateId/preview"
+                        element={<TemplatePreviewPage mode="custom" />}
                       />
                       <Route path="/forms/:formId/edit" element={<FormBuilderPage />} />
                       <Route path="/forms/:formId/preview" element={<FormPreviewPage />} />

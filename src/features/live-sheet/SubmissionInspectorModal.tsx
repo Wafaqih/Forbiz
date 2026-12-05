@@ -1,13 +1,20 @@
 import { useState } from 'react';
-import { ExternalLink, Lock, X } from 'lucide-react';
+import { Check, ExternalLink, Lock, MessageCircle, X } from 'lucide-react';
 import { SocialAccountConfirmModal } from '@/src/components/SocialAccountConfirmModal';
 import {
-  isSensitiveFileAnswer,
+  isConsentAnswer,
+  isMetricsRowAnswer,
+  isSensitiveFileObject,
   isSocialMediaAnswer,
   isTeamChoiceAnswer,
   isUploadedFileAnswer,
+  isUploadedFileAnswerArray,
 } from '@/src/services/liveSheetService';
-import type { SubmissionRecord, UploadedFileAnswer } from '@/src/types/form';
+import type {
+  FormQuestion,
+  SubmissionRecord,
+  UploadedFileAnswer,
+} from '@/src/types/form';
 import { formatFollowersCount } from '@/src/types/socialMedia';
 import { maskAccountHolder, type PaymentInfo } from '@/src/types/user';
 import {
@@ -16,20 +23,29 @@ import {
   normalizeApprovalStatus,
 } from '@/src/utils/approvement';
 import { formatIndonesianDateTime } from '@/src/utils/date';
+import {
+  buildWhatsAppUrl,
+  formatDateAnswer,
+  formatNumberValue,
+  formatWhatsAppDisplay,
+} from '@/src/utils/formFieldUtils';
 
 interface SubmissionInspectorModalProps {
   submission: SubmissionRecord | null;
+  questions?: FormQuestion[];
   paymentInfoMap?: Record<string, PaymentInfo | null>;
   onOpenSensitiveFile?: (
     submission: SubmissionRecord,
     questionId: string,
     file: UploadedFileAnswer,
+    fileIndex?: number,
   ) => void;
   onClose: () => void;
 }
 
 export function SubmissionInspectorModal({
   submission,
+  questions,
   paymentInfoMap,
   onOpenSensitiveFile,
   onClose,
@@ -45,6 +61,44 @@ export function SubmissionInspectorModal({
   const snapshots = [...(submission.questionSnapshots ?? [])].sort(
     (a, b) => a.order - b.order,
   );
+
+  const renderSingleFile = (
+    file: UploadedFileAnswer,
+    questionId: string,
+    fileIndex?: number,
+  ) => {
+    if (isSensitiveFileObject(file)) {
+      return onOpenSensitiveFile ? (
+        <button
+          type="button"
+          onClick={() =>
+            onOpenSensitiveFile(submission, questionId, file, fileIndex)
+          }
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer"
+        >
+          <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+          <span>{file.fileName} · Buka File</span>
+        </button>
+      ) : (
+        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600">
+          <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+          <span>{file.fileName} · Sensitif Content (Hanya Owner)</span>
+        </span>
+      );
+    }
+
+    return (
+      <a
+        href={file.downloadURL}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"
+      >
+        <span>{file.fileName}</span>
+        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+      </a>
+    );
+  };
 
   return (
     <>
@@ -118,48 +172,30 @@ export function SubmissionInspectorModal({
             ) : (
               snapshots.map((q) => {
                 const answer = submission.answers?.[q.id];
+                const questionMeta = questions?.find((item) => item.id === q.id);
                 return (
                   <div
                     key={q.id}
                     className="pb-4 border-b border-slate-100 last:border-b-0 last:pb-0 space-y-1"
                   >
                     <p className="text-xs font-medium text-slate-500">{q.title}</p>
-                    {answer === undefined || answer === '' ? (
+                    {answer === undefined ||
+                    answer === null ||
+                    answer === '' ||
+                    (Array.isArray(answer) && answer.length === 0) ? (
                       <p className="text-sm text-slate-400">Tidak diisi</p>
+                    ) : isUploadedFileAnswerArray(answer) ? (
+                      <div className="flex flex-col items-start gap-1.5">
+                        {answer.map((fileItem, idx) => (
+                          <div key={`${fileItem.fileName}-${idx}`}>
+                            {renderSingleFile(fileItem, q.id, idx)}
+                          </div>
+                        ))}
+                      </div>
                     ) : Array.isArray(answer) ? (
                       <p className="text-sm text-slate-900">{answer.join(', ')}</p>
                     ) : isUploadedFileAnswer(answer) ? (
-                      isSensitiveFileAnswer(answer) ? (
-                        onOpenSensitiveFile ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenSensitiveFile(submission, q.id, answer)
-                            }
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg cursor-pointer"
-                          >
-                            <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                            <span>{answer.fileName} · Buka File</span>
-                          </button>
-                        ) : (
-                          <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600">
-                            <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                            <span>
-                              {answer.fileName} · Sensitif Content (Hanya Owner)
-                            </span>
-                          </span>
-                        )
-                      ) : (
-                        <a
-                          href={answer.downloadURL}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700"
-                        >
-                          <span>{answer.fileName}</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
-                      )
+                      renderSingleFile(answer, q.id)
                     ) : isTeamChoiceAnswer(answer) ? (
                       <div className="space-y-1">
                         <p className="text-sm font-medium text-slate-900">
@@ -173,6 +209,83 @@ export function SubmissionInspectorModal({
                               paymentInfoMap[answer.memberId]?.accountHolder ?? '',
                             )}
                           </p>
+                        )}
+                      </div>
+                    ) : isMetricsRowAnswer(answer) ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                        {questionMeta?.metricsSettings?.fields?.length
+                          ? questionMeta.metricsSettings.fields.map((field) => {
+                              const rawVal = answer.values?.[field.id];
+                              const hasVal =
+                                rawVal !== undefined && rawVal !== null && rawVal !== '';
+                              const display = hasVal
+                                ? field.type === 'currency'
+                                  ? formatNumberValue(rawVal, {
+                                      mode: 'currency',
+                                      allowDecimal: false,
+                                    })
+                                  : field.type === 'number'
+                                    ? formatNumberValue(rawVal, {
+                                        mode: 'number',
+                                        allowDecimal: true,
+                                        unit: field.unit,
+                                      })
+                                    : field.unit?.trim()
+                                      ? `${rawVal} ${field.unit.trim()}`
+                                      : String(rawVal)
+                                : '-';
+                              return (
+                                <div
+                                  key={field.id}
+                                  className="px-3 py-2 bg-slate-50 border border-slate-200/80 rounded-lg"
+                                >
+                                  <p className="text-[11px] font-medium text-slate-500">
+                                    {field.label}
+                                  </p>
+                                  <p
+                                    className={`text-sm font-medium text-slate-900 ${
+                                      field.type !== 'text'
+                                        ? 'font-mono tabular-nums'
+                                        : ''
+                                    }`}
+                                  >
+                                    {display}
+                                  </p>
+                                </div>
+                              );
+                            })
+                          : Object.entries(answer.values ?? {}).map(([k, v]) => (
+                              <div
+                                key={k}
+                                className="px-3 py-2 bg-slate-50 border border-slate-200/80 rounded-lg"
+                              >
+                                <p className="text-[11px] font-medium text-slate-500">
+                                  {k}
+                                </p>
+                                <p className="text-sm font-medium text-slate-900">
+                                  {v === undefined || v === null || v === ''
+                                    ? '-'
+                                    : String(v)}
+                                </p>
+                              </div>
+                            ))}
+                      </div>
+                    ) : isConsentAnswer(answer) ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-medium rounded-md border ${
+                            answer.agreed
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-slate-50 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          {answer.agreed && <Check className="w-3.5 h-3.5" />}
+                          {answer.agreed ? 'Disetujui' : 'Tidak dicentang'}
+                        </span>
+                        {answer.agreed && answer.agreedAt && (
+                          <span className="text-xs text-slate-500 font-mono tabular-nums">
+                            {formatDateAnswer(answer.agreedAt, { includeTime: true })}
+                          </span>
                         )}
                       </div>
                     ) : isSocialMediaAnswer(answer) ? (
@@ -209,9 +322,40 @@ export function SubmissionInspectorModal({
                           </div>
                         ))}
                       </div>
+                    ) : q.type === 'whatsapp' && typeof answer === 'string' ? (
+                      (() => {
+                        const waUrl = buildWhatsAppUrl(answer);
+                        const display = formatWhatsAppDisplay(answer) || answer;
+                        return (
+                          <div className="flex items-center gap-2.5 flex-wrap">
+                            <span className="text-sm font-mono tabular-nums text-slate-900">
+                              {display}
+                            </span>
+                            {waUrl && (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-md transition-colors"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" />
+                                <span>Chat WA</span>
+                              </a>
+                            )}
+                          </div>
+                        );
+                      })()
+                    ) : q.type === 'number' ? (
+                      <p className="text-sm font-medium text-slate-900 font-mono tabular-nums">
+                        {formatNumberValue(answer, questionMeta?.numberSettings)}
+                      </p>
+                    ) : q.type === 'date' ? (
+                      <p className="text-sm text-slate-900">
+                        {formatDateAnswer(answer, questionMeta?.dateSettings)}
+                      </p>
                     ) : (
                       <p className="text-sm text-slate-900 whitespace-pre-line">
-                        {answer}
+                        {String(answer)}
                       </p>
                     )}
                   </div>

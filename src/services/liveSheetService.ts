@@ -3,10 +3,7 @@ import type {
   FormSummary,
   QuestionAnswerValue,
   SubmissionRecord,
-  TeamChoiceAnswer,
-  UploadedFileAnswer,
 } from '@/src/types/form';
-import type { SocialMediaAnswer } from '@/src/types/socialMedia';
 import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
 import {
   apiFetch,
@@ -15,12 +12,37 @@ import {
 } from '@/src/utils/apiClient';
 import { formatApprovalActionLabel } from '@/src/utils/approvement';
 import { formatIndonesianDate, formatIndonesianDateTime } from '@/src/utils/date';
+import {
+  formatMetricsRowAsText,
+  formatQuestionAnswerText,
+  isConsentAnswer,
+  isMetricsRowAnswer,
+  isSensitiveFileAnswer,
+  isSensitiveFileObject,
+  isSocialMediaAnswer,
+  isTeamChoiceAnswer,
+  isUploadedFileAnswer,
+  isUploadedFileAnswerArray,
+  parseNumericValue,
+} from '@/src/utils/formFieldUtils';
 import * as XLSX from 'xlsx';
+
+export {
+  isConsentAnswer,
+  isMetricsRowAnswer,
+  isSensitiveFileAnswer,
+  isSensitiveFileObject,
+  isSocialMediaAnswer,
+  isTeamChoiceAnswer,
+  isUploadedFileAnswer,
+  isUploadedFileAnswerArray,
+};
 
 export interface SheetColumn {
   id: string;
   title: string;
   isArchived: boolean;
+  question?: FormQuestion;
 }
 
 export interface SummaryRow {
@@ -28,6 +50,17 @@ export interface SummaryRow {
   label: string;
   count: number;
   isEmpty?: boolean;
+}
+
+export interface NumericColumnSummary {
+  count: number;
+  sum: number;
+  average: number;
+  min: number;
+  max: number;
+  mode: 'number' | 'currency';
+  allowDecimal?: boolean;
+  unit?: string;
 }
 
 export type SummaryGroupBy =
@@ -38,7 +71,12 @@ export type SummaryGroupBy =
 export function buildSheetSummary(
   submissions: SubmissionRecord[],
   groupBy: SummaryGroupBy,
-): { rows: SummaryRow[]; totalMatches: number } {
+  activeQuestion?: FormQuestion,
+): {
+  rows: SummaryRow[];
+  totalMatches: number;
+  numericSummary?: NumericColumnSummary;
+} {
   const buckets = new Map<
     string,
     { label: string; count: number; isEmpty: boolean }
@@ -60,6 +98,8 @@ export function buildSheetSummary(
   };
 
   let totalMatches = 0;
+  const numericValues: number[] = [];
+  const isNumberColumn = activeQuestion?.type === 'number';
 
   for (const sub of submissions) {
     if (groupBy === '__userName__') {
@@ -87,6 +127,13 @@ export function buildSheetSummary(
     }
 
     const val = sub.answers?.[groupBy];
+    if (isNumberColumn) {
+      const parsedNum = parseNumericValue(val);
+      if (parsedNum !== null) {
+        numericValues.push(parsedNum);
+      }
+    }
+
     if (
       val === undefined ||
       val === null ||
@@ -95,6 +142,15 @@ export function buildSheetSummary(
     ) {
       addEntry('', true);
       totalMatches += 1;
+    } else if (isUploadedFileAnswerArray(val)) {
+      for (const item of val) {
+        addEntry(
+          isSensitiveFileObject(item)
+            ? 'Sensitif Content (Terkunci)'
+            : item.fileName || 'File terlampir',
+        );
+        totalMatches += 1;
+      }
     } else if (Array.isArray(val)) {
       let added = 0;
       for (const item of val) {
@@ -111,7 +167,7 @@ export function buildSheetSummary(
       }
     } else if (isUploadedFileAnswer(val)) {
       addEntry(
-        isSensitiveFileAnswer(val)
+        isSensitiveFileObject(val)
           ? 'Sensitif Content (Terkunci)'
           : val.fileName || 'File terlampir',
       );
@@ -119,8 +175,27 @@ export function buildSheetSummary(
     } else if (isTeamChoiceAnswer(val)) {
       addEntry(val.teamName || 'Tim dipilih');
       totalMatches += 1;
+    } else if (isMetricsRowAnswer(val)) {
+      const text = formatMetricsRowAsText(val, activeQuestion?.metricsSettings).trim();
+      if (!text) {
+        addEntry('', true);
+      } else {
+        addEntry(text);
+      }
+      totalMatches += 1;
+    } else if (isConsentAnswer(val)) {
+      addEntry(val.agreed ? 'Disetujui' : 'Tidak dicentang');
+      totalMatches += 1;
+    } else if (isSocialMediaAnswer(val)) {
+      const text = formatSocialMediaAnswerAsText(val).trim();
+      if (!text) {
+        addEntry('', true);
+      } else {
+        addEntry(text);
+      }
+      totalMatches += 1;
     } else {
-      const text = String(val).trim();
+      const text = formatAnswerAsText(val, activeQuestion).trim();
       if (!text) {
         addEntry('', true);
       } else {
@@ -147,7 +222,22 @@ export function buildSheetSummary(
       return a.label.localeCompare(b.label, 'id');
     });
 
-  return { rows, totalMatches };
+  let numericSummary: NumericColumnSummary | undefined;
+  if (isNumberColumn && numericValues.length > 0) {
+    const sum = numericValues.reduce((acc, n) => acc + n, 0);
+    numericSummary = {
+      count: numericValues.length,
+      sum,
+      average: sum / numericValues.length,
+      min: Math.min(...numericValues),
+      max: Math.max(...numericValues),
+      mode: activeQuestion.numberSettings?.mode === 'currency' ? 'currency' : 'number',
+      allowDecimal: activeQuestion.numberSettings?.allowDecimal,
+      unit: activeQuestion.numberSettings?.unit,
+    };
+  }
+
+  return { rows, totalMatches, numericSummary };
 }
 
 export function subscribeFormSubmissions(
@@ -231,6 +321,7 @@ export function buildDynamicSheetColumns(
     id: q.id,
     title: q.title,
     isArchived: false,
+    question: q,
   }));
 
   const knownIds = new Set(columns.map((c) => c.id));
@@ -251,64 +342,20 @@ export function buildDynamicSheetColumns(
           id: snap.id,
           title: snap.title,
           isArchived: true,
+          question: {
+            id: snap.id,
+            type: snap.type,
+            title: snap.title,
+            description: '',
+            required: false,
+            order: snap.order,
+          },
         });
       }
     }
   }
 
   return columns;
-}
-
-export function isUploadedFileAnswer(
-  val: QuestionAnswerValue | undefined,
-): val is UploadedFileAnswer {
-  return (
-    typeof val === 'object' &&
-    val !== null &&
-    !Array.isArray(val) &&
-    'fileName' in val &&
-    ('downloadURL' in val || 'isSensitive' in val)
-  );
-}
-
-export function isSensitiveFileAnswer(
-  val: QuestionAnswerValue | undefined,
-): boolean {
-  return (
-    isUploadedFileAnswer(val) &&
-    (Boolean(val.isSensitive) || Boolean(val.locked) || !val.downloadURL)
-  );
-}
-
-export function isTeamChoiceAnswer(
-  val: QuestionAnswerValue | undefined,
-): val is TeamChoiceAnswer {
-  return (
-    typeof val === 'object' &&
-    val !== null &&
-    !Array.isArray(val) &&
-    'teamName' in val &&
-    'connectionId' in val
-  );
-}
-
-export function isSocialMediaAnswer(
-  val: QuestionAnswerValue | undefined,
-): val is SocialMediaAnswer {
-  return (
-    typeof val === 'object' &&
-    val !== null &&
-    !Array.isArray(val) &&
-    !isUploadedFileAnswer(val) &&
-    !isTeamChoiceAnswer(val) &&
-    Object.values(val).some(
-      (item) =>
-        typeof item === 'object' &&
-        item !== null &&
-        'platform' in item &&
-        'username' in item,
-    )
-  );
 }
 
 export function formatSocialMediaAnswerAsText(
@@ -320,17 +367,14 @@ export function formatSocialMediaAnswerAsText(
     .join(', ');
 }
 
-export function formatAnswerAsText(val: QuestionAnswerValue | undefined): string {
-  if (val === undefined || val === '') return '';
-  if (Array.isArray(val)) return val.join(', ');
-  if (isUploadedFileAnswer(val)) {
-    return isSensitiveFileAnswer(val)
-      ? '[SENSITIF CONTENT - DILINDUNGI PASSWORD]'
-      : val.downloadURL;
-  }
-  if (isTeamChoiceAnswer(val)) return val.teamName;
-  if (isSocialMediaAnswer(val)) return formatSocialMediaAnswerAsText(val);
-  return String(val);
+export function formatAnswerAsText(
+  val: QuestionAnswerValue | undefined,
+  question?: Pick<
+    FormQuestion,
+    'type' | 'numberSettings' | 'dateSettings' | 'metricsSettings'
+  >,
+): string {
+  return formatQuestionAnswerText(val, question);
 }
 
 function escapeCsvCell(raw: string): string {
@@ -361,7 +405,7 @@ export function exportSubmissionsToCsv(
 
   const rows = submissions.map((sub) => {
     const answerCells = columns.map((col) =>
-      formatAnswerAsText(sub.answers?.[col.id]),
+      formatAnswerAsText(sub.answers?.[col.id], col.question),
     );
 
     return [
@@ -519,7 +563,7 @@ export async function exportBatchGroupToExcel(
 
     const rows = visibleSubmissions.map((sub) => {
       const answerCells = columns.map((col) =>
-        formatAnswerAsText(sub.answers?.[col.id]),
+        formatAnswerAsText(sub.answers?.[col.id], col.question),
       );
 
       return [

@@ -1,14 +1,21 @@
-import { useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlignLeft,
   BookOpen,
+  Calendar,
+  CheckCircle2,
+  CheckSquare,
+  ChevronDown,
+  Columns3,
   FileText,
+  Hash,
   Image as ImageIcon,
   Layers,
   LayoutList,
   ListChecks,
   Loader2,
+  MessageCircle,
   Minus,
   PlusSquare,
   SeparatorHorizontal,
@@ -16,7 +23,6 @@ import {
   Type,
   Upload,
   Users,
-  X,
 } from 'lucide-react';
 import type { QuestionType } from '@/src/types/form';
 
@@ -61,11 +67,43 @@ export const COMPONENT_CATEGORIES: ComponentCategoryConfig[] = [
         available: true,
       },
       {
+        id: 'number',
+        type: 'number',
+        label: 'Angka & Nominal',
+        description: 'Input angka biasa atau nominal uang Rupiah.',
+        icon: Hash,
+        available: true,
+      },
+      {
+        id: 'date',
+        type: 'date',
+        label: 'Tanggal',
+        description: 'Pilih tanggal dengan opsi tambahan jam.',
+        icon: Calendar,
+        available: true,
+      },
+      {
         id: 'choice',
         type: 'choice',
         label: 'Pilihan',
         description: 'Pilihan tunggal atau ganda dengan opsi kustom.',
         icon: ListChecks,
+        available: true,
+      },
+      {
+        id: 'dropdown',
+        type: 'dropdown',
+        label: 'Dropdown',
+        description: 'Menu pilihan ringkas untuk daftar opsi panjang.',
+        icon: ChevronDown,
+        available: true,
+      },
+      {
+        id: 'checkbox',
+        type: 'checkbox',
+        label: 'Checkbox',
+        description: 'Kotak centang untuk memilih satu atau beberapa opsi.',
+        icon: CheckSquare,
         available: true,
       },
       {
@@ -80,15 +118,40 @@ export const COMPONENT_CATEGORIES: ComponentCategoryConfig[] = [
         id: 'upload_file',
         type: 'upload_file',
         label: 'Unggah File',
-        description: 'Lampiran gambar, PDF, dokumen, atau spreadsheet.',
+        description: 'Lampiran satu atau beberapa file: gambar, PDF, dokumen, atau spreadsheet.',
         icon: Upload,
+        available: true,
+      },
+      {
+        id: 'metrics_row',
+        type: 'metrics_row',
+        label: 'Baris Metrik',
+        description: 'Satu baris tetap berisi beberapa kolom angka, nominal, atau teks.',
+        icon: Columns3,
+        available: true,
+      },
+      {
+        id: 'consent',
+        type: 'consent',
+        label: 'Konfirmasi',
+        description: 'Pernyataan persetujuan dengan kotak centang wajib.',
+        icon: CheckCircle2,
+        available: true,
+      },
+      {
+        id: 'whatsapp',
+        type: 'whatsapp',
+        label: 'WhatsApp',
+        description: 'Nomor WhatsApp terformat otomatis dengan tautan chat.',
+        icon: MessageCircle,
         available: true,
       },
       {
         id: 'social_media',
         type: 'social_media',
         label: 'Media Sosial',
-        description: 'Input akun atau tautan profil media sosial (khusus kampanye media sosial).',
+        description:
+          'Input akun atau tautan profil media sosial (khusus kampanye media sosial).',
         icon: Share2,
         available: true,
       },
@@ -155,73 +218,261 @@ export const COMPONENT_CATEGORIES: ComponentCategoryConfig[] = [
   },
 ];
 
-interface ComponentPickerModalProps {
+interface ComponentCategoryDockProps {
   activeCategory: ComponentCategory | null;
+  disabled?: boolean;
   busy: boolean;
-  onClose: () => void;
+  sectionAriaLabel: string;
+  toolbarAriaLabel: string;
+  onChangeCategory: (category: ComponentCategory | null) => void;
   onConfirmAdd: (type: QuestionType) => Promise<boolean>;
 }
 
-export function ComponentPickerModal({
-  activeCategory,
-  busy,
-  onClose,
-  onConfirmAdd,
-}: ComponentPickerModalProps) {
-  const [addingType, setAddingType] = useState<QuestionType | null>(null);
-  const submitGuardRef = useRef(false);
-  const savedScrollYRef = useRef<number | null>(null);
-  const prevOverflowRef = useRef<string>('');
+const CATEGORY_POSITION_CLASSES: Record<
+  ComponentCategory,
+  {
+    wrapper: string;
+    stack: string;
+    origin: string;
+  }
+> = {
+  input: {
+    wrapper: 'left-0 flex justify-start',
+    stack: 'items-start',
+    origin: 'origin-bottom-left',
+  },
+  content: {
+    wrapper: 'inset-x-0 flex justify-center',
+    stack: 'items-center',
+    origin: 'origin-bottom',
+  },
+  layout: {
+    wrapper: 'right-0 flex justify-end',
+    stack: 'items-end',
+    origin: 'origin-bottom-right',
+  },
+};
 
-  const categoryConfig = activeCategory
-    ? COMPONENT_CATEGORIES.find((c) => c.id === activeCategory) ?? null
-    : null;
+interface CategoryOptionsMenuProps {
+  categoryConfig: ComponentCategoryConfig;
+  addingType: QuestionType | null;
+  isActionLocked: boolean;
+  prefersReducedMotion: boolean;
+  onSelectComponent: (type: QuestionType) => void;
+}
+
+function CategoryOptionsMenu({
+  categoryConfig,
+  addingType,
+  isActionLocked,
+  prefersReducedMotion,
+  onSelectComponent,
+}: CategoryOptionsMenuProps) {
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollEdges, setScrollEdges] = useState<{
+    canScrollUp: boolean;
+    canScrollDown: boolean;
+  }>({ canScrollUp: false, canScrollDown: false });
+
+  const updateScrollEdges = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const { scrollTop, scrollHeight, clientHeight } = el;
+    const canScrollUp = scrollTop > 4;
+    const canScrollDown = scrollTop + clientHeight < scrollHeight - 4;
+    setScrollEdges((prev) =>
+      prev.canScrollUp === canScrollUp && prev.canScrollDown === canScrollDown
+        ? prev
+        : { canScrollUp, canScrollDown },
+    );
+  }, []);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTop = 0;
+
+    const rafId = window.requestAnimationFrame(() => {
+      updateScrollEdges();
+    });
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        updateScrollEdges();
+      });
+      resizeObserver.observe(el);
+    }
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+    };
+  }, [updateScrollEdges]);
+
+  const scrollMaskClass =
+    scrollEdges.canScrollUp && scrollEdges.canScrollDown
+      ? 'fb-picker-mask-both'
+      : scrollEdges.canScrollDown
+        ? 'fb-picker-mask-bottom'
+        : scrollEdges.canScrollUp
+          ? 'fb-picker-mask-top'
+          : '';
+
+  const alignStyles = CATEGORY_POSITION_CLASSES[categoryConfig.id];
+
+  return (
+    <motion.div
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 10, scale: 0.96 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={
+        prefersReducedMotion ? undefined : { opacity: 0, y: 8, scale: 0.96 }
+      }
+      transition={
+        prefersReducedMotion
+          ? { duration: 0 }
+          : { duration: 0.17, ease: [0.16, 1, 0.3, 1] }
+      }
+      className={`absolute bottom-full mb-2.5 z-10 pointer-events-none ${alignStyles.wrapper} ${alignStyles.origin}`}
+    >
+      <div
+        ref={scrollContainerRef}
+        role="menu"
+        aria-label={`Pilihan komponen ${categoryConfig.label}`}
+        onScroll={updateScrollEdges}
+        className={`pointer-events-auto max-h-[min(38vh,232px)] max-w-[calc(100vw-2rem)] overflow-y-auto overscroll-contain fb-no-scrollbar px-1.5 pt-1 pb-2.5 flex flex-col gap-2 ${alignStyles.stack} ${scrollMaskClass}`}
+      >
+        {categoryConfig.items.map((item, index) => {
+          const Icon = item.icon;
+          const isAvailable = item.available && Boolean(item.type);
+          const isAddingThis = isAvailable && addingType === item.type;
+
+          return (
+            <motion.button
+              key={item.id}
+              type="button"
+              role="menuitem"
+              disabled={!isAvailable || isActionLocked}
+              title={!isAvailable ? item.description : undefined}
+              initial={
+                prefersReducedMotion ? false : { opacity: 0, y: 8, scale: 0.96 }
+              }
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={
+                prefersReducedMotion
+                  ? { duration: 0 }
+                  : {
+                      duration: 0.16,
+                      delay: Math.min(index * 0.025, 0.12),
+                      ease: [0.16, 1, 0.3, 1],
+                    }
+              }
+              onClick={() => {
+                if (isAvailable && item.type) {
+                  onSelectComponent(item.type);
+                }
+              }}
+              className={`group inline-flex items-center gap-2.5 min-h-[42px] px-4 py-2 rounded-full border text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 transition-all shadow-md shadow-slate-900/8 dark:shadow-slate-950/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                !isAvailable
+                  ? 'bg-slate-50/95 dark:bg-slate-800/85 border-slate-200/80 dark:border-slate-700/70 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                  : isAddingThis
+                    ? 'bg-brand-600 border-brand-600 text-white cursor-wait'
+                    : 'bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-slate-200/90 dark:border-slate-700/90 text-slate-800 dark:text-slate-100 hover:border-brand-400 hover:bg-brand-50/95 dark:hover:bg-slate-800 hover:text-brand-700 dark:hover:text-brand-300 active:scale-[0.97] cursor-pointer disabled:opacity-60'
+              }`}
+            >
+              {isAddingThis ? (
+                <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+              ) : (
+                <Icon
+                  className={`w-4 h-4 shrink-0 transition-colors ${
+                    !isAvailable
+                      ? 'text-slate-400 dark:text-slate-500'
+                      : 'text-slate-600 dark:text-slate-300 group-hover:text-brand-600 dark:group-hover:text-brand-400'
+                  }`}
+                />
+              )}
+              <span>{item.label}</span>
+              {!isAvailable && (
+                <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
+                  · Segera
+                </span>
+              )}
+            </motion.button>
+          );
+        })}
+      </div>
+    </motion.div>
+  );
+}
+
+export function ComponentCategoryDock({
+  activeCategory,
+  disabled = false,
+  busy,
+  sectionAriaLabel,
+  toolbarAriaLabel,
+  onChangeCategory,
+  onConfirmAdd,
+}: ComponentCategoryDockProps) {
+  const prefersReducedMotion = Boolean(useReducedMotion());
+  const [addingType, setAddingType] = useState<QuestionType | null>(null);
+
+  const submitGuardRef = useRef(false);
+  const tabButtonRefs = useRef<Partial<Record<ComponentCategory, HTMLButtonElement | null>>>(
+    {},
+  );
+
+  const categoryConfig =
+    !disabled && activeCategory
+      ? COMPONENT_CATEGORIES.find((c) => c.id === activeCategory) ?? null
+      : null;
   const isOpen = Boolean(categoryConfig);
+  const isActionLocked = addingType !== null || busy || disabled;
 
   useEffect(() => {
     setAddingType(null);
   }, [activeCategory]);
 
+  const handleCloseSafe = useCallback(() => {
+    if (submitGuardRef.current || addingType !== null || busy) return;
+    const prevCategory = activeCategory;
+    onChangeCategory(null);
+    if (prevCategory) {
+      window.requestAnimationFrame(() => {
+        tabButtonRefs.current[prevCategory]?.focus();
+      });
+    }
+  }, [activeCategory, addingType, busy, onChangeCategory]);
+
   useEffect(() => {
     if (!isOpen) return;
 
-    savedScrollYRef.current = window.scrollY;
-    prevOverflowRef.current = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !submitGuardRef.current && !busy) {
-        onClose();
+        e.preventDefault();
+        handleCloseSafe();
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
 
+    window.addEventListener('keydown', handleKeyDown);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      document.body.style.overflow = prevOverflowRef.current;
-      const targetScrollY = savedScrollYRef.current;
-      savedScrollYRef.current = null;
-      if (targetScrollY !== null) {
-        window.requestAnimationFrame(() => {
-          window.scrollTo({ top: targetScrollY, behavior: 'instant' as ScrollBehavior });
-        });
-      }
     };
-  }, [isOpen, busy, onClose]);
+  }, [busy, handleCloseSafe, isOpen]);
 
-  const handleCloseSafe = () => {
-    if (submitGuardRef.current || addingType !== null || busy) return;
-    onClose();
+  const handleToggleCategory = (categoryId: ComponentCategory) => {
+    if (isActionLocked) return;
+    onChangeCategory(activeCategory === categoryId ? null : categoryId);
   };
 
   const handleSelectComponent = async (type: QuestionType) => {
-    if (submitGuardRef.current || addingType !== null || busy) return;
+    if (submitGuardRef.current || isActionLocked) return;
     submitGuardRef.current = true;
     setAddingType(type);
     try {
       const ok = await onConfirmAdd(type);
       if (ok) {
-        onClose();
+        onChangeCategory(null);
       }
     } finally {
       submitGuardRef.current = false;
@@ -229,119 +480,77 @@ export function ComponentPickerModal({
     }
   };
 
-  const isDisabled = addingType !== null || busy;
-
   return (
-    <AnimatePresence>
-      {categoryConfig && (
-        <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="component-picker-modal-title"
-        >
+    <>
+      {/* Subtle click-away backdrop */}
+      <AnimatePresence>
+        {categoryConfig && (
           <motion.div
-            initial={{ opacity: 0 }}
+            initial={prefersReducedMotion ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
+            exit={prefersReducedMotion ? undefined : { opacity: 0 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.16 }}
             onClick={handleCloseSafe}
             aria-hidden="true"
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px]"
+            className="fixed inset-0 z-30 bg-slate-900/12 dark:bg-slate-950/35 backdrop-blur-[1.5px]"
           />
+        )}
+      </AnimatePresence>
 
-          <motion.div
-            initial={{ opacity: 0, scale: 0.97, y: 16 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 16 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 bg-white border border-slate-200 rounded-t-2xl sm:rounded-2xl shadow-xl max-w-xl w-full max-h-[85vh] flex flex-col overflow-hidden"
+      {/* Sticky Bottom Component Category Toolbar + Anchored Floating Picker */}
+      <section
+        aria-label={sectionAriaLabel}
+        className="sticky bottom-4 z-40 flex justify-center pointer-events-none"
+      >
+        <div className="relative inline-flex flex-col pointer-events-auto max-w-full">
+          {/* Anchored Floating Options Container */}
+          <AnimatePresence mode="wait">
+            {categoryConfig && (
+              <CategoryOptionsMenu
+                key={categoryConfig.id}
+                categoryConfig={categoryConfig}
+                addingType={addingType}
+                isActionLocked={isActionLocked}
+                prefersReducedMotion={prefersReducedMotion}
+                onSelectComponent={(type) => void handleSelectComponent(type)}
+              />
+            )}
+          </AnimatePresence>
+
+          {/* Bottom Category Toolbar */}
+          <div
+            role="toolbar"
+            aria-label={toolbarAriaLabel}
+            className="max-w-full overflow-x-auto bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700/90 shadow-lg shadow-slate-900/10 rounded-2xl p-1.5 flex items-center gap-1"
           >
-            {/* Header */}
-            <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="component-picker-modal-title"
-                  className="text-base font-bold text-slate-900"
+            {COMPONENT_CATEGORIES.map((category) => {
+              const Icon = category.icon;
+              const isActive = activeCategory === category.id && !disabled;
+              return (
+                <button
+                  key={category.id}
+                  ref={(node) => {
+                    tabButtonRefs.current[category.id] = node;
+                  }}
+                  type="button"
+                  disabled={isActionLocked}
+                  aria-expanded={isActive}
+                  aria-haspopup="menu"
+                  onClick={() => handleToggleCategory(category.id)}
+                  className={`inline-flex items-center gap-2 min-h-[40px] px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                    isActive
+                      ? 'bg-brand-600 text-white shadow-xs'
+                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
+                  }`}
                 >
-                  Tambah Komponen {categoryConfig.label}
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Klik komponen untuk menambahkannya ke formulir.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isDisabled}
-                onClick={handleCloseSafe}
-                aria-label="Tutup modal komponen"
-                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Grid Cards */}
-            <div className="p-4 sm:p-5 pb-6 sm:pb-5 overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {categoryConfig.items.map((item) => {
-                  const Icon = item.icon;
-                  const isAvailable = item.available && Boolean(item.type);
-                  const isAddingThis = isAvailable && addingType === item.type;
-
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      disabled={!isAvailable || isDisabled}
-                      onClick={() => {
-                        if (isAvailable && item.type) {
-                          void handleSelectComponent(item.type);
-                        }
-                      }}
-                      className={`group text-left p-3.5 rounded-xl border transition-all flex items-start gap-3 ${
-                        !isAvailable
-                          ? 'bg-slate-50/70 border-slate-200/80 opacity-60 cursor-not-allowed'
-                          : isAddingThis
-                            ? 'bg-brand-50/60 border-brand-600 ring-1 ring-brand-600 cursor-wait'
-                            : 'bg-white border-slate-200 hover:border-brand-400 hover:bg-brand-50/30 active:scale-[0.99] cursor-pointer disabled:opacity-60'
-                      }`}
-                    >
-                      <span
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                          !isAvailable
-                            ? 'bg-slate-100 text-slate-400'
-                            : isAddingThis
-                              ? 'bg-brand-600 text-white'
-                              : 'bg-slate-100 text-slate-600 group-hover:bg-brand-50 group-hover:text-brand-600'
-                        }`}
-                      >
-                        {isAddingThis ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Icon className="w-4 h-4" />
-                        )}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`text-sm font-semibold leading-tight ${
-                            isAvailable ? 'text-slate-900' : 'text-slate-500'
-                          }`}
-                        >
-                          {item.label}
-                        </p>
-                        <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                          {item.description}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </motion.div>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{category.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      )}
-    </AnimatePresence>
+      </section>
+    </>
   );
 }

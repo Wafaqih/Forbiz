@@ -286,6 +286,7 @@ export const forms = pgTable(
     sensitiveVaultUpdatedAt: timestamp('sensitive_vault_updated_at', {
       withTimezone: true,
     }),
+    allowEditAnswers: boolean('allow_edit_answers').notNull().default(false),
     bannerUrl: text('banner_url').notNull().default(''),
     publishedAt: timestamp('published_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -335,6 +336,11 @@ export const formQuestions = pgTable(
     order: integer('order').notNull().default(0),
     choiceSettings: jsonb('choice_settings'),
     uploadSettings: jsonb('upload_settings'),
+    numberSettings: jsonb('number_settings'),
+    dateSettings: jsonb('date_settings'),
+    metricsSettings: jsonb('metrics_settings'),
+    consentSettings: jsonb('consent_settings'),
+    whatsappSettings: jsonb('whatsapp_settings'),
     teamChoiceSettings: jsonb('team_choice_settings'),
     socialMediaSettings: jsonb('social_media_settings'),
     readOnlyTextSettings: jsonb('read_only_text_settings'),
@@ -360,6 +366,7 @@ export interface FormTemplateSettingsSnapshot {
   submissionTargetDeadlineEnabled?: boolean;
   submissionTargetDeadlineMode?: 'respondent' | 'owner';
   submissionTargetFixedDeadlineAt?: string | null;
+  allowEditAnswers?: boolean;
   bannerUrl?: string;
 }
 
@@ -371,6 +378,11 @@ export interface FormTemplateQuestionSnapshot {
   order: number;
   choiceSettings?: unknown;
   uploadSettings?: unknown;
+  numberSettings?: unknown;
+  dateSettings?: unknown;
+  metricsSettings?: unknown;
+  consentSettings?: unknown;
+  whatsappSettings?: unknown;
   teamChoiceSettings?: unknown;
   socialMediaSettings?: unknown;
   readOnlyTextSettings?: unknown;

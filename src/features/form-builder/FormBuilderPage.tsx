@@ -22,6 +22,7 @@ import {
   Target,
   Users,
   X,
+  FileEdit,
   Image as ImageIcon,
 } from 'lucide-react';
 import { QuotaSettingsModal } from '@/src/components/QuotaSettingsModal';
@@ -36,8 +37,7 @@ import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import { compressImageFileToDataUrl } from '@/src/utils/imageCompression';
 import {
-  COMPONENT_CATEGORIES,
-  ComponentPickerModal,
+  ComponentCategoryDock,
   type ComponentCategory,
 } from '@/src/features/form-builder/ComponentPickerModal';
 import { QuestionEditorCard } from '@/src/features/form-builder/QuestionEditorCard';
@@ -60,6 +60,7 @@ import {
   subscribeForm,
   subscribeFormQuestions,
   updateFormApprovement,
+  updateFormEditAnswers,
   updateFormMetadata,
   updateFormPerUserResponseLimit,
   updateFormResponseLimit,
@@ -136,8 +137,19 @@ export function FormBuilderPage() {
   const [perUserResponseLimitInput, setPerUserResponseLimitInput] =
     useState('5');
   const [activeSettingModal, setActiveSettingModal] = useState<
-    'quota' | 'item' | 'schedule' | 'approvement' | 'target' | 'vault' | null
+    | 'quota'
+    | 'item'
+    | 'schedule'
+    | 'approvement'
+    | 'target'
+    | 'vault'
+    | 'edit-answers'
+    | null
   >(null);
+  const [allowEditAnswersDraft, setAllowEditAnswersDraft] = useState(false);
+  const [savingEditAnswers, setSavingEditAnswers] = useState(false);
+  const [editAnswersError, setEditAnswersError] = useState<string | null>(null);
+  const [confirmEditAnswersSave, setConfirmEditAnswersSave] = useState(false);
   const [scheduleOpenInput, setScheduleOpenInput] = useState('');
   const [scheduleCloseInput, setScheduleCloseInput] = useState('');
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -1156,6 +1168,33 @@ export function FormBuilderPage() {
     }
   };
 
+  const handleOpenEditAnswersModal = () => {
+    setAllowEditAnswersDraft(Boolean(form?.allowEditAnswers));
+    setEditAnswersError(null);
+    setConfirmEditAnswersSave(false);
+    setActiveSettingModal('edit-answers');
+  };
+
+  const handleSaveEditAnswers = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formId || isClosed || savingEditAnswers) return;
+    if (!confirmEditAnswersSave) {
+      setConfirmEditAnswersSave(true);
+      return;
+    }
+    setSavingEditAnswers(true);
+    setEditAnswersError(null);
+    try {
+      await updateFormEditAnswers(formId, allowEditAnswersDraft);
+      setActiveSettingModal(null);
+      setConfirmEditAnswersSave(false);
+    } catch (err: any) {
+      setEditAnswersError(err?.message || 'Gagal menyimpan pengaturan edit jawaban.');
+    } finally {
+      setSavingEditAnswers(false);
+    }
+  };
+
   const handleOpenTargetModal = () => {
     const enabled = Boolean(form?.submissionTargetEnabled);
     setTargetEnabledDraft(enabled);
@@ -1689,6 +1728,32 @@ export function FormBuilderPage() {
                 })()}
 
                 {(() => {
+                  const hasEditAnswers = Boolean(form.allowEditAnswers);
+                  return (
+                    <button
+                      type="button"
+                      onClick={handleOpenEditAnswersModal}
+                      aria-label="Edit Jawaban"
+                      title={hasEditAnswers ? 'Edit Jawaban: Diizinkan' : 'Edit Jawaban'}
+                      className={
+                        hasEditAnswers
+                          ? 'inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer'
+                          : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-lg transition-colors cursor-pointer'
+                      }
+                    >
+                      <FileEdit
+                        className={`w-4 h-4 shrink-0 ${
+                          hasEditAnswers ? 'text-brand-600' : ''
+                        }`}
+                      />
+                      {hasEditAnswers && (
+                        <span className="whitespace-nowrap">Edit Jawaban</span>
+                      )}
+                    </button>
+                  );
+                })()}
+
+                {(() => {
                   const hasSensitiveQuestions = questions.some(
                     (q) => q.type === 'upload_file' && Boolean(q.uploadSettings?.isSensitive),
                   );
@@ -1933,39 +1998,17 @@ export function FormBuilderPage() {
         )}
       </section>
 
-      {/* Sticky Bottom Component Category Toolbar */}
+      {/* Sticky Bottom Component Category Toolbar + Floating Picker */}
       {!isClosed && (
-        <section
-          aria-label="Tambah komponen formulir"
-          className="sticky bottom-4 z-30 flex justify-center pointer-events-none"
-        >
-          <div
-            role="toolbar"
-            aria-label="Kategori komponen formulir"
-            className="pointer-events-auto max-w-full overflow-x-auto bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-lg shadow-slate-900/10 rounded-2xl p-1.5 flex items-center gap-1"
-          >
-            {COMPONENT_CATEGORIES.map((category) => {
-              const Icon = category.icon;
-              const isActive = activeComponentModal === category.id;
-              return (
-                <button
-                  key={category.id}
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => setActiveComponentModal(category.id)}
-                  className={`inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60 ${
-                    isActive
-                      ? 'bg-brand-600 text-white shadow-xs'
-                      : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{category.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </section>
+        <ComponentCategoryDock
+          activeCategory={activeComponentModal}
+          disabled={isClosed}
+          busy={actionBusy}
+          sectionAriaLabel="Tambah komponen formulir"
+          toolbarAriaLabel="Kategori komponen formulir"
+          onChangeCategory={setActiveComponentModal}
+          onConfirmAdd={handleAddQuestion}
+        />
       )}
 
       {/* Form Settings Modals (Quota, Item) */}
@@ -2447,17 +2490,100 @@ export function FormBuilderPage() {
         </div>
       )}
 
+      {activeSettingModal === 'edit-answers' && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+          <div
+            className="fixed inset-0"
+            onClick={() => setActiveSettingModal(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={(e) => void handleSaveEditAnswers(e)}
+            className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900">Pengaturan Edit Jawaban</h2>
+              <button
+                type="button"
+                onClick={() => setActiveSettingModal(null)}
+                aria-label="Tutup pengaturan edit jawaban"
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="flex items-center justify-between gap-3 p-3 bg-slate-50 border border-slate-200 rounded-xl cursor-pointer">
+                <div>
+                  <span className="block text-sm font-medium text-slate-900">
+                    Izinkan Responden Mengedit Jawaban
+                  </span>
+                  <span className="block text-xs text-slate-500 mt-0.5">
+                    Responden dapat mengubah atau memperbarui jawaban mereka setelah dikirim.
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  disabled={isClosed || savingEditAnswers}
+                  checked={allowEditAnswersDraft}
+                  onChange={(e) => {
+                    setAllowEditAnswersDraft(e.target.checked);
+                    setEditAnswersError(null);
+                    setConfirmEditAnswersSave(false);
+                  }}
+                  className="w-4 h-4 accent-brand-600 rounded cursor-pointer shrink-0"
+                />
+              </label>
+
+              {confirmEditAnswersSave && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-2">
+                  <p className="text-xs font-semibold text-amber-900">
+                    Konfirmasi Eksekusi Perubahan
+                  </p>
+                  <p className="text-xs text-amber-800">
+                    Apakah Anda yakin ingin menyimpan pengaturan edit jawaban ini? Perubahan akan langsung diterapkan pada formulir.
+                  </p>
+                </div>
+              )}
+
+              {editAnswersError && (
+                <p role="alert" className="text-xs text-red-600">
+                  {editAnswersError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSettingModal(null);
+                  setConfirmEditAnswersSave(false);
+                }}
+                className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Batal
+              </button>
+              {!isClosed && (
+                <button
+                  type="submit"
+                  disabled={savingEditAnswers}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg cursor-pointer"
+                >
+                  {savingEditAnswers && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{confirmEditAnswersSave ? 'Ya, Simpan & Eksekusi' : 'Simpan'}</span>
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
       <FormBriefModal
         form={briefOpen ? form : null}
         ownerId={profile?.uid ?? ''}
         onClose={() => setBriefOpen(false)}
-      />
-
-      <ComponentPickerModal
-        activeCategory={isClosed ? null : activeComponentModal}
-        busy={actionBusy}
-        onClose={() => setActiveComponentModal(null)}
-        onConfirmAdd={handleAddQuestion}
       />
 
       <FormVaultSettingsModal

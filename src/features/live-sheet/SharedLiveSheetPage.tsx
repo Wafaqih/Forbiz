@@ -3,12 +3,14 @@ import { Link, useParams } from 'react-router-dom';
 import {
   ArrowDown,
   ArrowUp,
+  Check,
   ClipboardCheck,
   Download,
   ExternalLink,
   Eye,
   Loader2,
   Lock,
+  MessageCircle,
   Search,
   Table2,
 } from 'lucide-react';
@@ -29,10 +31,13 @@ import {
   exportBatchGroupToExcel,
   exportSubmissionsToCsv,
   formatAnswerAsText,
-  isSensitiveFileAnswer,
+  isConsentAnswer,
+  isMetricsRowAnswer,
+  isSensitiveFileObject,
   isSocialMediaAnswer,
   isTeamChoiceAnswer,
   isUploadedFileAnswer,
+  isUploadedFileAnswerArray,
 } from '@/src/services/liveSheetService';
 import { SocialAccountConfirmModal } from '@/src/components/SocialAccountConfirmModal';
 import {
@@ -58,6 +63,13 @@ import {
   normalizeApprovalStatus,
 } from '@/src/utils/approvement';
 import { formatIndonesianDateTime } from '@/src/utils/date';
+import {
+  buildWhatsAppUrl,
+  formatDateAnswer,
+  formatMetricsRowAsText,
+  formatNumberValue,
+  formatWhatsAppDisplay,
+} from '@/src/utils/formFieldUtils';
 
 type SortField = 'submittedAt' | 'userName';
 type SortDirection = 'asc' | 'desc';
@@ -401,7 +413,9 @@ export function SharedLiveSheetPage() {
       ? byStatus.filter((sub) => {
           if (sub.userName.toLowerCase().includes(q)) return true;
           return columns.some((col) =>
-            formatAnswerAsText(sub.answers?.[col.id]).toLowerCase().includes(q),
+            formatAnswerAsText(sub.answers?.[col.id], col.question)
+              .toLowerCase()
+              .includes(q),
           );
         })
       : [...byStatus];
@@ -822,37 +836,77 @@ export function SharedLiveSheetPage() {
                                 </td>
                                 {columns.map((col) => {
                                   const val = sub.answers?.[col.id];
+                                  const renderFileCell = (
+                                    fileItem: { fileName: string; downloadURL: string; isSensitive?: boolean; locked?: boolean },
+                                  ) =>
+                                    isSensitiveFileObject(fileItem) ? (
+                                      <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
+                                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                        <span>Sensitif Content · Hanya Owner</span>
+                                      </span>
+                                    ) : (
+                                      <a
+                                        href={fileItem.downloadURL}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 text-brand-600 hover:text-brand-700 font-medium truncate max-w-[200px]"
+                                      >
+                                        <span className="truncate">{fileItem.fileName}</span>
+                                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                      </a>
+                                    );
+
                                   return (
                                     <td
                                       key={col.id}
                                       className="py-3 px-4 text-slate-700 max-w-[240px]"
                                     >
-                                      {val === undefined || val === '' ? (
+                                      {val === undefined ||
+                                      val === null ||
+                                      val === '' ||
+                                      (Array.isArray(val) && val.length === 0) ? (
                                         <span className="text-slate-400">-</span>
+                                      ) : isUploadedFileAnswerArray(val) ? (
+                                        <div className="flex flex-col items-start gap-1">
+                                          {val.map((fileItem, fileIdx) => (
+                                            <div key={`${fileItem.fileName}-${fileIdx}`}>
+                                              {renderFileCell(fileItem)}
+                                            </div>
+                                          ))}
+                                        </div>
                                       ) : Array.isArray(val) ? (
                                         <span className="line-clamp-2">
                                           {val.join(', ')}
                                         </span>
                                       ) : isUploadedFileAnswer(val) ? (
-                                        isSensitiveFileAnswer(val) ? (
-                                          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-500">
-                                            <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                            <span>Sensitif Content · Hanya Owner</span>
-                                          </span>
-                                        ) : (
-                                          <a
-                                            href={val.downloadURL}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="inline-flex items-center gap-1 text-brand-600 hover:text-brand-700 font-medium truncate max-w-[200px]"
-                                          >
-                                            <span className="truncate">{val.fileName}</span>
-                                            <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                                          </a>
-                                        )
+                                        renderFileCell(val)
                                       ) : isTeamChoiceAnswer(val) ? (
                                         <span className="line-clamp-2">
                                           {val.teamName}
+                                        </span>
+                                      ) : isMetricsRowAnswer(val) ? (
+                                        <span
+                                          className="line-clamp-2 text-xs text-slate-700"
+                                          title={formatMetricsRowAsText(
+                                            val,
+                                            col.question?.metricsSettings,
+                                          )}
+                                        >
+                                          {formatMetricsRowAsText(
+                                            val,
+                                            col.question?.metricsSettings,
+                                          ) || '-'}
+                                        </span>
+                                      ) : isConsentAnswer(val) ? (
+                                        <span
+                                          className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded-md border ${
+                                            val.agreed
+                                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                              : 'bg-slate-50 text-slate-600 border-slate-200'
+                                          }`}
+                                        >
+                                          {val.agreed && <Check className="w-3 h-3" />}
+                                          {val.agreed ? 'Disetujui' : 'Tidak dicentang'}
                                         </span>
                                       ) : isSocialMediaAnswer(val) ? (
                                         <div className="space-y-1">
@@ -885,8 +939,49 @@ export function SharedLiveSheetPage() {
                                             </div>
                                           ))}
                                         </div>
+                                      ) : col.question?.type === 'whatsapp' &&
+                                        typeof val === 'string' ? (
+                                        (() => {
+                                          const waUrl = buildWhatsAppUrl(val);
+                                          const display =
+                                            formatWhatsAppDisplay(val) || val;
+                                          return (
+                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                              <span className="font-mono tabular-nums text-xs text-slate-900">
+                                                {display}
+                                              </span>
+                                              {waUrl && (
+                                                <a
+                                                  href={waUrl}
+                                                  target="_blank"
+                                                  rel="noopener noreferrer"
+                                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded transition-colors"
+                                                >
+                                                  <MessageCircle className="w-3 h-3" />
+                                                  <span>Chat WA</span>
+                                                </a>
+                                              )}
+                                            </div>
+                                          );
+                                        })()
+                                      ) : col.question?.type === 'number' ? (
+                                        <span className="font-mono tabular-nums font-medium text-slate-900">
+                                          {formatNumberValue(
+                                            val,
+                                            col.question.numberSettings,
+                                          )}
+                                        </span>
+                                      ) : col.question?.type === 'date' ? (
+                                        <span className="line-clamp-2">
+                                          {formatDateAnswer(
+                                            val,
+                                            col.question.dateSettings,
+                                          )}
+                                        </span>
                                       ) : (
-                                        <span className="line-clamp-2">{val}</span>
+                                        <span className="line-clamp-2">
+                                          {String(val)}
+                                        </span>
                                       )}
                                     </td>
                                   );
@@ -954,6 +1049,7 @@ export function SharedLiveSheetPage() {
                 <LiveSheetSummaryCard
                   submissions={filteredAndSorted}
                   columns={columns}
+                  questions={visibleQuestions}
                 />
                 </>
               )}
@@ -965,6 +1061,7 @@ export function SharedLiveSheetPage() {
 
       <SubmissionInspectorModal
         submission={selectedSubmission}
+        questions={visibleQuestions}
         onClose={() => setSelectedSubmission(null)}
       />
 

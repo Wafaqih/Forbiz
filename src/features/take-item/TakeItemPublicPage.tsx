@@ -204,8 +204,21 @@ export function TakeItemPublicPage() {
   ).length;
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200 px-4 sm:px-8 h-14 flex items-center justify-between">
+    <div className="min-h-screen fb-finance-canvas relative overflow-x-clip">
+      {/* Ambient soft-blue decorative curves behind content */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1200 220"
+        preserveAspectRatio="none"
+        className="pointer-events-none select-none absolute inset-x-0 bottom-0 w-full h-36 sm:h-48 text-brand-100/70 dark:text-brand-900/20"
+      >
+        <path
+          fill="currentColor"
+          d="M0,120 C240,190 480,70 760,125 C960,165 1090,115 1200,85 L1200,220 L0,220 Z"
+        />
+      </svg>
+
+      <header className="sticky top-0 z-20 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm border-b border-slate-200/80 px-4 sm:px-8 h-14 flex items-center justify-between">
         <Link
           to="/"
           className="flex items-center"
@@ -216,19 +229,19 @@ export function TakeItemPublicPage() {
             className="h-7 w-auto object-contain"
           />
         </Link>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
           {safeReturnTo ? (
             <Link
               to={safeReturnTo}
-              className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-brand-700 bg-brand-50 border border-brand-100 hover:bg-brand-100 rounded-full transition-colors whitespace-nowrap"
             >
               <ArrowLeft className="w-4 h-4" />
-              Kembali ke Formulir
+              <span>Kembali ke Formulir</span>
             </Link>
           ) : profile ? (
             <Link
               to="/"
-              className="text-sm font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap"
+              className="inline-flex items-center min-h-9 px-3.5 py-1.5 text-xs sm:text-sm font-medium text-slate-700 bg-slate-100/80 hover:bg-slate-200/80 rounded-full transition-colors whitespace-nowrap"
             >
               Ke Dashboard
             </Link>
@@ -238,7 +251,7 @@ export function TakeItemPublicPage() {
               onClick={() =>
                 openAuthPrompt('Masuk atau daftar untuk menggunakan akun Forbuz Anda.')
               }
-              className="text-sm font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center min-h-9 px-4 py-1.5 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
             >
               Masuk
             </button>
@@ -246,42 +259,59 @@ export function TakeItemPublicPage() {
         </div>
       </header>
 
-      <main className="max-w-2xl mx-auto px-4 py-8 sm:py-10 space-y-5">
+      <main className="max-w-2xl mx-auto relative z-10 px-4 py-8 sm:py-10 space-y-5 fb-panel-enter">
         {!listLoaded || !itemsLoaded ? (
-          <div className="py-16 flex flex-col items-center justify-center gap-3">
-            <Loader2 className="w-6 h-6 text-brand-600 animate-spin" />
-            <p className="text-sm text-slate-600">Memuat daftar item...</p>
+          <div className="space-y-4" aria-label="Memuat daftar item">
+            <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-6 space-y-3">
+              <div className="h-7 w-56 bg-slate-100 rounded-lg animate-pulse" />
+              <div className="h-4 w-72 bg-slate-100 rounded animate-pulse" />
+            </div>
+            <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 space-y-3">
+              <div className="h-12 bg-slate-100 rounded-2xl animate-pulse" />
+              <div className="h-12 bg-slate-100 rounded-2xl animate-pulse" />
+              <div className="h-12 bg-slate-100 rounded-2xl animate-pulse" />
+            </div>
           </div>
         ) : !list ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
-            <p className="text-base font-semibold text-slate-900">
-              Daftar item tidak ditemukan
-            </p>
-            <p className="mt-1 text-sm text-slate-600 mb-5">
-              Tautan tidak valid atau daftar telah dihapus oleh pemiliknya.
-            </p>
-            <Link
-              to={safeReturnTo ?? '/'}
-              className="inline-block px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg"
-            >
-              {safeReturnTo ? 'Kembali ke Formulir' : 'Kembali ke Dashboard'}
-            </Link>
+          <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center mx-auto">
+              <Layers className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <p className="text-base font-semibold text-slate-900">
+                Daftar item tidak ditemukan
+              </p>
+              <p className="text-sm text-slate-600">
+                Tautan tidak valid atau daftar telah dihapus oleh pemiliknya.
+              </p>
+            </div>
+            <div>
+              <Link
+                to={safeReturnTo ?? '/'}
+                className="inline-flex items-center justify-center min-h-11 sm:min-h-9 px-5 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs transition-all active:scale-[0.98]"
+              >
+                {safeReturnTo ? 'Kembali ke Formulir' : 'Kembali ke Dashboard'}
+              </Link>
+            </div>
           </div>
         ) : (
           <>
-            <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-brand-600">
-                <Layers className="w-3.5 h-3.5" />
-                <span>Item</span>
+            <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 space-y-3.5">
+              <div className="flex items-start gap-3.5">
+                <span className="w-10 h-10 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0 mt-0.5">
+                  <Layers className="w-5 h-5" />
+                </span>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 leading-tight">
+                    {list.title}
+                  </h1>
+                  {list.description && (
+                    <p className="text-sm text-slate-600 whitespace-pre-line leading-relaxed">
+                      <LinkifiedText text={list.description} />
+                    </p>
+                  )}
+                </div>
               </div>
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-                {list.title}
-              </h1>
-              {list.description && (
-                <p className="text-sm text-slate-600 whitespace-pre-line">
-                  <LinkifiedText text={list.description} />
-                </p>
-              )}
 
               <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                 <span>
@@ -297,7 +327,7 @@ export function TakeItemPublicPage() {
             {takeFeedback && (
               <div
                 role="status"
-                className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-900"
+                className="flex items-start justify-between gap-3 p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-900"
               >
                 <div className="flex items-start gap-2.5 min-w-0">
                   <CheckCircle2 className="w-4 h-4 mt-0.5 text-emerald-600 shrink-0" />
@@ -317,7 +347,7 @@ export function TakeItemPublicPage() {
                   type="button"
                   onClick={() => setTakeFeedback(null)}
                   aria-label="Tutup notifikasi"
-                  className="p-1 text-emerald-700 hover:text-emerald-900 rounded-md cursor-pointer shrink-0"
+                  className="p-1 text-emerald-700 hover:text-emerald-900 rounded-full cursor-pointer shrink-0"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -327,7 +357,7 @@ export function TakeItemPublicPage() {
             {actionError && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700"
+                className="flex items-start gap-2.5 p-4 rounded-2xl bg-red-50 border border-red-200 text-xs sm:text-sm text-red-700"
               >
                 <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
                 <span>{actionError}</span>
@@ -335,11 +365,11 @@ export function TakeItemPublicPage() {
             )}
 
             {items.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+              <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-8 text-center text-sm text-slate-500">
                 Belum ada item pada daftar ini.
               </div>
             ) : (
-              <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
+              <div className="fb-finance-surface border border-slate-200/80 rounded-3xl divide-y divide-slate-100 overflow-hidden">
                 {items.map((item, idx) => {
                   const isMine = profile
                     ? isTakeItemTakenByUser(item, profile.uid, nowMs)
@@ -355,8 +385,8 @@ export function TakeItemPublicPage() {
                   return (
                     <div
                       key={item.id}
-                      className={`px-4 py-3 flex items-center justify-between gap-3 ${
-                        isMine ? 'bg-brand-50/50' : ''
+                      className={`px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 transition-colors ${
+                        isMine ? 'bg-brand-50/55' : 'hover:bg-slate-50/60'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -368,7 +398,7 @@ export function TakeItemPublicPage() {
                             {item.label}
                           </p>
                           {isMine && (
-                            <p className="text-xs text-brand-600 mt-0.5 flex items-center gap-1">
+                            <p className="text-xs text-brand-600 font-medium mt-0.5 flex items-center gap-1">
                               <span>Diambil oleh Anda</span>
                               {remainingMs !== null && (
                                 <>
@@ -400,17 +430,17 @@ export function TakeItemPublicPage() {
                             <button
                               type="button"
                               onClick={() => void handleCopyLabel(item)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                              className="inline-flex items-center gap-1 min-h-9 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
                             >
                               {copiedId === item.id ? (
                                 <>
                                   <Check className="w-3.5 h-3.5 text-emerald-600" />
-                                  Tersalin
+                                  <span>Tersalin</span>
                                 </>
                               ) : (
                                 <>
                                   <Copy className="w-3.5 h-3.5" />
-                                  Salin
+                                  <span>Salin</span>
                                 </>
                               )}
                             </button>
@@ -418,10 +448,10 @@ export function TakeItemPublicPage() {
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleRelease(item)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
+                              className="inline-flex items-center gap-1 min-h-9 px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-50 border border-slate-200 hover:bg-slate-100 rounded-full transition-colors cursor-pointer disabled:opacity-50"
                             >
                               <RotateCcw className="w-3 h-3" />
-                              Lepas
+                              <span>Lepas</span>
                             </button>
                           </>
                         ) : isAvailable ? (
@@ -429,10 +459,10 @@ export function TakeItemPublicPage() {
                             type="button"
                             disabled={Boolean(busyItemId)}
                             onClick={() => void handleTake(item)}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-lg cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-9 px-4 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer"
                           >
                             {isBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                            Ambil
+                            <span>Ambil</span>
                           </button>
                         ) : (
                           <span className="text-xs text-slate-400">Diambil</span>

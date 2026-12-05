@@ -10,6 +10,7 @@ import {
   subscribeForm,
   subscribeFormQuestions,
 } from '@/src/services/formBuilderService';
+import { formatCurrencyIDR, parseNumericValue } from '@/src/utils/formFieldUtils';
 import type {
   FormQuestion,
   FormSummary,
@@ -254,8 +255,182 @@ export function FormPreviewPage() {
                 />
               )}
 
-              {q.type === 'choice' && q.choiceSettings && (() => {
-                const isMultiple = q.choiceSettings.allowMultiple;
+              {q.type === 'number' && (() => {
+                const isCurrency = q.numberSettings?.mode === 'currency';
+                const rawVal =
+                  typeof previewAnswers[q.id] === 'string'
+                    ? (previewAnswers[q.id] as string)
+                    : '';
+                const parsed = parseNumericValue(rawVal);
+                return (
+                  <div className="space-y-1">
+                    <div className="flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-brand-600">
+                      {isCurrency && (
+                        <span className="px-3 py-2 text-xs font-mono font-semibold text-slate-600 bg-slate-50 border-r border-slate-200">
+                          Rp
+                        </span>
+                      )}
+                      <input
+                        type="number"
+                        step={q.numberSettings?.allowDecimal ? 'any' : '1'}
+                        value={rawVal}
+                        onChange={(e) =>
+                          setPreviewAnswers({ ...previewAnswers, [q.id]: e.target.value })
+                        }
+                        placeholder={isCurrency ? '0' : 'Masukkan angka'}
+                        className="w-full px-3.5 py-2 text-sm text-slate-900 bg-transparent focus:outline-none font-mono tabular-nums"
+                      />
+                      {!isCurrency && q.numberSettings?.unit && (
+                        <span className="px-3 py-2 text-xs font-medium text-slate-600 bg-slate-50 border-l border-slate-200">
+                          {q.numberSettings.unit}
+                        </span>
+                      )}
+                    </div>
+                    {isCurrency && parsed !== null && (
+                      <p className="text-xs text-slate-500 font-mono tabular-nums">
+                        {formatCurrencyIDR(parsed)}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {q.type === 'date' && (
+                <input
+                  type={q.dateSettings?.includeTime ? 'datetime-local' : 'date'}
+                  value={
+                    typeof previewAnswers[q.id] === 'string'
+                      ? (previewAnswers[q.id] as string)
+                      : ''
+                  }
+                  onChange={(e) =>
+                    setPreviewAnswers({ ...previewAnswers, [q.id]: e.target.value })
+                  }
+                  className="w-full sm:w-auto min-w-[220px] px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
+                />
+              )}
+
+              {q.type === 'dropdown' && q.choiceSettings && (
+                <div className="space-y-2">
+                  <select
+                    value={
+                      typeof previewAnswers[q.id] === 'string'
+                        ? (previewAnswers[q.id] as string)
+                        : ''
+                    }
+                    onChange={(e) =>
+                      setPreviewAnswers({ ...previewAnswers, [q.id]: e.target.value })
+                    }
+                    className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                  >
+                    <option value="">-- Pilih jawaban --</option>
+                    {q.choiceSettings.options.map((opt, idx) => (
+                      <option key={idx} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                    {q.choiceSettings.allowOther !== false && (
+                      <option value="__other__">Lainnya</option>
+                    )}
+                  </select>
+                  {q.choiceSettings.allowOther !== false &&
+                    previewAnswers[q.id] === '__other__' && (
+                      <input
+                        type="text"
+                        maxLength={150}
+                        value={previewOtherChoices[q.id] ?? ''}
+                        onChange={(e) =>
+                          setPreviewOtherChoices({
+                            ...previewOtherChoices,
+                            [q.id]: e.target.value,
+                          })
+                        }
+                        placeholder="Masukkan pilihan lainnya..."
+                        className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                      />
+                    )}
+                </div>
+              )}
+
+              {q.type === 'metrics_row' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                  {(q.metricsSettings?.fields ?? []).map((field) => (
+                    <div key={field.id} className="space-y-1">
+                      <label className="block text-xs font-medium text-slate-700">
+                        {field.label}
+                        {field.required && <span className="text-red-600 ml-0.5">*</span>}
+                      </label>
+                      <div className="flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden">
+                        {field.type === 'currency' && (
+                          <span className="px-2.5 py-1.5 text-xs font-mono font-semibold text-slate-600 bg-slate-50 border-r border-slate-200">
+                            Rp
+                          </span>
+                        )}
+                        <input
+                          type={field.type === 'text' ? 'text' : 'number'}
+                          placeholder={field.type === 'text' ? 'Isi nilai' : '0'}
+                          className="w-full px-3 py-1.5 text-sm text-slate-900 bg-transparent focus:outline-none font-mono tabular-nums"
+                        />
+                        {field.type !== 'currency' && field.unit && (
+                          <span className="px-2.5 py-1.5 text-[11px] text-slate-500 bg-slate-50 border-l border-slate-200">
+                            {field.unit}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {q.type === 'consent' && (
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+                  {q.consentSettings?.statement && (
+                    <p className="text-sm text-slate-700 whitespace-pre-line">
+                      {q.consentSettings.statement}
+                    </p>
+                  )}
+                  <label className="flex items-start gap-2.5 text-sm font-medium text-slate-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={previewAnswers[q.id] === 'agreed'}
+                      onChange={(e) =>
+                        setPreviewAnswers({
+                          ...previewAnswers,
+                          [q.id]: e.target.checked ? 'agreed' : '',
+                        })
+                      }
+                      className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                    />
+                    <span>
+                      {q.consentSettings?.checkboxLabel || 'Saya menyetujui pernyataan di atas'}
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {q.type === 'whatsapp' && (
+                <div className="flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-brand-600">
+                  <span className="px-3 py-2 text-xs font-mono font-semibold text-slate-600 bg-slate-50 border-r border-slate-200">
+                    {q.whatsappSettings?.defaultCountryCode || '+62'}
+                  </span>
+                  <input
+                    type="tel"
+                    value={
+                      typeof previewAnswers[q.id] === 'string'
+                        ? (previewAnswers[q.id] as string)
+                        : ''
+                    }
+                    onChange={(e) =>
+                      setPreviewAnswers({ ...previewAnswers, [q.id]: e.target.value })
+                    }
+                    placeholder="081234567890"
+                    className="w-full px-3.5 py-2 text-sm text-slate-900 bg-transparent focus:outline-none font-mono tabular-nums"
+                  />
+                </div>
+              )}
+
+              {(q.type === 'choice' || q.type === 'checkbox') && q.choiceSettings && (() => {
+                const isMultiple = q.type === 'checkbox' || q.choiceSettings.allowMultiple;
                 const allowOther = q.choiceSettings.allowOther !== false;
                 const otherSelected = isMultiple
                   ? Array.isArray(previewAnswers[q.id]) &&
@@ -443,6 +618,9 @@ export function FormPreviewPage() {
                           .map((t) => UPLOAD_CATEGORY_LABELS[t])
                           .join(', ')}{' '}
                         · Maksimal {q.uploadSettings.maxSizeMB} MB
+                        {q.uploadSettings.allowMultiple
+                          ? ` · Hingga ${q.uploadSettings.maxFiles ?? 5} file`
+                          : ''}
                       </span>
                     </div>
                     <span className="text-xs text-slate-400 shrink-0">

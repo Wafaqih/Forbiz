@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckSquare, Loader2, Share2, Square, Trash2, X } from 'lucide-react';
+import { CheckSquare, Loader2, Share2, Square, Trash2, Users, X } from 'lucide-react';
 import {
   subscribeJoinedTeamConnections,
   subscribeMyTeamConnections,
@@ -15,6 +15,7 @@ import type {
   RecapShareRecord,
 } from '@/src/types/recap';
 import type { TeamConnection } from '@/src/types/user';
+import { useModalFocusTrap } from '@/src/utils/useModalFocusTrap';
 
 interface ShareRecapModalProps {
   recap: RecapRecord;
@@ -41,6 +42,13 @@ export function ShareRecapModal({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  const modalRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+
+  useModalFocusTrap(true, modalRef, () => {
+    if (!submitting) onClose();
+  });
 
   useEffect(() => {
     let loadedMy = false;
@@ -170,48 +178,72 @@ export function ShareRecapModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-      <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200 max-h-[90vh] flex flex-col">
-        <div className="flex items-start justify-between gap-3 mb-4">
-          <div className="min-w-0">
-            <h2 className="text-lg font-bold text-slate-900">
-              Bagikan ke Partner
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5 truncate">
-              {recap.title}
-            </p>
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+      <div
+        className="fixed inset-0"
+        onClick={() => {
+          if (!submitting) onClose();
+        }}
+        aria-hidden="true"
+      />
+      <div
+        ref={modalRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        className="relative z-10 bg-white rounded-3xl shadow-xl max-w-md w-full border border-slate-200/80 max-h-[85vh] flex flex-col overflow-hidden outline-none fb-modal-panel"
+      >
+        <div className="px-5 sm:px-6 py-4 sm:py-5 border-b border-slate-100 flex items-start justify-between gap-4 shrink-0">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <span className="w-10 h-10 rounded-2xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+              <Users className="w-4.5 h-4.5" />
+            </span>
+            <div className="min-w-0">
+              <h2 id={titleId} className="text-lg font-bold text-slate-900">
+                Bagikan ke Partner
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5 truncate">
+                {recap.title}
+              </p>
+            </div>
           </div>
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
             aria-label="Tutup modal bagikan"
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer disabled:opacity-50 shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto space-y-4">
+        <div className="flex-1 min-h-0 overflow-y-auto p-5 sm:p-6 space-y-4">
           {loadingPartners ? (
-            <div className="flex justify-center py-8">
-              <Loader2 className="w-5 h-5 text-brand-600 animate-spin" />
+            <div className="space-y-2.5" aria-label="Memuat daftar partner">
+              {[1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  className="h-16 rounded-2xl bg-slate-100 animate-pulse"
+                />
+              ))}
             </div>
           ) : partnerOptions.length === 0 ? (
-            <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-center space-y-2">
+            <div className="p-6 bg-slate-50/80 border border-slate-200/80 rounded-2xl text-center space-y-3">
               <p className="text-sm text-slate-600">
                 Belum ada Partner/Tim aktif yang terhubung.
               </p>
               <Link
                 to="/account"
                 onClick={onClose}
-                className="inline-block text-xs font-semibold text-brand-600 hover:text-brand-700"
+                className="inline-flex items-center justify-center min-h-10 sm:min-h-9 px-4 py-2 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-full transition-colors"
               >
                 Kelola Partner di Akun
               </Link>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {partnerOptions.map((partner) => {
                 const existing = shareByPartnerId.get(partner.partnerId);
                 const isAlreadyShared =
@@ -223,21 +255,21 @@ export function ShareRecapModal({
                 return (
                   <div
                     key={partner.partnerId}
-                    className={`p-3 rounded-xl border transition-colors flex items-center justify-between gap-3 ${
+                    className={`p-3.5 rounded-2xl border transition-colors flex items-center justify-between gap-3 ${
                       isAlreadyShared
-                        ? 'bg-slate-50 border-slate-200'
+                        ? 'bg-slate-50/80 border-slate-200/80'
                         : isSelected
-                          ? 'bg-brand-50 border-brand-200'
-                          : 'bg-white border-slate-200 hover:bg-slate-50'
+                          ? 'bg-brand-50/70 border-brand-200'
+                          : 'bg-white border-slate-200/80 hover:bg-slate-50'
                     }`}
                   >
                     {isAlreadyShared ? (
                       <>
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 truncate">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
                             {partner.partnerName}
                           </p>
-                          <p className="text-xs text-slate-500">
+                          <p className="text-xs text-slate-500 mt-0.5">
                             {partner.partnerEmail
                               ? `${partner.partnerEmail} · `
                               : ''}
@@ -249,7 +281,7 @@ export function ShareRecapModal({
                           disabled={revokingShareId === existing.id}
                           onClick={() => void handleRevoke(existing.id)}
                           title="Cabut akses"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer shrink-0"
+                          className="inline-flex items-center gap-1.5 min-h-10 sm:min-h-8 px-3 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/70 rounded-full transition-colors cursor-pointer shrink-0 disabled:opacity-50"
                         >
                           {revokingShareId === existing.id ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -271,10 +303,10 @@ export function ShareRecapModal({
                           <Square className="w-5 h-5 text-slate-400 shrink-0" />
                         )}
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 truncate">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
                             {partner.partnerName}
                           </p>
-                          <p className="text-xs text-slate-500 truncate">
+                          <p className="text-xs text-slate-500 truncate mt-0.5">
                             {existing?.status === 'declined'
                               ? 'Pernah menolak · Bagikan ulang'
                               : partner.partnerEmail || 'Partner/Tim'}
@@ -291,7 +323,7 @@ export function ShareRecapModal({
           {feedback && (
             <div
               role="status"
-              className={`p-3 rounded-lg border text-xs ${
+              className={`p-3.5 rounded-2xl border text-xs ${
                 feedback.type === 'success'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                   : 'bg-red-50 border-red-200 text-red-700'
@@ -302,11 +334,12 @@ export function ShareRecapModal({
           )}
         </div>
 
-        <div className="mt-5 pt-4 border-t border-slate-200 flex items-center justify-end gap-2">
+        <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-2 shrink-0">
           <button
             type="button"
+            disabled={submitting}
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+            className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-full transition-colors cursor-pointer disabled:opacity-50"
           >
             Tutup
           </button>
@@ -315,12 +348,12 @@ export function ShareRecapModal({
               type="button"
               disabled={submitting || selectedPartnerIds.length === 0}
               onClick={() => void handleShareSubmit()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
             >
               {submitting ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Share2 className="w-4 h-4" />
+                <Share2 className="w-3.5 h-3.5" />
               )}
               <span>Bagikan</span>
             </button>

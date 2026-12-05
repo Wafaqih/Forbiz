@@ -166,7 +166,7 @@ export async function getSensitiveVaultLogs(
 
 export async function fetchDecryptedSensitiveFileBlob(
   formId: string,
-  input: { submissionId: string; questionId: string; mode: 'view' | 'download' },
+  input: { submissionId: string; questionId: string; fileIndex?: number; mode: 'view' | 'download' },
 ): Promise<{ blob: Blob; fileName: string; contentType: string }> {
   const session = getInMemoryVaultUnlockSession(formId);
   if (!session) {

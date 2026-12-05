@@ -26,6 +26,9 @@ import {
 } from '@/src/utils/richText';
 import type {
   FormQuestion,
+  MetricsFieldType,
+  MetricsRowField,
+  NumberMode,
   QuestionType,
   TeamChoiceOption,
   TextDisplaySize,
@@ -66,11 +69,29 @@ const INPUT_QUESTION_TYPE_LABELS: Record<
 > = {
   short_text: 'Teks Singkat',
   long_text: 'Teks Panjang',
+  number: 'Angka & Nominal',
+  date: 'Tanggal',
   choice: 'Pilihan',
+  dropdown: 'Dropdown',
+  checkbox: 'Checkbox',
   choice_team: 'Pilih Tim',
   upload_file: 'Unggah File',
+  metrics_row: 'Baris Metrik',
+  consent: 'Konfirmasi',
+  whatsapp: 'WhatsApp',
   social_media: 'Media Sosial',
 };
+
+const WHATSAPP_COUNTRY_CODES = [
+  { code: '+62', label: '+62 (Indonesia)' },
+  { code: '+60', label: '+60 (Malaysia)' },
+  { code: '+65', label: '+65 (Singapura)' },
+  { code: '+1', label: '+1 (AS / Kanada)' },
+  { code: '+44', label: '+44 (Inggris)' },
+  { code: '+61', label: '+61 (Australia)' },
+  { code: '+81', label: '+81 (Jepang)' },
+  { code: '+82', label: '+82 (Korea Selatan)' },
+];
 
 const FONT_SIZE_OPTIONS: { value: TextDisplaySize; label: string; title: string }[] = [
   { value: 'xl', label: 'H1', title: 'Heading 1 (H1)' },
@@ -229,43 +250,73 @@ export function QuestionEditorCard({
       type: nextType,
     };
 
-    if (nextType === 'choice') {
-      updated.choiceSettings = question.choiceSettings ?? {
-        allowMultiple: false,
-        options: ['Pilihan 1', 'Pilihan 2'],
-        allowOther: true,
+    delete updated.choiceSettings;
+    delete updated.uploadSettings;
+    delete updated.teamChoiceSettings;
+    delete updated.socialMediaSettings;
+    delete updated.readOnlyTextSettings;
+    delete updated.contentBlockSettings;
+    delete updated.numberSettings;
+    delete updated.dateSettings;
+    delete updated.metricsSettings;
+    delete updated.consentSettings;
+    delete updated.whatsappSettings;
+
+    if (nextType === 'choice' || nextType === 'checkbox' || nextType === 'dropdown') {
+      updated.choiceSettings = {
+        allowMultiple:
+          nextType === 'checkbox'
+            ? true
+            : nextType === 'dropdown'
+              ? false
+              : Boolean(question.choiceSettings?.allowMultiple),
+        options: question.choiceSettings?.options ?? ['Pilihan 1', 'Pilihan 2'],
+        allowOther:
+          question.choiceSettings?.allowOther ?? (nextType === 'choice' ? true : false),
       };
-      delete updated.uploadSettings;
-      delete updated.teamChoiceSettings;
-      delete updated.socialMediaSettings;
-      delete updated.readOnlyTextSettings;
     } else if (nextType === 'upload_file') {
       updated.uploadSettings = question.uploadSettings ?? {
         acceptedTypes: ['any'],
         maxSizeMB: Math.min(5, effectiveMaxUploadMB),
+        allowMultiple: false,
+        maxFiles: 5,
       };
-      delete updated.choiceSettings;
-      delete updated.teamChoiceSettings;
-      delete updated.socialMediaSettings;
-      delete updated.readOnlyTextSettings;
     } else if (nextType === 'choice_team') {
       updated.teamChoiceSettings = question.teamChoiceSettings ?? {
         teams: [],
         allowOther: true,
       };
-      delete updated.choiceSettings;
-      delete updated.uploadSettings;
-      delete updated.socialMediaSettings;
-      delete updated.readOnlyTextSettings;
     } else if (nextType === 'social_media') {
       updated.socialMediaSettings = question.socialMediaSettings ?? {
         platforms: [],
         allowManual: false,
       };
-      delete updated.choiceSettings;
-      delete updated.uploadSettings;
-      delete updated.teamChoiceSettings;
-      delete updated.readOnlyTextSettings;
+    } else if (nextType === 'number') {
+      updated.numberSettings = question.numberSettings ?? {
+        mode: 'number',
+        allowDecimal: false,
+        unit: '',
+      };
+    } else if (nextType === 'date') {
+      updated.dateSettings = question.dateSettings ?? {
+        includeTime: false,
+      };
+    } else if (nextType === 'metrics_row') {
+      updated.metricsSettings = question.metricsSettings ?? {
+        fields: [
+          { id: 'metric_1', label: 'Metrik 1', type: 'number', unit: '', required: false },
+          { id: 'metric_2', label: 'Metrik 2', type: 'currency', required: false },
+        ],
+      };
+    } else if (nextType === 'consent') {
+      updated.consentSettings = question.consentSettings ?? {
+        statement: 'Saya menyatakan bahwa data yang saya kirimkan adalah benar dan sah.',
+        checkboxLabel: 'Saya menyetujui pernyataan di atas',
+      };
+    } else if (nextType === 'whatsapp') {
+      updated.whatsappSettings = question.whatsappSettings ?? {
+        defaultCountryCode: '+62',
+      };
     } else if (nextType === 'read_only_text') {
       updated.readOnlyTextSettings = question.readOnlyTextSettings ?? {
         text: 'Tuliskan informasi atau catatan penting di sini.',
@@ -274,24 +325,20 @@ export function QuestionEditorCard({
         isItalic: false,
         displayStyle: 'paragraph',
       };
-      delete updated.choiceSettings;
-      delete updated.uploadSettings;
-      delete updated.teamChoiceSettings;
-      delete updated.socialMediaSettings;
-    } else {
-      delete updated.choiceSettings;
-      delete updated.uploadSettings;
-      delete updated.teamChoiceSettings;
-      delete updated.socialMediaSettings;
-      delete updated.readOnlyTextSettings;
     }
 
     onChange(updated);
   };
 
   const options = question.choiceSettings?.options ?? ['Pilihan 1'];
-  const allowMultiple = question.choiceSettings?.allowMultiple ?? false;
-  const allowOtherChoice = question.choiceSettings?.allowOther !== false;
+  const allowMultiple =
+    question.type === 'checkbox'
+      ? true
+      : question.type === 'dropdown'
+        ? false
+        : (question.choiceSettings?.allowMultiple ?? false);
+  const allowOtherChoice =
+    question.choiceSettings?.allowOther ?? (question.type === 'choice');
 
   const handleOptionChange = (index: number, value: string) => {
     const nextOptions = [...options];
@@ -333,6 +380,8 @@ export function QuestionEditorCard({
   const acceptedTypes = question.uploadSettings?.acceptedTypes ?? ['any'];
   const maxSizeMB = question.uploadSettings?.maxSizeMB ?? 5;
   const isSensitive = Boolean(question.uploadSettings?.isSensitive);
+  const allowMultipleFiles = Boolean(question.uploadSettings?.allowMultiple);
+  const maxFiles = Math.min(10, Math.max(2, question.uploadSettings?.maxFiles ?? 5));
 
   const handleToggleUploadCategory = (category: UploadFileCategory) => {
     let next: UploadFileCategory[];
@@ -354,6 +403,8 @@ export function QuestionEditorCard({
         acceptedTypes: next,
         maxSizeMB,
         isSensitive,
+        allowMultiple: allowMultipleFiles,
+        maxFiles,
       },
     });
   };
@@ -898,37 +949,53 @@ export function QuestionEditorCard({
           </div>
         )}
 
-        {question.type === 'choice' && (
+        {(question.type === 'choice' ||
+          question.type === 'checkbox' ||
+          question.type === 'dropdown') && (
           <div className="space-y-3">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                disabled={disabled}
-                checked={allowMultiple}
-                onChange={(e) =>
-                  onChange({
-                    ...question,
-                    choiceSettings: {
-                      allowMultiple: e.target.checked,
-                      options,
-                      allowOther: allowOtherChoice,
-                    },
-                  })
-                }
-                className="rounded border-slate-300 text-brand-600 focus:ring-brand-600"
-              />
-              Izinkan pilih lebih dari satu
-            </label>
+            {question.type === 'choice' && (
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={allowMultiple}
+                  onChange={(e) =>
+                    onChange({
+                      ...question,
+                      choiceSettings: {
+                        allowMultiple: e.target.checked,
+                        options,
+                        allowOther: allowOtherChoice,
+                      },
+                    })
+                  }
+                  className="rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                />
+                Izinkan pilih lebih dari satu
+              </label>
+            )}
+
+            {question.type === 'dropdown' && (
+              <p className="text-xs text-slate-500">
+                Opsi di bawah akan ditampilkan sebagai menu dropdown pilihan tunggal yang ringkas.
+              </p>
+            )}
 
             <div className="space-y-2">
               {options.map((opt, idx) => (
                 <div key={idx} className="flex items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={`w-3.5 h-3.5 border border-slate-300 shrink-0 ${
-                      allowMultiple ? 'rounded-xs' : 'rounded-full'
-                    }`}
-                  />
+                  {question.type === 'dropdown' ? (
+                    <span className="w-5 text-[11px] font-mono tabular-nums text-slate-400 shrink-0 text-right">
+                      {idx + 1}.
+                    </span>
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className={`w-3.5 h-3.5 border border-slate-300 shrink-0 ${
+                        allowMultiple ? 'rounded-xs' : 'rounded-full'
+                      }`}
+                    />
+                  )}
                   <input
                     type="text"
                     disabled={disabled}
@@ -987,6 +1054,427 @@ export function QuestionEditorCard({
             </div>
           </div>
         )}
+
+        {question.type === 'number' && (() => {
+          const numSettings = question.numberSettings ?? {
+            mode: 'number' as NumberMode,
+            allowDecimal: false,
+            unit: '',
+          };
+          const isCurrency = numSettings.mode === 'currency';
+          return (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-slate-700">
+                  Mode Input Angka
+                </span>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                  {(
+                    [
+                      { value: 'number', label: 'Angka Biasa' },
+                      { value: 'currency', label: 'Nominal Uang (Rp)' },
+                    ] as const
+                  ).map((modeOpt) => {
+                    const active = numSettings.mode === modeOpt.value;
+                    return (
+                      <button
+                        key={modeOpt.value}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() =>
+                          onChange({
+                            ...question,
+                            numberSettings: {
+                              ...numSettings,
+                              mode: modeOpt.value,
+                            },
+                          })
+                        }
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer disabled:opacity-60 ${
+                          active
+                            ? 'bg-brand-600 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {modeOpt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Nilai Minimal (Opsional)
+                  </label>
+                  <input
+                    type="number"
+                    disabled={disabled}
+                    value={numSettings.min ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      onChange({
+                        ...question,
+                        numberSettings: {
+                          ...numSettings,
+                          min: raw === '' ? undefined : Number(raw),
+                        },
+                      });
+                    }}
+                    placeholder="Contoh: 0"
+                    className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Nilai Maksimal (Opsional)
+                  </label>
+                  <input
+                    type="number"
+                    disabled={disabled}
+                    value={numSettings.max ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      onChange({
+                        ...question,
+                        numberSettings: {
+                          ...numSettings,
+                          max: raw === '' ? undefined : Number(raw),
+                        },
+                      });
+                    }}
+                    placeholder="Contoh: 1000000"
+                    className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
+                  />
+                </div>
+                {!isCurrency && (
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Satuan (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      disabled={disabled}
+                      maxLength={20}
+                      value={numSettings.unit ?? ''}
+                      onChange={(e) =>
+                        onChange({
+                          ...question,
+                          numberSettings: {
+                            ...numSettings,
+                            unit: e.target.value.slice(0, 20),
+                          },
+                        })
+                      }
+                      placeholder="Contoh: pcs, kg, jam"
+                      className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={Boolean(numSettings.allowDecimal)}
+                  onChange={(e) =>
+                    onChange({
+                      ...question,
+                      numberSettings: {
+                        ...numSettings,
+                        allowDecimal: e.target.checked,
+                      },
+                    })
+                  }
+                  className="rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                />
+                Izinkan angka desimal (contoh: 12.5)
+              </label>
+            </div>
+          );
+        })()}
+
+        {question.type === 'date' && (() => {
+          const includeTime = Boolean(question.dateSettings?.includeTime);
+          return (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-slate-600">
+                  {includeTime
+                    ? 'Pengisi memilih tanggal beserta jam (YYYY-MM-DD HH:mm).'
+                    : 'Pengisi memilih tanggal (YYYY-MM-DD).'}
+                </span>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={disabled}
+                    checked={includeTime}
+                    onChange={(e) =>
+                      onChange({
+                        ...question,
+                        dateSettings: {
+                          includeTime: e.target.checked,
+                        },
+                      })
+                    }
+                    className="rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                  />
+                  Sertakan pilihan jam
+                </label>
+              </div>
+            </div>
+          );
+        })()}
+
+        {question.type === 'metrics_row' && (() => {
+          const fields: MetricsRowField[] =
+            question.metricsSettings?.fields && question.metricsSettings.fields.length > 0
+              ? question.metricsSettings.fields
+              : [{ id: 'metric_1', label: 'Metrik 1', type: 'number', unit: '', required: false }];
+
+          const updateField = (idx: number, patch: Partial<MetricsRowField>) => {
+            const nextFields = fields.map((f, i) => (i === idx ? { ...f, ...patch } : f));
+            onChange({
+              ...question,
+              metricsSettings: { fields: nextFields },
+            });
+          };
+
+          const handleAddMetricColumn = () => {
+            if (fields.length >= 6) return;
+            const usedIds = new Set(fields.map((f) => f.id));
+            let suffix = fields.length + 1;
+            while (usedIds.has(`metric_${suffix}`)) suffix += 1;
+            onChange({
+              ...question,
+              metricsSettings: {
+                fields: [
+                  ...fields,
+                  {
+                    id: `metric_${suffix}`,
+                    label: `Metrik ${suffix}`,
+                    type: 'number',
+                    unit: '',
+                    required: false,
+                  },
+                ],
+              },
+            });
+          };
+
+          const handleRemoveMetricColumn = (idx: number) => {
+            if (fields.length <= 1) return;
+            onChange({
+              ...question,
+              metricsSettings: {
+                fields: fields.filter((_, i) => i !== idx),
+              },
+            });
+          };
+
+          return (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium text-slate-700">
+                  Kolom Baris Metrik (1 Baris Tetap)
+                </p>
+                <span className="text-xs text-slate-500 font-mono tabular-nums">
+                  {fields.length}/6 kolom
+                </span>
+              </div>
+
+              <div className="space-y-2">
+                {fields.map((field, idx) => (
+                  <div
+                    key={field.id}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white border border-slate-200 rounded-lg p-2.5"
+                  >
+                    <div className="sm:col-span-4">
+                      <input
+                        type="text"
+                        disabled={disabled}
+                        maxLength={60}
+                        value={field.label}
+                        onChange={(e) =>
+                          updateField(idx, { label: e.target.value.slice(0, 60) })
+                        }
+                        placeholder={`Nama Kolom ${idx + 1}`}
+                        aria-label={`Nama kolom metrik ${idx + 1}`}
+                        className="w-full px-2.5 py-1.5 text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <select
+                        disabled={disabled}
+                        value={field.type}
+                        onChange={(e) =>
+                          updateField(idx, {
+                            type: e.target.value as MetricsFieldType,
+                            ...(e.target.value === 'currency' ? { unit: undefined } : {}),
+                          })
+                        }
+                        aria-label={`Tipe kolom metrik ${idx + 1}`}
+                        className="w-full px-2.5 py-1.5 text-xs text-slate-700 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-brand-600"
+                      >
+                        <option value="number">Angka</option>
+                        <option value="currency">Nominal (Rp)</option>
+                        <option value="text">Teks</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      {field.type !== 'currency' ? (
+                        <input
+                          type="text"
+                          disabled={disabled}
+                          maxLength={20}
+                          value={field.unit ?? ''}
+                          onChange={(e) =>
+                            updateField(idx, { unit: e.target.value.slice(0, 20) })
+                          }
+                          placeholder="Satuan"
+                          aria-label={`Satuan kolom metrik ${idx + 1}`}
+                          className="w-full px-2.5 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-brand-600"
+                        />
+                      ) : (
+                        <span className="block px-2 text-[11px] font-mono text-slate-400">
+                          Rp
+                        </span>
+                      )}
+                    </div>
+                    <div className="sm:col-span-3 flex items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          disabled={disabled}
+                          checked={Boolean(field.required)}
+                          onChange={(e) => updateField(idx, { required: e.target.checked })}
+                          className="rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                        />
+                        Wajib
+                      </label>
+                      {!disabled && fields.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMetricColumn(idx)}
+                          aria-label={`Hapus kolom ${idx + 1}`}
+                          className="p-1 text-slate-400 hover:text-red-600 rounded transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {!disabled && fields.length < 6 && (
+                <button
+                  type="button"
+                  onClick={handleAddMetricColumn}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Tambah Kolom Metrik
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
+        {question.type === 'consent' && (() => {
+          const consent = question.consentSettings ?? {
+            statement: 'Saya menyatakan bahwa data yang saya kirimkan adalah benar dan sah.',
+            checkboxLabel: 'Saya menyetujui pernyataan di atas',
+          };
+          return (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Teks Pernyataan Konfirmasi
+                </label>
+                <textarea
+                  rows={2}
+                  disabled={disabled}
+                  maxLength={1000}
+                  value={consent.statement}
+                  onChange={(e) =>
+                    onChange({
+                      ...question,
+                      consentSettings: {
+                        ...consent,
+                        statement: e.target.value.slice(0, 1000),
+                      },
+                    })
+                  }
+                  placeholder="Tuliskan pernyataan persetujuan atau komitmen di sini..."
+                  className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 resize-y"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                  Label Kotak Centang
+                </label>
+                <input
+                  type="text"
+                  disabled={disabled}
+                  maxLength={150}
+                  value={consent.checkboxLabel}
+                  onChange={(e) =>
+                    onChange({
+                      ...question,
+                      consentSettings: {
+                        ...consent,
+                        checkboxLabel: e.target.value.slice(0, 150),
+                      },
+                    })
+                  }
+                  placeholder="Saya menyetujui pernyataan di atas"
+                  className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                />
+              </div>
+            </div>
+          );
+        })()}
+
+        {question.type === 'whatsapp' && (() => {
+          const defaultCode = question.whatsappSettings?.defaultCountryCode || '+62';
+          return (
+            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-medium text-slate-700">
+                  Nomor WhatsApp Otomatis Terformat
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Input awalan 08... otomatis dinormalisasi ke kode negara pilihan dan menampilkan tautan chat di Live Sheet.
+                </p>
+              </div>
+              <div className="shrink-0">
+                <select
+                  disabled={disabled}
+                  value={defaultCode}
+                  onChange={(e) =>
+                    onChange({
+                      ...question,
+                      whatsappSettings: {
+                        defaultCountryCode: e.target.value,
+                      },
+                    })
+                  }
+                  aria-label="Kode negara default WhatsApp"
+                  className="px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                >
+                  {WHATSAPP_COUNTRY_CODES.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          );
+        })()}
 
         {question.type === 'choice_team' && (
           <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
@@ -1182,7 +1670,7 @@ export function QuestionEditorCard({
                 htmlFor={`max-size-${question.id}`}
                 className="block text-xs font-medium text-slate-700 mb-2"
               >
-                Batas Ukuran Maksimal
+                Batas Ukuran Maksimal (Per File)
               </label>
               <select
                 id={`max-size-${question.id}`}
@@ -1196,6 +1684,8 @@ export function QuestionEditorCard({
                       acceptedTypes,
                       maxSizeMB: Math.min(effectiveMaxUploadMB, chosen),
                       isSensitive,
+                      allowMultiple: allowMultipleFiles,
+                      maxFiles,
                     },
                   });
                 }}
@@ -1216,6 +1706,65 @@ export function QuestionEditorCard({
                   Maks. {effectiveMaxUploadMB} MB untuk paket saat ini.
                 </p>
               )}
+
+              <div className="mt-3 pt-3 border-t border-slate-200/80 space-y-2">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    disabled={disabled}
+                    checked={allowMultipleFiles}
+                    onChange={(e) =>
+                      onChange({
+                        ...question,
+                        uploadSettings: {
+                          acceptedTypes,
+                          maxSizeMB,
+                          isSensitive,
+                          allowMultiple: e.target.checked,
+                          maxFiles,
+                        },
+                      })
+                    }
+                    className="rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                  />
+                  Izinkan unggah beberapa file sekaligus
+                </label>
+
+                {allowMultipleFiles && (
+                  <div className="flex items-center gap-2 pl-5">
+                    <label
+                      htmlFor={`max-files-${question.id}`}
+                      className="text-[11px] text-slate-600"
+                    >
+                      Maksimal file:
+                    </label>
+                    <select
+                      id={`max-files-${question.id}`}
+                      disabled={disabled}
+                      value={maxFiles}
+                      onChange={(e) =>
+                        onChange({
+                          ...question,
+                          uploadSettings: {
+                            acceptedTypes,
+                            maxSizeMB,
+                            isSensitive,
+                            allowMultiple: true,
+                            maxFiles: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="px-2.5 py-1 text-xs text-slate-800 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
+                    >
+                      {[2, 3, 4, 5, 6, 8, 10].map((count) => (
+                        <option key={count} value={count}>
+                          {count} file
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="sm:col-span-2 pt-3 border-t border-slate-200 space-y-2">
@@ -1231,6 +1780,8 @@ export function QuestionEditorCard({
                         acceptedTypes,
                         maxSizeMB,
                         isSensitive: e.target.checked,
+                        allowMultiple: allowMultipleFiles,
+                        maxFiles,
                       },
                     })
                   }

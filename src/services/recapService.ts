@@ -23,6 +23,13 @@ import {
   APPROVAL_STATUS_META,
   normalizeApprovalStatus,
 } from '@/src/utils/approvement';
+import {
+  formatMetricsRowAsText,
+  isConsentAnswer,
+  isMetricsRowAnswer,
+  isSocialMediaAnswer,
+  isUploadedFileAnswerArray,
+} from '@/src/utils/formFieldUtils';
 
 export async function getUserForms(_ownerId: string): Promise<FormSummary[]> {
   const res = await apiFetch<{ forms: FormSummary[] }>('/api/forms/mine');
@@ -362,6 +369,11 @@ export function buildMultiFormSummary(
     ) {
       addEntry('', true);
       totalMatches += 1;
+    } else if (isUploadedFileAnswerArray(val)) {
+      for (const fileItem of val) {
+        addEntry(fileItem.fileName || 'File terlampir');
+        totalMatches += 1;
+      }
     } else if (Array.isArray(val)) {
       let added = 0;
       for (const item of val) {
@@ -376,6 +388,27 @@ export function buildMultiFormSummary(
         addEntry('', true);
         totalMatches += 1;
       }
+    } else if (isMetricsRowAnswer(val)) {
+      const text = formatMetricsRowAsText(val).trim();
+      if (!text) {
+        addEntry('', true);
+      } else {
+        addEntry(text);
+      }
+      totalMatches += 1;
+    } else if (isConsentAnswer(val)) {
+      addEntry(val.agreed ? 'Disetujui' : 'Tidak dicentang');
+      totalMatches += 1;
+    } else if (isSocialMediaAnswer(val)) {
+      const text = Object.values(val)
+        .map((item) => `${item.platform}: @${item.username}`)
+        .join(', ');
+      if (!text.trim()) {
+        addEntry('', true);
+      } else {
+        addEntry(text);
+      }
+      totalMatches += 1;
     } else if (typeof val === 'object' && val !== null) {
       const obj = val as Record<string, unknown>;
       if ('teamName' in obj) {
@@ -590,11 +623,21 @@ function resolveSubmissionFeeFromGroups(
     const candidateKeys: string[] = [];
     if (val === undefined || val === null || val === '') {
       candidateKeys.push('__empty__');
+    } else if (isUploadedFileAnswerArray(val)) {
+      for (const fileItem of val) {
+        const key = String(fileItem.fileName || 'File terlampir').trim().toLowerCase();
+        if (key) candidateKeys.push(key);
+      }
     } else if (Array.isArray(val)) {
       for (const item of val) {
         const text = String(item ?? '').trim().toLowerCase();
         if (text) candidateKeys.push(text);
       }
+    } else if (isMetricsRowAnswer(val)) {
+      const text = formatMetricsRowAsText(val).trim().toLowerCase();
+      candidateKeys.push(text || '__empty__');
+    } else if (isConsentAnswer(val)) {
+      candidateKeys.push(val.agreed ? 'disetujui' : 'tidak dicentang');
     } else if (typeof val === 'object' && val !== null) {
       const obj = val as Record<string, unknown>;
       if ('teamName' in obj) {

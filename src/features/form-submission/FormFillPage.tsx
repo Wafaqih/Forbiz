@@ -55,9 +55,21 @@ import {
   updateSubmissionTarget,
   type MyFormTargetState,
 } from '@/src/services/submissionTargetService';
+import {
+  formatCurrencyIDR,
+  formatWhatsAppDisplay,
+  isConsentAnswer,
+  isMetricsRowAnswer,
+  isUploadedFileAnswerArray,
+  isValidWhatsAppNumber,
+  normalizeWhatsAppNumber,
+  parseNumericValue,
+} from '@/src/utils/formFieldUtils';
 import type {
+  ConsentAnswer,
   FormQuestion,
   FormSummary,
+  MetricsRowAnswer,
   QuestionAnswerValue,
   SubmissionRecord,
   SubmissionTargetRecord,
@@ -148,6 +160,10 @@ export function FormFillPage() {
   const [pendingFiles, setPendingFiles] = useState<Record<string, File>>({});
   const [existingFileAnswers, setExistingFileAnswers] = useState<
     Record<string, UploadedFileAnswer>
+  >({});
+  const [pendingMultiFiles, setPendingMultiFiles] = useState<Record<string, File[]>>({});
+  const [existingMultiFileAnswers, setExistingMultiFileAnswers] = useState<
+    Record<string, UploadedFileAnswer[]>
   >({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -399,14 +415,25 @@ export function FormFillPage() {
     const nextManualModes: Record<string, Record<string, boolean>> = {};
     const nextManualInputs: Record<string, Record<string, string>> = {};
     const nextExistingFiles: Record<string, UploadedFileAnswer> = {};
+    const nextExistingMultiFiles: Record<string, UploadedFileAnswer[]> = {};
 
     for (const q of questions) {
       const raw = revisionTarget.answers?.[q.id];
       if (raw === undefined || raw === null) continue;
 
       if (q.type === 'upload_file') {
-        if (isUploadedFileAnswer(raw)) {
-          nextExistingFiles[q.id] = raw;
+        if (q.uploadSettings?.allowMultiple) {
+          if (isUploadedFileAnswerArray(raw)) {
+            nextExistingMultiFiles[q.id] = raw;
+          } else if (isUploadedFileAnswer(raw)) {
+            nextExistingMultiFiles[q.id] = [raw];
+          }
+        } else {
+          if (isUploadedFileAnswer(raw)) {
+            nextExistingFiles[q.id] = raw;
+          } else if (isUploadedFileAnswerArray(raw) && raw.length > 0) {
+            nextExistingFiles[q.id] = raw[0];
+          }
         }
       } else if (q.type === 'choice_team') {
         if (isTeamChoiceAnswer(raw)) {
@@ -427,10 +454,16 @@ export function FormFillPage() {
         } else if (typeof raw === 'string') {
           nextAnswers[q.id] = raw;
         }
-      } else if (q.type === 'choice' && q.choiceSettings) {
+      } else if (
+        (q.type === 'choice' || q.type === 'checkbox' || q.type === 'dropdown') &&
+        q.choiceSettings
+      ) {
         const opts = new Set(q.choiceSettings.options ?? []);
         const allowOther = q.choiceSettings.allowOther !== false;
-        if (q.choiceSettings.allowMultiple && Array.isArray(raw)) {
+        if (
+          (q.type === 'checkbox' || (q.type === 'choice' && q.choiceSettings.allowMultiple)) &&
+          Array.isArray(raw)
+        ) {
           const selected: string[] = [];
           for (const item of raw) {
             const str = String(item);
@@ -449,6 +482,20 @@ export function FormFillPage() {
             nextAnswers[q.id] = '__other__';
             nextOtherChoices[q.id] = raw;
           }
+        }
+      } else if (q.type === 'number') {
+        if (typeof raw === 'number' && Number.isFinite(raw)) {
+          nextAnswers[q.id] = String(raw);
+        } else if (typeof raw === 'string') {
+          nextAnswers[q.id] = raw;
+        }
+      } else if (q.type === 'metrics_row') {
+        if (isMetricsRowAnswer(raw)) {
+          nextAnswers[q.id] = raw;
+        }
+      } else if (q.type === 'consent') {
+        if (isConsentAnswer(raw)) {
+          nextAnswers[q.id] = raw;
         }
       } else if (q.type === 'social_media') {
         if (isSocialMediaAnswer(raw)) {
@@ -480,7 +527,9 @@ export function FormFillPage() {
     setManualSocialModes(nextManualModes);
     setManualSocialInputs(nextManualInputs);
     setExistingFileAnswers(nextExistingFiles);
+    setExistingMultiFileAnswers(nextExistingMultiFiles);
     setPendingFiles({});
+    setPendingMultiFiles({});
     setFieldErrors({});
     setSubmitError(null);
   }, [questions, revisionTarget]);
@@ -566,6 +615,79 @@ export function FormFillPage() {
     });
   };
 
+  const handleMultiFilesAdd = (question: FormQuestion, fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const maxFiles = Math.min(10, Math.max(2, question.uploadSettings?.maxFiles ?? 5));
+    const currentExistingCount = existingMultiFileAnswers[question.id]?.length ?? 0;
+    const currentPending = pendingMultiFiles[question.id] ?? [];
+    const remainingSlots = maxFiles - currentExistingCount - currentPending.length;
+
+    if (remainingSlots <= 0) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        [question.id]: `Maksimal ${maxFiles} file sudah tercapai.`,
+      }));
+      return;
+    }
+
+    const incoming = Array.from(fileList);
+    const validToAdd: File[] = [];
+    for (const file of incoming) {
+      if (validToAdd.length >= remainingSlots) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          [question.id]: `Maksimal ${maxFiles} file yang dapat diunggah.`,
+        }));
+        break;
+      }
+      const check = validateFileAgainstSettings(file, question.uploadSettings);
+      if (!check.valid) {
+        setFieldErrors((prev) => ({
+          ...prev,
+          [question.id]: `${file.name}: ${check.error ?? 'File tidak valid.'}`,
+        }));
+        return;
+      }
+      validToAdd.push(file);
+    }
+
+    if (validToAdd.length > 0) {
+      clearFieldError(question.id);
+      setPendingMultiFiles((prev) => ({
+        ...prev,
+        [question.id]: [...(prev[question.id] ?? []), ...validToAdd],
+      }));
+    }
+  };
+
+  const handleRemoveMultiPendingFile = (questionId: string, index: number) => {
+    clearFieldError(questionId);
+    setPendingMultiFiles((prev) => {
+      const current = prev[questionId] ?? [];
+      const nextList = current.filter((_, i) => i !== index);
+      if (nextList.length === 0) {
+        const next = { ...prev };
+        delete next[questionId];
+        return next;
+      }
+      return { ...prev, [questionId]: nextList };
+    });
+  };
+
+  const handleRemoveMultiExistingFile = (questionId: string, index: number) => {
+    clearFieldError(questionId);
+    setExistingMultiFileAnswers((prev) => {
+      const current = prev[questionId] ?? [];
+      const nextList = current.filter((_, i) => i !== index);
+      if (nextList.length === 0) {
+        const next = { ...prev };
+        delete next[questionId];
+        return next;
+      }
+      return { ...prev, [questionId]: nextList };
+    });
+  };
+
   const handleResetForNewSubmission = () => {
     setAnswers({});
     setOtherChoiceInputs({});
@@ -580,6 +702,8 @@ export function FormFillPage() {
     setQuickSocialError(null);
     setPendingFiles({});
     setExistingFileAnswers({});
+    setPendingMultiFiles({});
+    setExistingMultiFileAnswers({});
     setFieldErrors({});
     setSubmitError(null);
     setSubmittedId(null);
@@ -926,10 +1050,12 @@ export function FormFillPage() {
         continue;
       }
 
-      if (q.type === 'choice') {
+      if (q.type === 'choice' || q.type === 'checkbox' || q.type === 'dropdown') {
         const val = answers[q.id];
-        if (q.choiceSettings?.allowMultiple) {
-          const list = Array.isArray(val) ? val : [];
+        if (q.type === 'checkbox' || (q.type === 'choice' && q.choiceSettings?.allowMultiple)) {
+          const list = Array.isArray(val)
+            ? val.filter((item): item is string => typeof item === 'string')
+            : [];
           if (list.includes('__other__') && !(otherChoiceInputs[q.id] ?? '').trim()) {
             nextErrors[q.id] = 'Masukkan pilihan lainnya.';
           } else if (q.required && list.length === 0) {
@@ -941,6 +1067,97 @@ export function FormFillPage() {
           }
         } else if (q.required && (typeof val !== 'string' || val.trim().length === 0)) {
           nextErrors[q.id] = 'Pertanyaan ini wajib dipilih.';
+        }
+        continue;
+      }
+
+      if (q.type === 'number') {
+        const raw = answers[q.id];
+        const str = raw === undefined || raw === null ? '' : String(raw).trim();
+        if (!str) {
+          if (q.required) {
+            nextErrors[q.id] = 'Angka wajib diisi.';
+          }
+          continue;
+        }
+        const parsed = parseNumericValue(str);
+        if (parsed === null) {
+          nextErrors[q.id] = 'Masukkan angka yang valid.';
+        } else if (!q.numberSettings?.allowDecimal && !Number.isInteger(parsed)) {
+          nextErrors[q.id] = 'Masukkan bilangan bulat tanpa desimal.';
+        } else if (typeof q.numberSettings?.min === 'number' && parsed < q.numberSettings.min) {
+          nextErrors[q.id] =
+            q.numberSettings.mode === 'currency'
+              ? `Minimal ${formatCurrencyIDR(q.numberSettings.min)}.`
+              : `Nilai minimal adalah ${q.numberSettings.min}.`;
+        } else if (typeof q.numberSettings?.max === 'number' && parsed > q.numberSettings.max) {
+          nextErrors[q.id] =
+            q.numberSettings.mode === 'currency'
+              ? `Maksimal ${formatCurrencyIDR(q.numberSettings.max)}.`
+              : `Nilai maksimal adalah ${q.numberSettings.max}.`;
+        }
+        continue;
+      }
+
+      if (q.type === 'metrics_row') {
+        const fields = q.metricsSettings?.fields ?? [];
+        const metricAns = isMetricsRowAnswer(answers[q.id])
+          ? (answers[q.id] as MetricsRowAnswer).values
+          : {};
+        for (const field of fields) {
+          const rawF = metricAns[field.id];
+          const strF = rawF === undefined || rawF === null ? '' : String(rawF).trim();
+          if ((q.required || field.required) && !strF) {
+            nextErrors[q.id] = `Lengkapi kolom "${field.label}".`;
+            break;
+          }
+          if (strF && (field.type === 'number' || field.type === 'currency')) {
+            if (parseNumericValue(strF) === null) {
+              nextErrors[q.id] = `Kolom "${field.label}" harus berupa angka yang valid.`;
+              break;
+            }
+          }
+        }
+        continue;
+      }
+
+      if (q.type === 'consent') {
+        if (q.required) {
+          const val = answers[q.id];
+          if (!isConsentAnswer(val) || !val.agreed) {
+            nextErrors[q.id] = 'Anda wajib menyetujui pernyataan konfirmasi ini.';
+          }
+        }
+        continue;
+      }
+
+      if (q.type === 'whatsapp') {
+        const rawWa = typeof answers[q.id] === 'string' ? (answers[q.id] as string).trim() : '';
+        if (!rawWa) {
+          if (q.required) {
+            nextErrors[q.id] = 'Nomor WhatsApp wajib diisi.';
+          }
+        } else if (
+          !isValidWhatsAppNumber(rawWa, q.whatsappSettings?.defaultCountryCode ?? '+62')
+        ) {
+          nextErrors[q.id] = 'Masukkan nomor WhatsApp yang valid (9–15 digit).';
+        }
+        continue;
+      }
+
+      if (q.type === 'upload_file') {
+        if (q.uploadSettings?.allowMultiple) {
+          const totalFiles =
+            (pendingMultiFiles[q.id]?.length ?? 0) +
+            (existingMultiFileAnswers[q.id]?.length ?? 0);
+          const maxFiles = Math.min(10, Math.max(2, q.uploadSettings.maxFiles ?? 5));
+          if (q.required && totalFiles === 0) {
+            nextErrors[q.id] = 'Minimal 1 file wajib diunggah.';
+          } else if (totalFiles > maxFiles) {
+            nextErrors[q.id] = `Maksimal ${maxFiles} file yang dapat diunggah.`;
+          }
+        } else if (q.required && !pendingFiles[q.id] && !existingFileAnswers[q.id]) {
+          nextErrors[q.id] = 'File wajib diunggah.';
         }
         continue;
       }
@@ -968,11 +1185,7 @@ export function FormFillPage() {
 
       if (!q.required) continue;
 
-      if (q.type === 'upload_file') {
-        if (!pendingFiles[q.id] && !existingFileAnswers[q.id]) {
-          nextErrors[q.id] = 'File wajib diunggah.';
-        }
-      } else if (q.type === 'choice_team') {
+      if (q.type === 'choice_team') {
         const val = answers[q.id];
         if (typeof val !== 'string' || val.trim().length === 0) {
           nextErrors[q.id] = 'Pilih salah satu tim.';
@@ -1005,6 +1218,8 @@ export function FormFillPage() {
           otherTeamInputs,
           pendingFiles,
           existingFileAnswers,
+          pendingMultiFiles,
+          existingMultiFileAnswers,
         });
         setSubmittedWasRevision(true);
         setRevisionTarget(null);
@@ -1019,6 +1234,7 @@ export function FormFillPage() {
           otherChoiceInputs,
           otherTeamInputs,
           pendingFiles,
+          pendingMultiFiles,
         });
         setSubmittedWasRevision(false);
         setMySubmissionCount((prev) => (prev ?? 0) + 1);
@@ -1822,8 +2038,271 @@ export function FormFillPage() {
                     />
                   )}
 
-                  {q.type === 'choice' && q.choiceSettings && (() => {
-                    const isMultiple = q.choiceSettings.allowMultiple;
+                  {q.type === 'number' && (() => {
+                    const numCfg = q.numberSettings;
+                    const isCurrency = numCfg?.mode === 'currency';
+                    const rawVal =
+                      typeof answers[q.id] === 'string' || typeof answers[q.id] === 'number'
+                        ? String(answers[q.id])
+                        : '';
+                    const parsedPreview = parseNumericValue(rawVal);
+
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-brand-600 focus-within:border-brand-600">
+                          {isCurrency && (
+                            <span className="px-3 py-2.5 text-sm font-mono font-semibold text-slate-600 bg-slate-50 border-r border-slate-200 shrink-0">
+                              Rp
+                            </span>
+                          )}
+                          <input
+                            type="number"
+                            inputMode={numCfg?.allowDecimal ? 'decimal' : 'numeric'}
+                            step={numCfg?.allowDecimal ? 'any' : '1'}
+                            min={numCfg?.min ?? undefined}
+                            max={numCfg?.max ?? undefined}
+                            value={rawVal}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              clearFieldError(q.id);
+                              setAnswers((prev) => ({ ...prev, [q.id]: val }));
+                            }}
+                            placeholder={isCurrency ? '0' : 'Masukkan angka'}
+                            className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-transparent focus:outline-none font-mono tabular-nums"
+                          />
+                          {!isCurrency && numCfg?.unit && (
+                            <span className="px-3 py-2.5 text-xs font-medium text-slate-600 bg-slate-50 border-l border-slate-200 shrink-0">
+                              {numCfg.unit}
+                            </span>
+                          )}
+                        </div>
+                        {isCurrency && parsedPreview !== null && (
+                          <p className="text-xs text-slate-500 font-mono tabular-nums">
+                            {formatCurrencyIDR(parsedPreview)}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {q.type === 'date' && (() => {
+                    const includeTime = Boolean(q.dateSettings?.includeTime);
+                    return (
+                      <input
+                        type={includeTime ? 'datetime-local' : 'date'}
+                        value={
+                          typeof answers[q.id] === 'string'
+                            ? (answers[q.id] as string)
+                            : ''
+                        }
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          clearFieldError(q.id);
+                          setAnswers((prev) => ({ ...prev, [q.id]: val }));
+                        }}
+                        className="w-full sm:w-auto min-w-[220px] px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 font-mono tabular-nums"
+                      />
+                    );
+                  })()}
+
+                  {q.type === 'dropdown' && q.choiceSettings && (() => {
+                    const allowOther = q.choiceSettings.allowOther !== false;
+                    const currentVal =
+                      typeof answers[q.id] === 'string' ? (answers[q.id] as string) : '';
+                    return (
+                      <div className="space-y-2.5">
+                        <select
+                          value={currentVal}
+                          onChange={(e) => {
+                            clearFieldError(q.id);
+                            setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }));
+                          }}
+                          className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600"
+                        >
+                          <option value="">-- Pilih jawaban --</option>
+                          {q.choiceSettings.options.map((opt, idx) => (
+                            <option key={idx} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                          {allowOther && <option value="__other__">Lainnya</option>}
+                        </select>
+                        {allowOther && currentVal === '__other__' && (
+                          <input
+                            type="text"
+                            maxLength={150}
+                            value={otherChoiceInputs[q.id] ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              clearFieldError(q.id);
+                              setOtherChoiceInputs((prev) => ({
+                                ...prev,
+                                [q.id]: val,
+                              }));
+                            }}
+                            placeholder="Masukkan pilihan lainnya..."
+                            className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600"
+                          />
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {q.type === 'metrics_row' && (() => {
+                    const fields = q.metricsSettings?.fields ?? [];
+                    const currentMetric = isMetricsRowAnswer(answers[q.id])
+                      ? (answers[q.id] as MetricsRowAnswer)
+                      : { kind: 'metrics_row' as const, values: {} };
+                    return (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+                        {fields.map((field) => {
+                          const rawVal = currentMetric.values[field.id];
+                          const strVal =
+                            rawVal === undefined || rawVal === null ? '' : String(rawVal);
+                          const isCurrency = field.type === 'currency';
+                          const isNum = field.type === 'number' || isCurrency;
+                          return (
+                            <div key={field.id} className="space-y-1">
+                              <label className="block text-xs font-medium text-slate-700">
+                                {field.label}
+                                {(field.required || q.required) && (
+                                  <span className="text-red-600 ml-0.5">*</span>
+                                )}
+                              </label>
+                              <div className="flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-brand-600 focus-within:border-brand-600">
+                                {isCurrency && (
+                                  <span className="px-2.5 py-2 text-xs font-mono font-semibold text-slate-600 bg-slate-50 border-r border-slate-200 shrink-0">
+                                    Rp
+                                  </span>
+                                )}
+                                <input
+                                  type={isNum ? 'number' : 'text'}
+                                  inputMode={isNum ? 'decimal' : 'text'}
+                                  step={isNum ? 'any' : undefined}
+                                  maxLength={isNum ? undefined : 300}
+                                  value={strVal}
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
+                                    clearFieldError(q.id);
+                                    setAnswers((prev) => {
+                                      const prevRow = isMetricsRowAnswer(prev[q.id])
+                                        ? (prev[q.id] as MetricsRowAnswer)
+                                        : { kind: 'metrics_row' as const, values: {} };
+                                      return {
+                                        ...prev,
+                                        [q.id]: {
+                                          kind: 'metrics_row',
+                                          values: {
+                                            ...prevRow.values,
+                                            [field.id]: nextVal,
+                                          },
+                                        },
+                                      };
+                                    });
+                                  }}
+                                  placeholder={isCurrency ? '0' : isNum ? '0' : 'Isi nilai'}
+                                  className={`w-full px-3 py-2 text-sm text-slate-900 bg-transparent focus:outline-none ${
+                                    isNum ? 'font-mono tabular-nums' : ''
+                                  }`}
+                                />
+                                {!isCurrency && field.unit && (
+                                  <span className="px-2.5 py-2 text-[11px] font-medium text-slate-500 bg-slate-50 border-l border-slate-200 shrink-0">
+                                    {field.unit}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {q.type === 'consent' && (() => {
+                    const consentCfg = q.consentSettings ?? {
+                      statement: '',
+                      checkboxLabel: 'Saya menyetujui pernyataan di atas',
+                    };
+                    const currentConsent = isConsentAnswer(answers[q.id])
+                      ? (answers[q.id] as ConsentAnswer)
+                      : null;
+                    const agreed = Boolean(currentConsent?.agreed);
+                    return (
+                      <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+                        {consentCfg.statement && (
+                          <p className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">
+                            <LinkifiedText text={consentCfg.statement} />
+                          </p>
+                        )}
+                        <label className="flex items-start gap-2.5 text-sm font-medium text-slate-900 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={agreed}
+                            onChange={(e) => {
+                              clearFieldError(q.id);
+                              const checked = e.target.checked;
+                              setAnswers((prev) => ({
+                                ...prev,
+                                [q.id]: checked
+                                  ? {
+                                      kind: 'consent',
+                                      agreed: true,
+                                      agreedAt: new Date().toISOString(),
+                                    }
+                                  : { kind: 'consent', agreed: false },
+                              }));
+                            }}
+                            className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
+                          />
+                          <span>
+                            {consentCfg.checkboxLabel || 'Saya menyetujui pernyataan di atas'}
+                          </span>
+                        </label>
+                      </div>
+                    );
+                  })()}
+
+                  {q.type === 'whatsapp' && (() => {
+                    const defaultCode = q.whatsappSettings?.defaultCountryCode ?? '+62';
+                    const rawVal =
+                      typeof answers[q.id] === 'string' ? (answers[q.id] as string) : '';
+                    const validWa = rawVal.trim()
+                      ? isValidWhatsAppNumber(rawVal, defaultCode)
+                      : false;
+                    const normalizedWa = rawVal.trim()
+                      ? normalizeWhatsAppNumber(rawVal, defaultCode)
+                      : '';
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-brand-600 focus-within:border-brand-600">
+                          <span className="px-3 py-2.5 text-xs font-mono font-semibold text-slate-600 bg-slate-50 border-r border-slate-200 shrink-0">
+                            {defaultCode}
+                          </span>
+                          <input
+                            type="tel"
+                            inputMode="tel"
+                            maxLength={32}
+                            value={rawVal}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              clearFieldError(q.id);
+                              setAnswers((prev) => ({ ...prev, [q.id]: val }));
+                            }}
+                            placeholder="081234567890"
+                            className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-transparent focus:outline-none font-mono tabular-nums"
+                          />
+                        </div>
+                        {validWa && normalizedWa && (
+                          <p className="text-xs text-slate-500 font-mono tabular-nums">
+                            Terformat: {formatWhatsAppDisplay(normalizedWa)}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {(q.type === 'choice' || q.type === 'checkbox') && q.choiceSettings && (() => {
+                    const isMultiple = q.type === 'checkbox' || q.choiceSettings.allowMultiple;
                     const allowOther = q.choiceSettings.allowOther !== false;
                     const otherSelected = isMultiple
                       ? Array.isArray(answers[q.id]) &&
@@ -2292,98 +2771,200 @@ export function FormFillPage() {
                     );
                   })()}
 
-                  {q.type === 'upload_file' && q.uploadSettings && (
-                    <div className="space-y-2">
-                      {q.uploadSettings.isSensitive && (
-                        <div className="flex items-start gap-2 px-3 py-2 bg-amber-50/80 border border-amber-200 rounded-lg text-xs text-amber-900">
-                          <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                          <span>
-                            Sensitif content dienkripsi dan hanya dapat dilihat oleh pemilik formulir.
-                          </span>
-                        </div>
-                      )}
-                      {selectedFile ? (
-                        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-slate-900 truncate">
-                              {selectedFile.name}
-                            </p>
-                            <p className="text-xs text-slate-500 font-mono tabular-nums">
-                              {formatFileSize(selectedFile.size)}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFile(q.id)}
-                            aria-label="Hapus file terpilih"
-                            className="p-1.5 text-slate-500 hover:text-red-600 rounded-lg cursor-pointer shrink-0"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ) : existingFileAnswers[q.id] ? (
-                        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
-                          <div className="min-w-0">
-                            {isSensitiveFileAnswer(existingFileAnswers[q.id]) ? (
-                              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 truncate max-w-full">
-                                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                <span className="truncate">
-                                  Sensitif content tersimpan · {existingFileAnswers[q.id].fileName}
-                                </span>
-                              </span>
-                            ) : (
-                              <a
-                                href={existingFileAnswers[q.id].downloadURL}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 truncate max-w-full"
-                              >
-                                <span className="truncate">
-                                  {existingFileAnswers[q.id].fileName}
-                                </span>
-                                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                              </a>
-                            )}
-                            <p className="text-xs text-slate-500 font-mono tabular-nums">
-                              {formatFileSize(existingFileAnswers[q.id].fileSize)}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveExistingFile(q.id)}
-                            aria-label="Ganti atau hapus file sebelumnya"
-                            className="p-1.5 text-slate-500 hover:text-red-600 rounded-lg cursor-pointer shrink-0"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ) : (
-                        <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border border-dashed border-slate-300 hover:border-brand-400 rounded-lg bg-slate-50 cursor-pointer transition-colors">
-                          <div className="flex items-center gap-3 text-xs text-slate-600">
-                            <FileUp className="w-4 h-4 text-slate-500 shrink-0" />
+                  {q.type === 'upload_file' && q.uploadSettings && (() => {
+                    const isMultiUpload = Boolean(q.uploadSettings.allowMultiple);
+                    const maxFiles = Math.min(10, Math.max(2, q.uploadSettings.maxFiles ?? 5));
+                    const existingMulti = existingMultiFileAnswers[q.id] ?? [];
+                    const pendingMulti = pendingMultiFiles[q.id] ?? [];
+                    const totalMultiCount = existingMulti.length + pendingMulti.length;
+
+                    return (
+                      <div className="space-y-2">
+                        {q.uploadSettings.isSensitive && (
+                          <div className="flex items-start gap-2 px-3 py-2 bg-amber-50/80 border border-amber-200 rounded-lg text-xs text-amber-900">
+                            <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
                             <span>
-                              Pilih file ({q.uploadSettings.acceptedTypes
-                                .map((t) => UPLOAD_CATEGORY_LABELS[t])
-                                .join(', ')}{' '}
-                              · Maks {q.uploadSettings.maxSizeMB} MB)
+                              Sensitif content dienkripsi dan hanya dapat dilihat oleh pemilik formulir.
                             </span>
                           </div>
-                          <span className="text-xs font-medium text-brand-600 shrink-0">
-                            Pilih File
-                          </span>
-                          <input
-                            type="file"
-                            className="hidden"
-                            accept={getAcceptAttribute(q.uploadSettings)}
-                            onChange={(e) => {
-                              handleFileChange(q, e.target.files?.[0] ?? null);
-                              e.target.value = '';
-                            }}
-                          />
-                        </label>
-                      )}
-                    </div>
-                  )}
+                        )}
+
+                        {isMultiUpload ? (
+                          <div className="space-y-2">
+                            {existingMulti.map((fileAns, idx) => (
+                              <div
+                                key={`existing-${idx}-${fileAns.fileName}`}
+                                className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                              >
+                                <div className="min-w-0">
+                                  {isSensitiveFileAnswer(fileAns) ? (
+                                    <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 truncate max-w-full">
+                                      <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                      <span className="truncate">
+                                        Sensitif content tersimpan · {fileAns.fileName}
+                                      </span>
+                                    </span>
+                                  ) : (
+                                    <a
+                                      href={fileAns.downloadURL}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 truncate max-w-full"
+                                    >
+                                      <span className="truncate">{fileAns.fileName}</span>
+                                      <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                    </a>
+                                  )}
+                                  <p className="text-xs text-slate-500 font-mono tabular-nums">
+                                    {formatFileSize(fileAns.fileSize)}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveMultiExistingFile(q.id, idx)}
+                                  aria-label="Hapus file tersimpan"
+                                  className="p-1.5 text-slate-500 hover:text-red-600 rounded-lg cursor-pointer shrink-0"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ))}
+
+                            {pendingMulti.map((file, idx) => (
+                              <div
+                                key={`pending-${idx}-${file.name}`}
+                                className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-sm font-medium text-slate-900 truncate">
+                                    {file.name}
+                                  </p>
+                                  <p className="text-xs text-slate-500 font-mono tabular-nums">
+                                    {formatFileSize(file.size)}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveMultiPendingFile(q.id, idx)}
+                                  aria-label="Hapus file terpilih"
+                                  className="p-1.5 text-slate-500 hover:text-red-600 rounded-lg cursor-pointer shrink-0"
+                                >
+                                  <X className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ))}
+
+                            {totalMultiCount < maxFiles && (
+                              <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border border-dashed border-slate-300 hover:border-brand-400 rounded-lg bg-slate-50 cursor-pointer transition-colors">
+                                <div className="flex items-center gap-3 text-xs text-slate-600">
+                                  <FileUp className="w-4 h-4 text-slate-500 shrink-0" />
+                                  <span>
+                                    Tambah file ({totalMultiCount}/{maxFiles} file ·{' '}
+                                    {q.uploadSettings.acceptedTypes
+                                      .map((t) => UPLOAD_CATEGORY_LABELS[t])
+                                      .join(', ')}{' '}
+                                    · Maks {q.uploadSettings.maxSizeMB} MB/file)
+                                  </span>
+                                </div>
+                                <span className="text-xs font-medium text-brand-600 shrink-0">
+                                  Pilih File
+                                </span>
+                                <input
+                                  type="file"
+                                  multiple
+                                  className="hidden"
+                                  accept={getAcceptAttribute(q.uploadSettings)}
+                                  onChange={(e) => {
+                                    handleMultiFilesAdd(q, e.target.files);
+                                    e.target.value = '';
+                                  }}
+                                />
+                              </label>
+                            )}
+                          </div>
+                        ) : selectedFile ? (
+                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-slate-900 truncate">
+                                {selectedFile.name}
+                              </p>
+                              <p className="text-xs text-slate-500 font-mono tabular-nums">
+                                {formatFileSize(selectedFile.size)}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFile(q.id)}
+                              aria-label="Hapus file terpilih"
+                              className="p-1.5 text-slate-500 hover:text-red-600 rounded-lg cursor-pointer shrink-0"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : existingFileAnswers[q.id] ? (
+                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
+                            <div className="min-w-0">
+                              {isSensitiveFileAnswer(existingFileAnswers[q.id]) ? (
+                                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 truncate max-w-full">
+                                  <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                  <span className="truncate">
+                                    Sensitif content tersimpan · {existingFileAnswers[q.id].fileName}
+                                  </span>
+                                </span>
+                              ) : (
+                                <a
+                                  href={existingFileAnswers[q.id].downloadURL}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 truncate max-w-full"
+                                >
+                                  <span className="truncate">
+                                    {existingFileAnswers[q.id].fileName}
+                                  </span>
+                                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                </a>
+                              )}
+                              <p className="text-xs text-slate-500 font-mono tabular-nums">
+                                {formatFileSize(existingFileAnswers[q.id].fileSize)}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExistingFile(q.id)}
+                              aria-label="Ganti atau hapus file sebelumnya"
+                              className="p-1.5 text-slate-500 hover:text-red-600 rounded-lg cursor-pointer shrink-0"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border border-dashed border-slate-300 hover:border-brand-400 rounded-lg bg-slate-50 cursor-pointer transition-colors">
+                            <div className="flex items-center gap-3 text-xs text-slate-600">
+                              <FileUp className="w-4 h-4 text-slate-500 shrink-0" />
+                              <span>
+                                Pilih file ({q.uploadSettings.acceptedTypes
+                                  .map((t) => UPLOAD_CATEGORY_LABELS[t])
+                                  .join(', ')}{' '}
+                                · Maks {q.uploadSettings.maxSizeMB} MB)
+                              </span>
+                            </div>
+                            <span className="text-xs font-medium text-brand-600 shrink-0">
+                              Pilih File
+                            </span>
+                            <input
+                              type="file"
+                              className="hidden"
+                              accept={getAcceptAttribute(q.uploadSettings)}
+                              onChange={(e) => {
+                                handleFileChange(q, e.target.files?.[0] ?? null);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {errorMsg && (
                     <p role="alert" className="text-xs text-red-600">

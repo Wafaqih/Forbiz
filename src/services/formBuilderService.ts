@@ -2,17 +2,22 @@ import type {
   ApprovementRole,
   BatchGroup,
   ChoiceSettings,
+  ConsentQuestionSettings,
+  ContentBlockSettings,
+  DateQuestionSettings,
   FormQuestion,
   FormSummary,
   FormTemplateQuestionSnapshot,
   FormTemplateSettingsSnapshot,
   FormTemplateSummary,
+  MetricsRowSettings,
+  NumberQuestionSettings,
   QuestionType,
+  ReadOnlyTextSettings,
+  SharedFormRecord,
   TeamChoiceSettings,
   UploadSettings,
-  ReadOnlyTextSettings,
-  ContentBlockSettings,
-  SharedFormRecord,
+  WhatsAppQuestionSettings,
 } from '@/src/types/form';
 import type { SocialMediaQuestionSettings } from '@/src/types/socialMedia';
 import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
@@ -238,6 +243,18 @@ export async function updateFormApprovement(
       approvementEnabled: Boolean(config.approvementEnabled),
       approvementRoles: config.approvementRoles,
     },
+  });
+
+  notifyTopic(`form:${formId}`, 'forms:mine');
+}
+
+export async function updateFormEditAnswers(
+  formId: string,
+  allowEditAnswers: boolean,
+): Promise<void> {
+  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/edit-answers`, {
+    method: 'PATCH',
+    body: { allowEditAnswers: Boolean(allowEditAnswers) },
   });
 
   notifyTopic(`form:${formId}`, 'forms:mine');
@@ -511,6 +528,11 @@ export async function saveFormQuestion(
     socialMediaSettings?: SocialMediaQuestionSettings;
     readOnlyTextSettings?: ReadOnlyTextSettings;
     contentBlockSettings?: ContentBlockSettings;
+    numberSettings?: NumberQuestionSettings;
+    dateSettings?: DateQuestionSettings;
+    metricsSettings?: MetricsRowSettings;
+    consentSettings?: ConsentQuestionSettings;
+    whatsappSettings?: WhatsAppQuestionSettings;
   } = {
     type: question.type,
     title: cleanTitle,
@@ -519,7 +541,11 @@ export async function saveFormQuestion(
     order: Math.max(0, Math.floor(question.order)),
   };
 
-  if (question.type === 'choice') {
+  if (
+    question.type === 'choice' ||
+    question.type === 'checkbox' ||
+    question.type === 'dropdown'
+  ) {
     payload.choiceSettings = question.choiceSettings;
   } else if (question.type === 'upload_file') {
     payload.uploadSettings = question.uploadSettings;
@@ -531,6 +557,16 @@ export async function saveFormQuestion(
     payload.readOnlyTextSettings = question.readOnlyTextSettings;
   } else if (question.type === 'content_block') {
     payload.contentBlockSettings = question.contentBlockSettings;
+  } else if (question.type === 'number') {
+    payload.numberSettings = question.numberSettings;
+  } else if (question.type === 'date') {
+    payload.dateSettings = question.dateSettings;
+  } else if (question.type === 'metrics_row') {
+    payload.metricsSettings = question.metricsSettings;
+  } else if (question.type === 'consent') {
+    payload.consentSettings = question.consentSettings;
+  } else if (question.type === 'whatsapp') {
+    payload.whatsappSettings = question.whatsappSettings;
   }
 
   await apiFetch<{ ok: true }>(

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -20,6 +20,7 @@ import {
   Trash2,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import {
@@ -65,6 +66,7 @@ import type { UserProfile } from '@/src/types/user';
 import { formatIndonesianDateTime } from '@/src/utils/date';
 import { exportRecapToPdf } from '@/src/utils/recapPdfExport';
 import { exportRecapToSpreadsheet } from '@/src/utils/recapSpreadsheetExport';
+import { useModalFocusTrap } from '@/src/utils/useModalFocusTrap';
 
 const SUMMARY_GROUP_OPTIONS = [
   { value: '__formTitle__', label: 'Formulir' },
@@ -257,22 +259,27 @@ function RecapSummarySection({
   const isAnyExporting = exportingPdf || exportingXlsx || exportingCsv;
 
   return (
-    <section className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xs">
-      <div className="p-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="text-base font-semibold text-slate-900 mr-1">Ringkasan</h2>
+    <section className="fb-finance-surface border border-slate-200/80 rounded-3xl overflow-hidden">
+      <div className="p-5 sm:p-6 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="w-9 h-9 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4" />
+            </span>
+            <h2 className="text-base font-semibold text-slate-900">Ringkasan</h2>
+          </div>
 
           <div className="relative">
             <button
               type="button"
               disabled={isAnyExporting}
               onClick={() => setExportDropdownOpen(!exportDropdownOpen)}
-              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="min-h-10 sm:min-h-9 px-3.5 py-1.5 text-xs font-semibold rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               {isAnyExporting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <FileDown className="w-3.5 h-3.5" />
+                <FileDown className="w-3.5 h-3.5 text-brand-600" />
               )}
               <span>Export Rekap</span>
               <ChevronDown className="w-3.5 h-3.5 text-slate-500 ml-0.5" />
@@ -285,11 +292,11 @@ function RecapSummarySection({
                   onClick={() => setExportDropdownOpen(false)}
                   aria-hidden="true"
                 />
-                <div className="absolute left-0 mt-1.5 w-48 bg-white rounded-xl shadow-lg border border-slate-200 py-1.5 z-30 text-xs text-slate-700">
+                <div className="absolute left-0 mt-1.5 w-48 bg-white rounded-2xl shadow-lg border border-slate-200 py-1.5 z-30 text-xs text-slate-700 fb-modal-panel">
                   <button
                     type="button"
                     onClick={() => void handleExportPdf()}
-                    className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
+                    className="w-full text-left px-3.5 py-2.5 sm:py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
                   >
                     <FileDown className="w-4 h-4 text-rose-600" />
                     <span>Export ke PDF (.pdf)</span>
@@ -297,7 +304,7 @@ function RecapSummarySection({
                   <button
                     type="button"
                     onClick={handleExportXlsx}
-                    className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
+                    className="w-full text-left px-3.5 py-2.5 sm:py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
                   >
                     <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
                     <span>Export ke Excel (.xlsx)</span>
@@ -305,7 +312,7 @@ function RecapSummarySection({
                   <button
                     type="button"
                     onClick={handleExportCsv}
-                    className="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
+                    className="w-full text-left px-3.5 py-2.5 sm:py-2 hover:bg-slate-50 flex items-center gap-2.5 cursor-pointer font-medium text-slate-800"
                   >
                     <FileText className="w-4 h-4 text-blue-600" />
                     <span>Export ke CSV (.csv)</span>
@@ -319,6 +326,7 @@ function RecapSummarySection({
         <RecapGroupFilterControls
           activeGroupBy={activeGroupBy}
           hasApprovement={hasApprovement}
+          showTabLabels
           onChangeGroupBy={(next) => setGroupBy(next)}
           filterState={filterState}
           onChangeFilterState={setFilterState}
@@ -333,53 +341,92 @@ function RecapSummarySection({
       {summaryError && (
         <div
           role="alert"
-          className="mx-4 mt-3 flex items-center gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700"
+          className="mx-5 mt-4 flex items-center gap-2.5 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700"
         >
           <AlertCircle className="w-4 h-4 shrink-0" />
           <span>{summaryError}</span>
         </div>
       )}
 
-      <div className="max-h-[32rem] overflow-y-auto">
+      <div className="md:max-h-[32rem] md:overflow-y-auto">
         {summary.rows.length === 0 ? (
-          <p className="py-10 text-center text-sm text-slate-500">
+          <p className="py-12 text-center text-sm text-slate-500">
             Tidak ada data yang cocok dengan filter yang dipilih.
           </p>
         ) : (
-          <table className="w-full text-left border-collapse">
-            <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
-              <tr className="text-xs font-medium text-slate-600">
-                <th className="py-3 px-4">{activeLabel}</th>
-                <th className="py-3 px-4 text-right whitespace-nowrap w-28">Total</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-sm">
-              {summary.rows.map((row) => (
-                <tr key={row.key} className="hover:bg-slate-50 transition-colors">
-                  <td
-                    className={`py-2.5 px-4 ${
-                      row.isEmpty ? 'text-slate-400' : 'text-slate-800'
-                    }`}
+          <>
+            {/* Mobile Cards View (< md) */}
+            <div className="md:hidden">
+              <div className="divide-y divide-slate-100">
+                {summary.rows.map((row) => (
+                  <div
+                    key={row.key}
+                    className="p-4 flex items-center justify-between gap-3"
                   >
-                    <span>{row.label}</span>
+                    <span
+                      className={`text-sm font-medium truncate ${
+                        row.isEmpty ? 'text-slate-400' : 'text-slate-800'
+                      }`}
+                    >
+                      {row.label}
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-sm text-slate-900 shrink-0">
+                      {row.count}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="p-4 bg-slate-50/80 border-t border-slate-200 flex items-center justify-between gap-3 text-xs">
+                <span className="font-semibold text-slate-700 tabular-nums">
+                  Total ({summary.rows.length} kelompok)
+                </span>
+                <span className="font-mono tabular-nums font-bold text-sm text-slate-900">
+                  {summary.totalMatches}
+                </span>
+              </div>
+            </div>
+
+            {/* Desktop Table View (>= md) */}
+            <table className="hidden md:table w-full text-left border-collapse">
+              <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
+                <tr className="text-xs font-medium text-slate-600">
+                  <th className="py-3 px-5">{activeLabel}</th>
+                  <th className="py-3 px-5 text-right whitespace-nowrap w-32">
+                    Total
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {summary.rows.map((row) => (
+                  <tr
+                    key={row.key}
+                    className="hover:bg-slate-50/70 transition-colors"
+                  >
+                    <td
+                      className={`py-3 px-5 ${
+                        row.isEmpty ? 'text-slate-400' : 'text-slate-800'
+                      }`}
+                    >
+                      <span>{row.label}</span>
+                    </td>
+                    <td className="py-3 px-5 text-right font-mono tabular-nums font-medium text-slate-900">
+                      {row.count}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="bg-slate-50/80 border-t border-slate-200 text-sm">
+                <tr>
+                  <td className="py-3 px-5 font-medium text-slate-700">
+                    Total ({summary.rows.length} kelompok)
                   </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums font-medium text-slate-900">
-                    {row.count}
+                  <td className="py-3 px-5 text-right font-mono tabular-nums font-semibold text-slate-900">
+                    {summary.totalMatches}
                   </td>
                 </tr>
-              ))}
-            </tbody>
-            <tfoot className="bg-slate-50 border-t border-slate-200 text-sm">
-              <tr>
-                <td className="py-2.5 px-4 font-medium text-slate-700">
-                  Total ({summary.rows.length} kelompok)
-                </td>
-                <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
-                  {summary.totalMatches}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+              </tfoot>
+            </table>
+          </>
         )}
       </div>
     </section>
@@ -441,6 +488,12 @@ export function RecapPage() {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const savingTitleRef = useRef(false);
   const titleEditCancelledRef = useRef(false);
+  const createModalRef = useRef<HTMLDivElement>(null);
+  const createModalTitleId = useId();
+
+  useModalFocusTrap(createModalOpen, createModalRef, () => {
+    if (!creating) setCreateModalOpen(false);
+  });
 
   const maxFormsPerRecap = Math.max(1, entitlement.limits.maxFormsPerRecap || 15);
 
@@ -1098,451 +1151,613 @@ export function RecapPage() {
     );
 
     return (
-      <div className="space-y-6">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSelection(null);
-                setConfirmDeleteId(null);
-              }}
-              aria-label="Kembali ke daftar rekap"
-              className="p-2 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
-            <div className="min-w-0">
-              {!isRecipient && editingTitle ? (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void handleSaveTitle();
-                  }}
-                  className="flex items-center gap-2 min-w-0"
-                >
-                  <input
-                    ref={titleInputRef}
-                    type="text"
-                    value={titleDraft}
-                    onChange={(e) => setTitleDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        e.preventDefault();
-                        handleCancelEditTitle();
-                      }
+      <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
+        <div className="max-w-5xl mx-auto relative z-10 space-y-6 fb-panel-enter">
+          {/* Header */}
+          <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSelection(null);
+                  setConfirmDeleteId(null);
+                }}
+                aria-label="Kembali ke daftar rekap"
+                className="inline-flex items-center justify-center min-w-11 min-h-11 sm:min-w-10 sm:min-h-10 text-slate-600 hover:text-slate-900 bg-slate-100/80 hover:bg-slate-200/80 rounded-full transition-colors cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <div className="min-w-0">
+                {!isRecipient && editingTitle ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleSaveTitle();
                     }}
-                    onBlur={() => void handleSaveTitle()}
-                    maxLength={150}
-                    disabled={savingTitle}
-                    aria-label="Edit judul rekap"
-                    className="text-xl font-bold text-slate-900 bg-white border border-brand-400 rounded-lg px-2.5 py-0.5 min-w-0 w-full sm:w-80 focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  />
-                  {savingTitle && (
-                    <Loader2 className="w-4 h-4 text-brand-600 animate-spin shrink-0" />
-                  )}
-                </form>
+                    className="flex items-center gap-2 min-w-0"
+                  >
+                    <input
+                      ref={titleInputRef}
+                      type="text"
+                      value={titleDraft}
+                      onChange={(e) => setTitleDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          handleCancelEditTitle();
+                        }
+                      }}
+                      onBlur={() => void handleSaveTitle()}
+                      maxLength={150}
+                      disabled={savingTitle}
+                      aria-label="Edit judul rekap"
+                      className="text-xl sm:text-2xl font-bold text-slate-900 bg-white border border-brand-400 rounded-xl px-3 py-1 min-w-0 w-full sm:w-80 focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    />
+                    {savingTitle && (
+                      <Loader2 className="w-4 h-4 text-brand-600 animate-spin shrink-0" />
+                    )}
+                  </form>
+                ) : (
+                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 truncate">
+                    {isRecipient ? (
+                      activeRecap.title
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleStartEditTitle}
+                        title="Klik untuk edit judul"
+                        aria-label={`Edit judul rekap: ${activeRecap.title}`}
+                        className="inline-flex items-center gap-2 max-w-full text-left cursor-pointer group hover:text-brand-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded-lg"
+                      >
+                        <span className="truncate">{activeRecap.title}</span>
+                        <Pencil
+                          className="w-3.5 h-3.5 text-slate-400 group-hover:text-brand-600 shrink-0 transition-colors"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    )}
+                  </h1>
+                )}
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Dibuat pada {formatIndonesianDateTime(activeRecap.createdAt)}
+                  {isRecipient && activeShareRecord
+                    ? ` · Dibagikan oleh ${activeShareRecord.ownerName}`
+                    : ''}
+                  {activeRecap.summaryData.hasApprovement &&
+                  activeRecap.summaryData.approvalFilter &&
+                  activeRecap.summaryData.approvalFilter !== 'all'
+                    ? ` · Filter: ${RECAP_APPROVAL_FILTER_LABELS[activeRecap.summaryData.approvalFilter]}`
+                    : ''}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto shrink-0">
+              {Boolean(
+                isRecipient
+                  ? (activeShareRecord?.inFinance ?? activeRecap.inFinance)
+                  : activeRecap.inFinance,
+              ) ? (
+                <Link
+                  to={
+                    isRecipient
+                      ? '/finance'
+                      : `/finance?recapId=${encodeURIComponent(activeRecap.id)}`
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200/80 hover:bg-emerald-100 rounded-full transition-colors whitespace-nowrap"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Di Keuangan</span>
+                </Link>
               ) : (
-                <h1 className="text-xl font-bold text-slate-900 truncate">
-                  {isRecipient ? (
-                    activeRecap.title
+                <button
+                  type="button"
+                  disabled={pushingToFinance}
+                  onClick={() =>
+                    void handlePullActiveRecapToFinance(
+                      activeRecap,
+                      isRecipient ? activeShareRecord : undefined,
+                    )
+                  }
+                  className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {pushingToFinance ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Wallet className="w-3.5 h-3.5 text-brand-600" />
+                  )}
+                  <span>Tarik ke Keuangan</span>
+                </button>
+              )}
+
+              {!isRecipient && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setShareModalOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Bagikan</span>
+                  </button>
+
+                  {confirmDeleteId === activeRecap.id ? (
+                    <div className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 bg-red-50 border border-red-200 rounded-full px-3 py-1">
+                      <span className="text-xs font-medium text-red-700">Hapus?</span>
+                      <button
+                        type="button"
+                        disabled={deletingId === activeRecap.id}
+                        onClick={() => void handleDeleteRecap(activeRecap.id)}
+                        className="px-2.5 py-1 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-full cursor-pointer disabled:opacity-50"
+                      >
+                        Ya
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-full cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
-                      onClick={handleStartEditTitle}
-                      title="Klik untuk edit judul"
-                      aria-label={`Edit judul rekap: ${activeRecap.title}`}
-                      className="inline-flex items-center gap-1.5 max-w-full text-left cursor-pointer group hover:text-brand-700 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 rounded"
+                      onClick={() => setConfirmDeleteId(activeRecap.id)}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-red-600 bg-red-50 border border-red-200/70 hover:bg-red-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
                     >
-                      <span className="truncate">{activeRecap.title}</span>
-                      <Pencil
-                        className="w-3.5 h-3.5 text-slate-400 group-hover:text-brand-600 shrink-0 transition-colors"
-                        aria-hidden="true"
-                      />
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Hapus Rekap</span>
                     </button>
                   )}
-                </h1>
+                </>
               )}
-              <p className="text-xs text-slate-500">
-                Dibuat pada {formatIndonesianDateTime(activeRecap.createdAt)}
-                {isRecipient && activeShareRecord
-                  ? ` · Dibagikan oleh ${activeShareRecord.ownerName}`
-                  : ''}
-                {activeRecap.summaryData.hasApprovement &&
-                activeRecap.summaryData.approvalFilter &&
-                activeRecap.summaryData.approvalFilter !== 'all'
-                  ? ` · Filter: ${RECAP_APPROVAL_FILTER_LABELS[activeRecap.summaryData.approvalFilter]}`
-                  : ''}
-              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {Boolean(
-              isRecipient
-                ? (activeShareRecord?.inFinance ?? activeRecap.inFinance)
-                : activeRecap.inFinance,
-            ) ? (
-              <Link
-                to={isRecipient ? '/finance' : `/finance?recapId=${encodeURIComponent(activeRecap.id)}`}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg transition-colors whitespace-nowrap"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Di Keuangan</span>
-              </Link>
-            ) : (
-              <button
-                type="button"
-                disabled={pushingToFinance}
-                onClick={() =>
-                  void handlePullActiveRecapToFinance(
-                    activeRecap,
-                    isRecipient ? activeShareRecord : undefined,
-                  )
-                }
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {pushingToFinance ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Wallet className="w-4 h-4 text-brand-600" />
-                )}
-                <span>Tarik ke Keuangan</span>
-              </button>
-            )}
+          {pageError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{pageError}</span>
+            </div>
+          )}
 
-            {!isRecipient && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setShareModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Share2 className="w-4 h-4" />
-                  <span>Bagikan</span>
-                </button>
-
-                {confirmDeleteId === activeRecap.id ? (
-                  <div className="inline-flex items-center gap-1.5 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
-                    <span className="text-xs text-red-700">Hapus?</span>
-                    <button
-                      type="button"
-                      disabled={deletingId === activeRecap.id}
-                      onClick={() => void handleDeleteRecap(activeRecap.id)}
-                      className="px-2 py-0.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded cursor-pointer"
-                    >
-                      Ya
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="px-2 py-0.5 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
-                    >
-                      Batal
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteId(activeRecap.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-red-600 bg-red-50 hover:bg-red-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    <span>Hapus Rekap</span>
-                  </button>
-                )}
-              </>
-            )}
+          {/* Summary Metric Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="fb-finance-surface p-5 sm:p-6 rounded-3xl border border-slate-200/80 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+                <FileText className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  Total Formulir Direkap
+                </p>
+                <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+                  {summaryData.totalForms}
+                </p>
+              </div>
+            </div>
+            <div className="fb-finance-surface p-5 sm:p-6 rounded-3xl border border-slate-200/80 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500">
+                  {isQuotaRecap ? 'Total Kuota Direkap' : 'Total Seluruh Jawaban'}
+                </p>
+                <p className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-slate-900 mt-0.5">
+                  {isQuotaRecap ? totalQuotaValue : summaryData.totalSubmissions}
+                </p>
+              </div>
+            </div>
           </div>
+
+          {/* Forms Included Breakdown */}
+          {formsBreakdown.length > 0 && (
+            <section className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6">
+              <div className="flex items-center gap-2.5 mb-4">
+                <span className="w-9 h-9 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+                  <Calculator className="w-4 h-4" />
+                </span>
+                <h2 className="text-base font-semibold text-slate-900">
+                  Formulir yang Direkap
+                </h2>
+              </div>
+              <ul className="divide-y divide-slate-100 text-sm">
+                {formsBreakdown.map((item, idx) => (
+                  <li
+                    key={`${item.formTitle}-${idx}`}
+                    className="py-2.5 first:pt-0 last:pb-0 flex items-center justify-between gap-4"
+                  >
+                    <span className="text-slate-700 truncate">{item.formTitle}</span>
+                    <span className="text-xs font-mono tabular-nums text-slate-500 shrink-0">
+                      {isQuotaRecap
+                        ? `${item.quota ?? item.count} kuota (${item.count} respons)`
+                        : `${item.count} jawaban`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* Pure Data Summary Section with Team Filter & Export */}
+          <RecapSummarySection
+            recap={{ ...activeRecap, summaryData }}
+            shareRecord={activeShareRecord}
+            isRecipient={isRecipient}
+            formsBreakdown={formsBreakdown}
+            pdfWatermark={entitlement.limits.pdfWatermark}
+          />
+
+          {shareModalOpen && !isRecipient && (
+            <ShareRecapModal
+              recap={activeRecap}
+              ownerId={profile.uid}
+              ownerName={profile.name}
+              existingShares={activeRecapShares}
+              onClose={() => setShareModalOpen(false)}
+            />
+          )}
         </div>
+      </div>
+    );
+  }
+
+  const totalCombinedRecapCount = recaps.length + acceptedIncomingShares.length;
+  const totalInFinanceCount =
+    recaps.filter((r) => Boolean(r.inFinance)).length +
+    acceptedIncomingShares.filter((s) => Boolean(s.inFinance)).length;
+
+  return (
+    <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
+      {/* Ambient soft-blue decorative curves behind content */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1200 220"
+        preserveAspectRatio="none"
+        className="pointer-events-none select-none absolute inset-x-0 bottom-0 w-full h-36 sm:h-48 text-brand-100/70 dark:text-brand-900/20"
+      >
+        <path
+          fill="currentColor"
+          d="M0,120 C240,190 480,70 760,125 C960,165 1090,115 1200,85 L1200,220 L0,220 Z"
+        />
+      </svg>
+
+      <div className="max-w-5xl mx-auto relative z-10 space-y-7 fb-panel-enter">
+        {/* Hero Intro */}
+        <header className="flex items-start justify-between gap-6">
+          <div className="min-w-0 max-w-xl">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 sm:w-13 sm:h-13 rounded-2xl bg-brand-100 border border-brand-200 text-brand-600 flex items-center justify-center shrink-0 shadow-xs">
+                <Calculator className="w-6 h-6" />
+              </div>
+              <h1 className="text-[28px] sm:text-[32px] font-bold tracking-tight text-slate-900 leading-tight">
+                Rekapitulasi
+              </h1>
+            </div>
+            <p className="mt-3 text-sm sm:text-[15px] text-slate-600 leading-relaxed">
+              Gabungkan dan ringkas data dari beberapa formulir atau sheet sistem.
+            </p>
+          </div>
+
+          {/* Subtle geometric accent matching Finance hero proportion on wider screens */}
+          <div
+            aria-hidden="true"
+            className="hidden sm:flex items-center justify-center relative w-28 h-24 shrink-0 pointer-events-none select-none"
+          >
+            <div className="absolute inset-0 rounded-full bg-brand-200/40 dark:bg-brand-500/15 blur-xl" />
+            <div className="relative w-20 h-16 rounded-2xl bg-gradient-to-br from-brand-500 to-indigo-600 shadow-lg shadow-brand-600/25 -rotate-6 flex items-center justify-center border border-white/30">
+              <div className="w-10 h-10 rounded-xl bg-white/18 border border-white/25 flex items-center justify-center text-white">
+                <Calculator className="w-5 h-5" />
+              </div>
+            </div>
+          </div>
+        </header>
 
         {pageError && (
           <div
             role="alert"
-            className="flex items-center gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700"
+            className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-red-50 border border-red-200 text-xs text-red-700"
           >
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{pageError}</span>
           </div>
         )}
 
-        {/* Summary Metric Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex items-center gap-4">
-            <div className="p-3 bg-brand-50 text-brand-600 rounded-xl">
-              <FileText className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">
-                Total Formulir Direkap
-              </p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                {summaryData.totalForms}
-              </p>
-            </div>
-          </div>
-          <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs flex items-center gap-4">
-            <div className="p-3 bg-emerald-50 text-emerald-700 rounded-xl">
-              <Users className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs font-medium text-slate-500 uppercase tracking-wider">
-                {isQuotaRecap ? 'Total Kuota Direkap' : 'Total Seluruh Jawaban'}
-              </p>
-              <p className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-0.5">
-                {isQuotaRecap ? totalQuotaValue : summaryData.totalSubmissions}
-              </p>
-            </div>
-          </div>
-        </div>
+        {/* Dominant Blue Gradient Highlight Card when populated */}
+        {!loadingRecaps && !loadingIncoming && totalCombinedRecapCount > 0 && (
+          <section className="fb-finance-highlight rounded-[26px] p-5 sm:p-7 text-white relative overflow-hidden">
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 320 220"
+              className="pointer-events-none select-none absolute -right-4 -bottom-6 w-56 sm:w-72 h-auto text-white opacity-[0.09]"
+            >
+              <circle cx="210" cy="140" r="110" fill="currentColor" />
+              <circle cx="135" cy="165" r="72" fill="currentColor" />
+            </svg>
 
-        {/* Forms Included Breakdown */}
-        {formsBreakdown.length > 0 && (
-          <section className="bg-white border border-slate-200 rounded-xl p-4">
-            <h2 className="text-sm font-semibold text-slate-900 mb-2.5">
-              Formulir yang Direkap
-            </h2>
-            <ul className="divide-y divide-slate-100 text-sm">
-              {formsBreakdown.map((item, idx) => (
-                <li
-                  key={`${item.formTitle}-${idx}`}
-                  className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-4"
-                >
-                  <span className="text-slate-700 truncate">{item.formTitle}</span>
-                  <span className="text-xs font-mono tabular-nums text-slate-500 shrink-0">
-                    {isQuotaRecap
-                      ? `${item.quota ?? item.count} kuota (${item.count} respons)`
-                      : `${item.count} jawaban`}
+            <div className="relative z-10 flex flex-col lg:flex-row lg:items-end justify-between gap-5">
+              <div className="min-w-0 space-y-3">
+                <div className="inline-flex items-center gap-2.5">
+                  <span className="w-10 h-10 rounded-xl bg-white/18 border border-white/25 flex items-center justify-center shrink-0">
+                    <Calculator className="w-5 h-5 text-white" />
                   </span>
-                </li>
-              ))}
-            </ul>
+                  <span className="text-sm font-semibold text-white/95">
+                    Ringkasan Rekapitulasi
+                  </span>
+                </div>
+
+                <div>
+                  <p className="text-3xl sm:text-[40px] leading-tight font-bold font-display tracking-tight tabular-nums text-white">
+                    {totalCombinedRecapCount} Total Rekap
+                  </p>
+                  <p className="mt-1.5 text-xs sm:text-sm text-blue-50/90 leading-relaxed tabular-nums">
+                    {recaps.length} rekap saya · {acceptedIncomingShares.length} dibagikan ke Anda
+                    {totalInFinanceCount > 0
+                      ? ` · ${totalInFinanceCount} di Keuangan`
+                      : ''}
+                    {pendingIncomingShares.length > 0
+                      ? ` · ${pendingIncomingShares.length} menunggu konfirmasi`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void handleOpenCreateModal()}
+                  className="fb-highlight-pill-cta inline-flex items-center justify-center gap-1.5 min-h-11 px-5 py-2.5 text-xs sm:text-sm font-semibold rounded-full transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Buat Rekap</span>
+                </button>
+              </div>
+            </div>
           </section>
         )}
 
-        {/* Pure Data Summary Section with Team Filter & Export */}
-        <RecapSummarySection
-          recap={{ ...activeRecap, summaryData }}
-          shareRecord={activeShareRecord}
-          isRecipient={isRecipient}
-          formsBreakdown={formsBreakdown}
-          pdfWatermark={entitlement.limits.pdfWatermark}
-        />
-
-        {shareModalOpen && !isRecipient && (
-          <ShareRecapModal
-            recap={activeRecap}
-            ownerId={profile.uid}
-            ownerName={profile.name}
-            existingShares={activeRecapShares}
-            onClose={() => setShareModalOpen(false)}
-          />
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Rekapitulasi
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Gabungkan dan ringkas data dari beberapa formulir atau sheet sistem.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void handleOpenCreateModal()}
-          className="flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors shadow-sm cursor-pointer whitespace-nowrap self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Buat Rekap</span>
-        </button>
-      </div>
-
-      {pageError && (
-        <div
-          role="alert"
-          className="flex items-center gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700"
-        >
-          <AlertCircle className="w-4 h-4 shrink-0" />
-          <span>{pageError}</span>
-        </div>
-      )}
-
-      {/* Pending Confirmation Notifications from Partners */}
-      {pendingIncomingShares.length > 0 && (
-        <section
-          aria-labelledby="pending-recap-shares-heading"
-          className="bg-brand-50/70 border border-brand-200 rounded-xl p-4 space-y-3"
-        >
-          <div className="flex items-center gap-2 text-brand-900">
-            <Bell className="w-4 h-4 text-brand-600 shrink-0" />
-            <h2
-              id="pending-recap-shares-heading"
-              className="text-sm font-semibold"
-            >
-              Konfirmasi Rekap Dibagikan ({pendingIncomingShares.length})
-            </h2>
-          </div>
-
-          <div className="divide-y divide-brand-200/70 bg-white border border-brand-200 rounded-xl">
-            {pendingIncomingShares.map((share) => (
-              <div
-                key={share.id}
-                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        {/* Pending Confirmation Notifications from Partners */}
+        {pendingIncomingShares.length > 0 && (
+          <section
+            aria-labelledby="pending-recap-shares-heading"
+            className="fb-finance-surface border border-brand-200/80 rounded-3xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+                <Bell className="w-4 h-4" />
+              </span>
+              <h2
+                id="pending-recap-shares-heading"
+                className="text-base font-semibold text-slate-900"
               >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 truncate">
-                    {share.recapTitle}
-                  </p>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Dari {share.ownerName} · {share.totalForms} Formulir ·{' '}
-                    {share.totalSubmissions} Jawaban ·{' '}
-                    {formatIndonesianDateTime(share.createdAt)}
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={respondingShareId === share.id}
-                    onClick={() => void handleRespondShare(share, 'declined')}
-                    className="px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg cursor-pointer"
-                  >
-                    Tolak
-                  </button>
-                  <button
-                    type="button"
-                    disabled={respondingShareId === share.id}
-                    onClick={() => void handleRespondShare(share, 'accepted')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-lg cursor-pointer"
-                  >
-                    {respondingShareId === share.id && (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    )}
-                    <span>Terima</span>
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Owned Recaps Section */}
-      <section className="space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-slate-900">Rekap Saya</h2>
-
-          {!loadingRecaps && recapBatchFilterOptions.groups.length > 0 && (
-            <select
-              value={effectiveRecapBatchFilter}
-              onChange={(e) => setRecapBatchFilter(e.target.value)}
-              aria-label="Filter rekap berdasarkan grup sheet"
-              className="w-full sm:w-auto sm:min-w-[200px] max-w-xs px-3 py-1.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 cursor-pointer"
-            >
-              <option value="__all__">Semua Grup Sheet</option>
-              {recapBatchFilterOptions.groups.map((group) => (
-                <option key={group.groupId} value={group.groupId}>
-                  {group.title}
-                </option>
-              ))}
-              {recapBatchFilterOptions.hasNonBatchRecap && (
-                <option value="__no_batch__">Tanpa Grup Sheet</option>
-              )}
-            </select>
-          )}
-        </div>
-
-        {loadingRecaps ? (
-          <div className="flex justify-center py-10">
-            <Loader2 className="w-6 h-6 text-brand-600 animate-spin" />
-          </div>
-        ) : recaps.length === 0 ? (
-          <div className="text-center py-12 bg-white rounded-2xl border border-slate-200 p-8 shadow-xs">
-            <div className="w-12 h-12 bg-brand-50 text-brand-600 rounded-full flex items-center justify-center mx-auto mb-3">
-              <Calculator className="w-6 h-6" />
+                Konfirmasi Rekap Dibagikan ({pendingIncomingShares.length})
+              </h2>
             </div>
-            <h3 className="text-base font-semibold text-slate-900">
-              Belum ada rekapan
-            </h3>
-            <p className="text-sm text-slate-500 mt-1 max-w-sm mx-auto">
-              Buat rekapitulasi baru untuk menggabungkan jawaban dari beberapa formulir pilihan Anda.
-            </p>
-            {import.meta.env.DEV && acceptedIncomingShares.length === 0 && (
-              <div className="pt-4">
-                <button
-                  type="button"
-                  disabled={seedingDummy}
-                  onClick={async () => {
-                    if (seedingDummy) return;
-                    setPageError(null);
-                    setSeedingDummy(true);
-                    try {
-                      await seedDummyRecapFinance();
-                      await refreshEntitlement();
-                    } catch (err) {
-                      setPageError(
-                        err instanceof Error
-                          ? err.message
-                          : 'Gagal mengisi data dummy.',
-                      );
-                    } finally {
-                      setSeedingDummy(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
+
+            <div className="divide-y divide-slate-100 bg-slate-50/70 border border-slate-200/80 rounded-2xl overflow-hidden">
+              {pendingIncomingShares.map((share) => (
+                <div
+                  key={share.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  {seedingDummy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                  <span>Isi Data Dummy</span>
-                </button>
-              </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 truncate">
+                      {share.recapTitle}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                      Dari {share.ownerName} · {share.totalForms} Formulir ·{' '}
+                      {share.totalSubmissions} Jawaban ·{' '}
+                      {formatIndonesianDateTime(share.createdAt)}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={respondingShareId === share.id}
+                      onClick={() => void handleRespondShare(share, 'declined')}
+                      className="min-h-10 sm:min-h-9 px-4 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-full transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      Tolak
+                    </button>
+                    <button
+                      type="button"
+                      disabled={respondingShareId === share.id}
+                      onClick={() => void handleRespondShare(share, 'accepted')}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-10 sm:min-h-9 px-4 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+                    >
+                      {respondingShareId === share.id && (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      )}
+                      <span>Terima</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Owned Recaps Section */}
+        <section className="space-y-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900">
+                Rekap Saya
+              </h2>
+              {!loadingRecaps && filteredRecaps.length > 0 && (
+                <span className="text-xs font-medium text-slate-500 tabular-nums">
+                  ({filteredRecaps.length})
+                </span>
+              )}
+            </div>
+
+            {!loadingRecaps && recapBatchFilterOptions.groups.length > 0 && (
+              <select
+                value={effectiveRecapBatchFilter}
+                onChange={(e) => setRecapBatchFilter(e.target.value)}
+                aria-label="Filter rekap berdasarkan grup sheet"
+                className="w-full sm:w-auto sm:min-w-[210px] max-w-xs min-h-10 sm:min-h-9 px-4 py-1.5 text-xs font-medium text-slate-800 fb-finance-surface border border-slate-200/80 rounded-full focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer"
+              >
+                <option value="__all__">Semua Grup Sheet</option>
+                {recapBatchFilterOptions.groups.map((group) => (
+                  <option key={group.groupId} value={group.groupId}>
+                    {group.title}
+                  </option>
+                ))}
+                {recapBatchFilterOptions.hasNonBatchRecap && (
+                  <option value="__no_batch__">Tanpa Grup Sheet</option>
+                )}
+              </select>
             )}
           </div>
-        ) : filteredRecaps.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-6 text-center">
-            <p className="text-sm text-slate-500">
-              Tidak ada rekap yang sesuai dengan filter grup sheet ini.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {filteredRecaps.map((recap) => {
-              const sharedCount = shareCountByRecapId.get(recap.id) ?? 0;
-              return (
-                <div
-                  key={recap.id}
-                  onClick={() => setActiveSelection({ recap })}
-                  className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs hover:border-brand-300 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
+
+          {loadingRecaps ? (
+            <div className="space-y-5" aria-label="Memuat rekapitulasi">
+              <div className="h-44 rounded-[26px] bg-brand-100/70 border border-brand-200/60 animate-pulse" />
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {[1, 2, 3, 4].map((idx) => (
+                  <div
+                    key={idx}
+                    className="fb-finance-surface rounded-3xl border border-slate-200/80 p-5 space-y-4"
+                  >
+                    <div className="space-y-2">
+                      <div className="h-5 w-48 bg-slate-100 rounded-lg animate-pulse" />
+                      <div className="h-3.5 w-36 bg-slate-100 rounded animate-pulse" />
+                    </div>
+                    <div className="h-3.5 w-52 bg-slate-100 rounded animate-pulse" />
+                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+                      <div className="h-8 w-24 bg-slate-100 rounded-full animate-pulse" />
+                      <div className="h-4 w-24 bg-slate-100 rounded animate-pulse" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : recaps.length === 0 ? (
+            <div className="fb-finance-surface rounded-[28px] border border-slate-200/80 p-7 sm:p-11 text-center space-y-5">
+              <div className="w-14 h-14 bg-brand-50 border border-brand-100 text-brand-600 rounded-2xl flex items-center justify-center mx-auto shadow-xs">
+                <Calculator className="w-7 h-7" />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
+                  Belum ada rekapan
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
+                  Buat rekapitulasi baru untuk menggabungkan jawaban dari beberapa formulir pilihan Anda.
+                </p>
+              </div>
+              <div className="pt-1 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 max-w-md mx-auto sm:max-w-none">
+                <button
+                  type="button"
+                  onClick={() => void handleOpenCreateModal()}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-10 px-6 py-2.5 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
                 >
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-semibold text-slate-900 text-base line-clamp-1">
-                        {recap.title}
-                      </h3>
+                  <Plus className="w-4 h-4" />
+                  <span>Buat Rekap</span>
+                </button>
+                {import.meta.env.DEV && acceptedIncomingShares.length === 0 && (
+                  <button
+                    type="button"
+                    disabled={seedingDummy}
+                    onClick={async () => {
+                      if (seedingDummy) return;
+                      setPageError(null);
+                      setSeedingDummy(true);
+                      try {
+                        await seedDummyRecapFinance();
+                        await refreshEntitlement();
+                      } catch (err) {
+                        setPageError(
+                          err instanceof Error
+                            ? err.message
+                            : 'Gagal mengisi data dummy.',
+                        );
+                      } finally {
+                        setSeedingDummy(false);
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-10 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 disabled:opacity-60 rounded-full transition-colors cursor-pointer"
+                  >
+                    {seedingDummy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Isi Data Dummy</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : filteredRecaps.length === 0 ? (
+            <div className="fb-finance-surface rounded-3xl border border-slate-200/80 p-8 text-center">
+              <p className="text-sm text-slate-500">
+                Tidak ada rekap yang sesuai dengan filter grup sheet ini.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {filteredRecaps.map((recap) => {
+                const sharedCount = shareCountByRecapId.get(recap.id) ?? 0;
+                return (
+                  <div
+                    key={recap.id}
+                    className="fb-finance-surface rounded-3xl border border-slate-200/80 hover:border-brand-300 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 motion-reduce:transition-none flex flex-col justify-between"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveSelection({ recap })}
+                      className="w-full text-left p-5 sm:p-6 pb-4 cursor-pointer flex-1 flex flex-col justify-between gap-3.5"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-start justify-between gap-2.5">
+                          <h3 className="font-semibold text-base text-slate-900 line-clamp-1">
+                            {recap.title}
+                          </h3>
+                          {recap.inFinance && (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 shrink-0 whitespace-nowrap pt-0.5">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Di Keuangan
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          Dibuat {formatIndonesianDateTime(recap.createdAt)}
+                          {sharedCount > 0
+                            ? ` · Dibagikan ke ${sharedCount} partner`
+                            : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 font-mono tabular-nums text-xs text-slate-600 truncate">
+                        <span className="font-sans">
+                          {recap.summaryData?.totalForms ?? 0} Formulir
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-sans">
+                          {recap.summaryData?.recapBasis === 'quota'
+                            ? `${recap.summaryData?.totalQuota ?? 0} Kuota`
+                            : `${recap.summaryData?.totalSubmissions ?? 0} Jawaban`}
+                        </span>
+                      </div>
+                    </button>
+
+                    <div className="px-5 sm:px-6 py-3.5 border-t border-slate-100 flex items-center justify-between gap-3 text-xs">
                       {confirmDeleteId === recap.id ? (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1.5 shrink-0"
-                        >
+                        <div className="inline-flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             disabled={deletingId === recap.id}
                             onClick={() => void handleDeleteRecap(recap.id)}
-                            className="px-2 py-1 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded cursor-pointer"
+                            className="min-h-9 px-3 py-1 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-full cursor-pointer disabled:opacity-50"
                           >
-                            Hapus
+                            {deletingId === recap.id ? 'Menghapus...' : 'Ya, Hapus'}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
-                            className="px-2 py-1 text-xs text-slate-600 hover:text-slate-900 cursor-pointer"
+                            className="min-h-9 px-3 py-1 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-full cursor-pointer"
                           >
                             Batal
                           </button>
@@ -1550,412 +1765,463 @@ export function RecapPage() {
                       ) : (
                         <button
                           type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmDeleteId(recap.id);
-                          }}
+                          onClick={() => setConfirmDeleteId(recap.id)}
                           aria-label={`Hapus ${recap.title}`}
-                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-3.5 py-1.5 rounded-full border border-slate-200 bg-slate-50 text-slate-600 hover:text-red-600 hover:bg-red-50 hover:border-red-200 font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus</span>
                         </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setActiveSelection({ recap })}
+                        className="inline-flex items-center gap-1 min-h-11 sm:min-h-9 font-semibold text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap shrink-0 py-1.5"
+                      >
+                        <span>Lihat Detail</span>
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Shared With Me Section ("Rekap Dibagikan") */}
+        <section className="space-y-3.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900">
+              Rekap Dibagikan
+            </h2>
+            {!loadingIncoming && acceptedIncomingShares.length > 0 && (
+              <span className="text-xs font-medium text-slate-500 tabular-nums">
+                {acceptedIncomingShares.length} rekap
+              </span>
+            )}
+          </div>
+
+          {loadingIncoming ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4" aria-label="Memuat rekap dibagikan">
+              {[1, 2].map((idx) => (
+                <div
+                  key={idx}
+                  className="fb-finance-surface rounded-3xl border border-slate-200/80 p-5 space-y-4"
+                >
+                  <div className="space-y-2">
+                    <div className="h-5 w-44 bg-slate-100 rounded-lg animate-pulse" />
+                    <div className="h-3.5 w-32 bg-slate-100 rounded animate-pulse" />
+                  </div>
+                  <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
+                    <div className="h-4 w-28 bg-slate-100 rounded animate-pulse" />
+                    <div className="h-4 w-24 bg-slate-100 rounded animate-pulse" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : acceptedIncomingShares.length === 0 ? (
+            <div className="fb-finance-surface rounded-3xl border border-slate-200/80 p-8 text-center">
+              <p className="text-sm text-slate-500">
+                Belum ada rekap yang dibagikan kepada Anda.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {acceptedIncomingShares.map((share) => (
+                <button
+                  key={share.id}
+                  type="button"
+                  onClick={() => void handleOpenSharedRecap(share)}
+                  className="fb-finance-surface text-left rounded-3xl border border-slate-200/80 hover:border-brand-300 hover:-translate-y-0.5 hover:shadow-md transition-all duration-200 motion-reduce:transition-none cursor-pointer flex flex-col justify-between"
+                >
+                  <div className="p-5 sm:p-6 pb-4 space-y-1.5">
+                    <div className="flex items-start justify-between gap-2.5">
+                      <h3 className="font-semibold text-base text-slate-900 line-clamp-1">
+                        {share.recapTitle}
+                      </h3>
+                      {share.inFinance && (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 shrink-0 whitespace-nowrap pt-0.5">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Di Keuangan
+                        </span>
                       )}
                     </div>
                     <p className="text-xs text-slate-500">
-                      Dibuat {formatIndonesianDateTime(recap.createdAt)}
-                      {sharedCount > 0
-                        ? ` · Dibagikan ke ${sharedCount} partner`
-                        : ''}
+                      Dari {share.ownerName} ·{' '}
+                      {formatIndonesianDateTime(
+                        share.recapCreatedAt ?? share.createdAt,
+                      )}
                     </p>
                   </div>
 
-                  <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
+                  <div className="px-5 sm:px-6 py-3.5 border-t border-slate-100 flex items-center justify-between gap-3 text-xs text-slate-600 w-full">
                     <div className="flex items-center gap-2 font-mono tabular-nums">
-                      <span className="font-sans">
-                        {recap.summaryData?.totalForms ?? 0} Formulir
-                      </span>
+                      <span className="font-sans">{share.totalForms} Formulir</span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-sans">
-                        {recap.summaryData?.recapBasis === 'quota'
-                          ? `${recap.summaryData?.totalQuota ?? 0} Kuota`
-                          : `${recap.summaryData?.totalSubmissions ?? 0} Jawaban`}
-                      </span>
+                      <span className="font-sans">{share.totalSubmissions} Jawaban</span>
                     </div>
-                    <div className="flex items-center gap-1 font-semibold text-brand-600">
-                      <span>Lihat Detail</span>
-                      <ChevronRight className="w-4 h-4" />
+                    <div className="inline-flex items-center gap-1 font-semibold text-brand-600 shrink-0">
+                      {openingShareId === share.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <>
+                          <span>Lihat Detail</span>
+                          <ChevronRight className="w-4 h-4" />
+                        </>
+                      )}
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {/* Shared With Me Section ("Rekap Dibagikan") */}
-      <section className="space-y-3">
-        <h2 className="text-base font-semibold text-slate-900">
-          Rekap Dibagikan
-        </h2>
-
-        {loadingIncoming ? (
-          <div className="flex justify-center py-8">
-            <Loader2 className="w-5 h-5 text-brand-600 animate-spin" />
-          </div>
-        ) : acceptedIncomingShares.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-6 text-center">
-            <p className="text-sm text-slate-500">
-              Belum ada rekap yang dibagikan kepada Anda.
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {acceptedIncomingShares.map((share) => (
-              <div
-                key={share.id}
-                onClick={() => void handleOpenSharedRecap(share)}
-                className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs hover:border-brand-300 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between"
-              >
-                <div className="space-y-1.5">
-                  <h3 className="font-semibold text-slate-900 text-base line-clamp-1">
-                    {share.recapTitle}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Dari {share.ownerName} ·{' '}
-                    {formatIndonesianDateTime(
-                      share.recapCreatedAt ?? share.createdAt,
-                    )}
-                  </p>
-                </div>
-
-                <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
-                  <div className="flex items-center gap-2">
-                    <span>{share.totalForms} Formulir</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{share.totalSubmissions} Jawaban</span>
-                  </div>
-                  <div className="flex items-center gap-1 font-semibold text-brand-600">
-                    {openingShareId === share.id ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <>
-                        <span>Lihat Detail</span>
-                        <ChevronRight className="w-4 h-4" />
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Create Recap Modal */}
-      {createModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/40">
-          <div
-            className="fixed inset-0"
-            onClick={() => setCreateModalOpen(false)}
-            aria-hidden="true"
-          />
-          <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-lg md:max-w-3xl lg:max-w-4xl w-full border border-slate-200 max-h-[90vh] flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-100 shrink-0">
-              <h2 className="text-lg font-bold text-slate-900">
-                Buat Rekapitulasi Baru
-              </h2>
+                </button>
+              ))}
             </div>
+          )}
+        </section>
 
-            <form
-              onSubmit={handleCreateRecapSubmit}
-              className="flex-1 min-h-0 flex flex-col overflow-hidden"
+        {/* Create Recap Modal */}
+        {createModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+            <div
+              className="fixed inset-0"
+              onClick={() => {
+                if (!creating) setCreateModalOpen(false);
+              }}
+              aria-hidden="true"
+            />
+            <div
+              ref={createModalRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={createModalTitleId}
+              tabIndex={-1}
+              className="relative z-10 bg-white rounded-3xl shadow-xl max-w-lg md:max-w-3xl lg:max-w-4xl w-full border border-slate-200/80 max-h-[88vh] flex flex-col overflow-hidden outline-none fb-modal-panel"
             >
-              <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-12 md:divide-x md:divide-slate-100">
-                {/* Left Column: Pengaturan Rekap */}
-                <div className="md:col-span-5 p-6 space-y-5 md:overflow-y-auto">
-                  <div>
-                    <label
-                      htmlFor="recap-title-input"
-                      className="block text-xs font-medium text-slate-700 mb-1.5"
+              <div className="px-5 sm:px-6 py-4 sm:py-5 border-b border-slate-100 flex items-start justify-between gap-4 shrink-0">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <span className="w-10 h-10 rounded-2xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
+                    <Calculator className="w-4.5 h-4.5" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2
+                      id={createModalTitleId}
+                      className="text-lg font-bold text-slate-900"
                     >
-                      Judul Rekap
-                    </label>
-                    <input
-                      id="recap-title-input"
-                      type="text"
-                      value={recapTitle}
-                      onChange={(e) => setRecapTitle(e.target.value)}
-                      maxLength={150}
-                      className="w-full px-3.5 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
-                      placeholder="Contoh: Rekap Penjualan Sheet 1-3"
-                      required
-                    />
+                      Buat Rekapitulasi Baru
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Pilih formulir dan tentukan basis perhitungan rekapitulasi.
+                    </p>
                   </div>
-
-                  <div>
-                    <span className="block text-xs font-medium text-slate-700 mb-1.5">
-                      Basis Perhitungan
-                    </span>
-                    <div
-                      role="radiogroup"
-                      aria-label="Basis perhitungan rekap"
-                      className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg"
-                    >
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={recapBasis === 'responses'}
-                        onClick={() => {
-                          setRecapBasis('responses');
-                          setErrorMsg(null);
-                        }}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                          recapBasis === 'responses'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Jumlah Respons
-                      </button>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={recapBasis === 'quota'}
-                        onClick={() => {
-                          setRecapBasis('quota');
-                          setErrorMsg(null);
-                        }}
-                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                          recapBasis === 'quota'
-                            ? 'bg-white text-slate-900 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                      >
-                        Kuota Ditentukan
-                      </button>
-                    </div>
-                  </div>
-
-                  {hasSelectedApprovementForm && (
-                    <div>
-                      <label
-                        htmlFor="recap-approval-filter-select"
-                        className="block text-xs font-medium text-slate-700 mb-1.5"
-                      >
-                        Filter Status Review &amp; Approval
-                      </label>
-                      <select
-                        id="recap-approval-filter-select"
-                        value={approvalFilter}
-                        onChange={(e) =>
-                          setApprovalFilter(e.target.value as RecapApprovalFilter)
-                        }
-                        className="w-full px-3 py-2 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer"
-                      >
-                        {(
-                          Object.entries(RECAP_APPROVAL_FILTER_LABELS) as Array<
-                            [RecapApprovalFilter, string]
-                          >
-                        ).map(([val, label]) => (
-                          <option key={val} value={val}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  {!loadingForms && userForms.length > 0 && (
-                    <label className="flex items-start gap-2.5 pt-1 text-xs text-slate-700 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={includeAlreadyRecapped}
-                        onChange={(e) =>
-                          handleIncludeAlreadyRecappedChange(e.target.checked)
-                        }
-                        className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500 cursor-pointer"
-                      />
-                      <span>Sertakan formulir yang sudah pernah direkap</span>
-                    </label>
-                  )}
-
-                  {errorMsg && (
-                    <div className="p-3 bg-red-50 text-red-700 text-xs rounded-lg border border-red-200">
-                      {errorMsg}
-                    </div>
-                  )}
                 </div>
-
-                {/* Right Column: Pilih Formulir */}
-                <div className="md:col-span-7 p-6 pt-0 md:pt-6 flex flex-col min-h-[260px] md:min-h-0 md:overflow-hidden">
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-semibold text-slate-800">
-                        Pilih Formulir
-                      </span>
-                      <span className="text-slate-500 font-mono tabular-nums">
-                        {selectedFormIds.length}/{maxFormsPerRecap}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2.5">
-                      {!loadingForms && createBatchGroups.groups.length > 0 && (
-                        <select
-                          value={createBatchFilter}
-                          onChange={(e) => handleCreateBatchFilterChange(e.target.value)}
-                          aria-label="Filter formulir berdasarkan grup sheet"
-                          className="max-w-[180px] px-2.5 py-1.5 text-xs text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer"
-                        >
-                          <option value="__all__">Semua Grup Sheet</option>
-                          {createBatchGroups.groups.map((group) => (
-                            <option key={group.groupId} value={group.groupId}>
-                              {group.title} ({group.count})
-                            </option>
-                          ))}
-                          {createBatchGroups.hasStandalone && (
-                            <option value="__no_batch__">Tanpa Grup Sheet</option>
-                          )}
-                        </select>
-                      )}
-
-                      {!loadingForms && filteredCreateForms.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleToggleAllVisibleForms}
-                          className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap shrink-0"
-                        >
-                          {filteredCreateForms.every((f) =>
-                            selectedFormIds.includes(f.id),
-                          )
-                            ? 'Kosongkan'
-                            : 'Pilih semua'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {loadingForms ? (
-                    <div className="flex-1 flex items-center justify-center py-10">
-                      <Loader2 className="w-5 h-5 text-brand-600 animate-spin" />
-                    </div>
-                  ) : userForms.length === 0 ? (
-                    <div className="flex-1 flex items-center justify-center border border-slate-200 rounded-xl p-6 text-center">
-                      <p className="text-xs text-slate-500">
-                        Belum ada formulir berstatus Published atau Closed untuk direkap.
-                      </p>
-                    </div>
-                  ) : availableCreateForms.length === 0 ? (
-                    <div className="flex-1 flex items-center justify-center border border-slate-200 rounded-xl p-6 text-center">
-                      <p className="text-xs text-slate-500">
-                        Semua formulir Published dan Closed sudah pernah direkap. Centang opsi di samping untuk menyertakannya kembali.
-                      </p>
-                    </div>
-                  ) : filteredCreateForms.length === 0 ? (
-                    <div className="flex-1 flex items-center justify-center border border-slate-200 rounded-xl p-6 text-center">
-                      <p className="text-xs text-slate-500">
-                        Tidak ada formulir pada filter grup sheet ini.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="flex-1 min-h-0 max-h-72 md:max-h-none overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
-                      {filteredCreateForms.map((form) => {
-                        const isSelected = selectedFormIds.includes(form.id);
-                        const hasQuota =
-                          typeof form.responseLimit === 'number' &&
-                          form.responseLimit >= 1;
-                        return (
-                          <div
-                            key={form.id}
-                            onClick={() => handleToggleForm(form.id)}
-                            className={`flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors cursor-pointer ${
-                              isSelected
-                                ? 'bg-brand-50/70 text-brand-950'
-                                : 'bg-white text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            <div className="flex items-center gap-3 min-w-0 flex-1">
-                              {isSelected ? (
-                                <CheckSquare className="w-4 h-4 text-brand-600 shrink-0" />
-                              ) : (
-                                <Square className="w-4 h-4 text-slate-400 shrink-0" />
-                              )}
-                              <div className="min-w-0">
-                                <p className="text-xs sm:text-sm font-medium truncate">
-                                  {form.title}
-                                </p>
-                                <p className="text-[11px] sm:text-xs text-slate-500 tabular-nums">
-                                  {form.status} · {form.responseCount}
-                                  {hasQuota ? `/${form.responseLimit}` : ''} jawaban
-                                  {form.batchNumber
-                                    ? ` · Sheet ${form.batchNumber}`
-                                    : ''}
-                                </p>
-                              </div>
-                            </div>
-
-                            {recapBasis === 'quota' && (
-                              <div
-                                onClick={(e) => e.stopPropagation()}
-                                className="shrink-0"
-                              >
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={1000000}
-                                  value={formQuotaInputs[form.id] ?? ''}
-                                  onChange={(e) => {
-                                    setErrorMsg(null);
-                                    setFormQuotaInputs((prev) => ({
-                                      ...prev,
-                                      [form.id]: e.target.value,
-                                    }));
-                                  }}
-                                  placeholder="Kuota"
-                                  aria-label={`Kuota untuk ${form.title}`}
-                                  className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-right text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500"
-                                />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/70 flex items-center justify-end gap-3 shrink-0">
                 <button
                   type="button"
+                  disabled={creating}
                   onClick={() => setCreateModalOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200/70 rounded-lg cursor-pointer transition-colors"
+                  aria-label="Tutup modal buat rekap"
+                  className="inline-flex items-center justify-center min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer disabled:opacity-50 shrink-0"
                 >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={creating || selectedFormIds.length === 0}
-                  className="flex items-center gap-2 px-5 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg disabled:opacity-50 cursor-pointer transition-colors"
-                >
-                  {creating && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>Buat Rekap</span>
+                  <X className="w-4 h-4" />
                 </button>
               </div>
-            </form>
-          </div>
-        </div>
-      )}
 
-      <UpgradePassModal
-        open={upgradeModalOpen}
-        reason={upgradeReason}
-        initialTier={upgradeInitialTier}
-        onClose={() => {
-          setUpgradeModalOpen(false);
-          setUpgradeReason(null);
-        }}
-      />
+              <form
+                onSubmit={handleCreateRecapSubmit}
+                className="flex-1 min-h-0 flex flex-col overflow-hidden"
+              >
+                <div className="flex-1 min-h-0 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-12 md:divide-x md:divide-slate-100">
+                  {/* Left Column: Pengaturan Rekap */}
+                  <div className="md:col-span-5 p-5 sm:p-6 space-y-5 md:overflow-y-auto">
+                    <div>
+                      <label
+                        htmlFor="recap-title-input"
+                        className="block text-xs font-semibold text-slate-700 mb-1.5"
+                      >
+                        Judul Rekap
+                      </label>
+                      <input
+                        id="recap-title-input"
+                        type="text"
+                        value={recapTitle}
+                        onChange={(e) => setRecapTitle(e.target.value)}
+                        maxLength={150}
+                        className="w-full min-h-10 px-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-2xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-500"
+                        placeholder="Contoh: Rekap Penjualan Sheet 1-3"
+                        required
+                      />
+                    </div>
+
+                    <div>
+                      <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Basis Perhitungan
+                      </span>
+                      <div
+                        role="radiogroup"
+                        aria-label="Basis perhitungan rekap"
+                        className="grid grid-cols-2 gap-1 p-1 bg-slate-100 border border-slate-200/80 rounded-full"
+                      >
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={recapBasis === 'responses'}
+                          onClick={() => {
+                            setRecapBasis('responses');
+                            setErrorMsg(null);
+                          }}
+                          className={`min-h-9 px-3 py-1.5 text-xs font-semibold rounded-full transition-colors cursor-pointer whitespace-nowrap ${
+                            recapBasis === 'responses'
+                              ? 'bg-white text-brand-700 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Jumlah Respons
+                        </button>
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={recapBasis === 'quota'}
+                          onClick={() => {
+                            setRecapBasis('quota');
+                            setErrorMsg(null);
+                          }}
+                          className={`min-h-9 px-3 py-1.5 text-xs font-semibold rounded-full transition-colors cursor-pointer whitespace-nowrap ${
+                            recapBasis === 'quota'
+                              ? 'bg-white text-brand-700 shadow-xs'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                        >
+                          Kuota Ditentukan
+                        </button>
+                      </div>
+                    </div>
+
+                    {hasSelectedApprovementForm && (
+                      <div>
+                        <label
+                          htmlFor="recap-approval-filter-select"
+                          className="block text-xs font-semibold text-slate-700 mb-1.5"
+                        >
+                          Filter Status Review &amp; Approval
+                        </label>
+                        <select
+                          id="recap-approval-filter-select"
+                          value={approvalFilter}
+                          onChange={(e) =>
+                            setApprovalFilter(e.target.value as RecapApprovalFilter)
+                          }
+                          className="w-full min-h-10 px-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-2xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-500 cursor-pointer"
+                        >
+                          {(
+                            Object.entries(RECAP_APPROVAL_FILTER_LABELS) as Array<
+                              [RecapApprovalFilter, string]
+                            >
+                          ).map(([val, label]) => (
+                            <option key={val} value={val}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    {!loadingForms && userForms.length > 0 && (
+                      <label className="flex items-start gap-2.5 pt-1 text-xs text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={includeAlreadyRecapped}
+                          onChange={(e) =>
+                            handleIncludeAlreadyRecappedChange(e.target.checked)
+                          }
+                          className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500 cursor-pointer"
+                        />
+                        <span>Sertakan formulir yang sudah pernah direkap</span>
+                      </label>
+                    )}
+
+                    {errorMsg && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2 p-3.5 bg-red-50 text-red-700 text-xs rounded-2xl border border-red-200"
+                      >
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{errorMsg}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Right Column: Pilih Formulir */}
+                  <div className="md:col-span-7 p-5 sm:p-6 pt-0 md:pt-6 flex flex-col min-h-[260px] md:min-h-0 md:overflow-hidden">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3 shrink-0">
+                      <div className="flex items-center gap-2 text-xs">
+                        <span className="font-semibold text-slate-800">
+                          Pilih Formulir
+                        </span>
+                        <span className="text-slate-500 font-mono tabular-nums">
+                          {selectedFormIds.length}/{maxFormsPerRecap}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {!loadingForms && createBatchGroups.groups.length > 0 && (
+                          <select
+                            value={createBatchFilter}
+                            onChange={(e) =>
+                              handleCreateBatchFilterChange(e.target.value)
+                            }
+                            aria-label="Filter formulir berdasarkan grup sheet"
+                            className="max-w-[180px] min-h-9 px-3 py-1.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-full focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-500 cursor-pointer"
+                          >
+                            <option value="__all__">Semua Grup Sheet</option>
+                            {createBatchGroups.groups.map((group) => (
+                              <option key={group.groupId} value={group.groupId}>
+                                {group.title} ({group.count})
+                              </option>
+                            ))}
+                            {createBatchGroups.hasStandalone && (
+                              <option value="__no_batch__">Tanpa Grup Sheet</option>
+                            )}
+                          </select>
+                        )}
+
+                        {!loadingForms && filteredCreateForms.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={handleToggleAllVisibleForms}
+                            className="min-h-9 px-3 py-1 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-full cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                          >
+                            {filteredCreateForms.every((f) =>
+                              selectedFormIds.includes(f.id),
+                            )
+                              ? 'Kosongkan'
+                              : 'Pilih semua'}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {loadingForms ? (
+                      <div className="flex-1 flex items-center justify-center py-10">
+                        <Loader2 className="w-5 h-5 text-brand-600 animate-spin" />
+                      </div>
+                    ) : userForms.length === 0 ? (
+                      <div className="flex-1 flex items-center justify-center border border-slate-200/80 bg-slate-50/60 rounded-2xl p-6 text-center">
+                        <p className="text-xs text-slate-500">
+                          Belum ada formulir berstatus Published atau Closed untuk direkap.
+                        </p>
+                      </div>
+                    ) : availableCreateForms.length === 0 ? (
+                      <div className="flex-1 flex items-center justify-center border border-slate-200/80 bg-slate-50/60 rounded-2xl p-6 text-center">
+                        <p className="text-xs text-slate-500">
+                          Semua formulir Published dan Closed sudah pernah direkap. Centang opsi di samping untuk menyertakannya kembali.
+                        </p>
+                      </div>
+                    ) : filteredCreateForms.length === 0 ? (
+                      <div className="flex-1 flex items-center justify-center border border-slate-200/80 bg-slate-50/60 rounded-2xl p-6 text-center">
+                        <p className="text-xs text-slate-500">
+                          Tidak ada formulir pada filter grup sheet ini.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex-1 min-h-0 max-h-72 md:max-h-none overflow-y-auto border border-slate-200/80 rounded-2xl divide-y divide-slate-100">
+                        {filteredCreateForms.map((form) => {
+                          const isSelected = selectedFormIds.includes(form.id);
+                          const hasQuota =
+                            typeof form.responseLimit === 'number' &&
+                            form.responseLimit >= 1;
+                          return (
+                            <div
+                              key={form.id}
+                              onClick={() => handleToggleForm(form.id)}
+                              className={`flex items-center justify-between gap-3 px-4 py-3 transition-colors cursor-pointer ${
+                                isSelected
+                                  ? 'bg-brand-50/50 text-brand-950'
+                                  : 'bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
+                                {isSelected ? (
+                                  <CheckSquare className="w-4 h-4 text-brand-600 shrink-0" />
+                                ) : (
+                                  <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-xs sm:text-sm font-medium truncate">
+                                    {form.title}
+                                  </p>
+                                  <p className="text-[11px] sm:text-xs text-slate-500 tabular-nums">
+                                    {form.status} · {form.responseCount}
+                                    {hasQuota ? `/${form.responseLimit}` : ''} jawaban
+                                    {form.batchNumber
+                                      ? ` · Sheet ${form.batchNumber}`
+                                      : ''}
+                                  </p>
+                                </div>
+                              </div>
+
+                              {recapBasis === 'quota' && (
+                                <div
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="shrink-0"
+                                >
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={1000000}
+                                    value={formQuotaInputs[form.id] ?? ''}
+                                    onChange={(e) => {
+                                      setErrorMsg(null);
+                                      setFormQuotaInputs((prev) => ({
+                                        ...prev,
+                                        [form.id]: e.target.value,
+                                      }));
+                                    }}
+                                    placeholder="Kuota"
+                                    aria-label={`Kuota untuk ${form.title}`}
+                                    className="w-24 px-2.5 py-1.5 text-xs font-mono tabular-nums text-right text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="px-5 sm:px-6 py-4 border-t border-slate-100 bg-slate-50 flex items-center justify-end gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    disabled={creating}
+                    onClick={() => setCreateModalOpen(false)}
+                    className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-full cursor-pointer transition-colors disabled:opacity-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creating || selectedFormIds.length === 0}
+                    className="inline-flex items-center gap-1.5 min-h-11 sm:min-h-9 px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs disabled:opacity-50 cursor-pointer transition-all active:scale-[0.98] whitespace-nowrap"
+                  >
+                    {creating && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>Buat Rekap</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        <UpgradePassModal
+          open={upgradeModalOpen}
+          reason={upgradeReason}
+          initialTier={upgradeInitialTier}
+          onClose={() => {
+            setUpgradeModalOpen(false);
+            setUpgradeReason(null);
+          }}
+        />
+      </div>
     </div>
   );
 }

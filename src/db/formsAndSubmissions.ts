@@ -47,16 +47,24 @@ import type {
   ApprovementRole,
   BatchGroupItem,
   ChoiceSettings,
+  ConsentQuestionSettings,
   ContentBlockSettings,
   ContentBlockStep,
   ContentBlockVariant,
+  DateQuestionSettings,
   FormStatus,
+  MetricsFieldType,
+  MetricsRowField,
+  MetricsRowSettings,
+  NumberMode,
+  NumberQuestionSettings,
   QuestionType,
   ReadOnlyTextSettings,
   TeamChoiceSettings,
   TextDisplaySize,
   TextDisplayStyle,
   UploadSettings,
+  WhatsAppQuestionSettings,
 } from '../types/form.ts';
 import type { SocialMediaQuestionSettings, SocialPlatform } from '../types/socialMedia.ts';
 import type {
@@ -83,8 +91,15 @@ export const MAX_BATCHES_PER_GROUP = 50;
 const VALID_QUESTION_TYPES = new Set<QuestionType>([
   'short_text',
   'long_text',
+  'number',
+  'date',
   'choice',
+  'dropdown',
+  'checkbox',
   'upload_file',
+  'metrics_row',
+  'consent',
+  'whatsapp',
   'choice_team',
   'social_media',
   'read_only_text',
@@ -173,6 +188,7 @@ export function serializeFormSummary(row: typeof forms.$inferSelect) {
     sensitiveVaultUpdatedAt: row.sensitiveVaultUpdatedAt
       ? row.sensitiveVaultUpdatedAt.toISOString()
       : null,
+    allowEditAnswers: Boolean(row.allowEditAnswers),
     bannerUrl: row.bannerUrl ?? '',
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -189,6 +205,11 @@ export function serializeFormQuestion(row: typeof formQuestions.$inferSelect) {
     order: row.order,
     ...(row.choiceSettings ? { choiceSettings: row.choiceSettings as ChoiceSettings } : {}),
     ...(row.uploadSettings ? { uploadSettings: row.uploadSettings as UploadSettings } : {}),
+    ...(row.numberSettings ? { numberSettings: row.numberSettings as NumberQuestionSettings } : {}),
+    ...(row.dateSettings ? { dateSettings: row.dateSettings as DateQuestionSettings } : {}),
+    ...(row.metricsSettings ? { metricsSettings: row.metricsSettings as MetricsRowSettings } : {}),
+    ...(row.consentSettings ? { consentSettings: row.consentSettings as ConsentQuestionSettings } : {}),
+    ...(row.whatsappSettings ? { whatsappSettings: row.whatsappSettings as WhatsAppQuestionSettings } : {}),
     ...(row.teamChoiceSettings
       ? { teamChoiceSettings: row.teamChoiceSettings as TeamChoiceSettings }
       : {}),
@@ -257,7 +278,10 @@ export function serializeSubmission(
   };
 }
 
-export function sanitizeChoiceSettings(cs?: Partial<ChoiceSettings>): ChoiceSettings {
+export function sanitizeChoiceSettings(
+  cs?: Partial<ChoiceSettings>,
+  forceMultiple = false,
+): ChoiceSettings {
   const rawOptions = Array.isArray(cs?.options) ? cs.options : [];
   const validOptions = rawOptions
     .map((opt) => (typeof opt === 'string' ? opt.trim().slice(0, CHOICE_OPTION_MAX_LENGTH) : ''))
@@ -265,7 +289,7 @@ export function sanitizeChoiceSettings(cs?: Partial<ChoiceSettings>): ChoiceSett
     .slice(0, CHOICE_MAX_OPTIONS);
 
   return {
-    allowMultiple: Boolean(cs?.allowMultiple),
+    allowMultiple: forceMultiple ? true : Boolean(cs?.allowMultiple),
     options: validOptions.length > 0 ? validOptions : ['Pilihan 1'],
     allowOther: cs?.allowOther !== false,
   };
@@ -279,11 +303,139 @@ export function sanitizeUploadSettings(us?: Partial<UploadSettings>): UploadSett
     )
     .slice(0, 5);
   const clampedSize = Math.min(25, Math.max(1, Math.round(Number(us?.maxSizeMB) || 5)));
+  const allowMultiple = Boolean(us?.allowMultiple);
+  const maxFiles = allowMultiple
+    ? Math.min(10, Math.max(2, Math.round(Number(us?.maxFiles) || 5)))
+    : undefined;
 
   return {
     acceptedTypes: filtered.length > 0 ? filtered : ['any'],
     maxSizeMB: clampedSize,
     isSensitive: Boolean(us?.isSensitive),
+    ...(allowMultiple ? { allowMultiple: true, maxFiles } : {}),
+  };
+}
+
+export function sanitizeNumberSettings(
+  ns?: Partial<NumberQuestionSettings>,
+): NumberQuestionSettings {
+  const mode: NumberMode = ns?.mode === 'currency' ? 'currency' : 'number';
+  const rawMin = ns?.min;
+  const rawMax = ns?.max;
+  const min =
+    typeof rawMin === 'number' && Number.isFinite(rawMin)
+      ? Math.max(-1_000_000_000_000, Math.min(1_000_000_000_000, rawMin))
+      : null;
+  let max =
+    typeof rawMax === 'number' && Number.isFinite(rawMax)
+      ? Math.max(-1_000_000_000_000, Math.min(1_000_000_000_000, rawMax))
+      : null;
+  if (min !== null && max !== null && max < min) {
+    max = min;
+  }
+  const allowDecimal = Boolean(ns?.allowDecimal);
+  const unit =
+    mode === 'number' && typeof ns?.unit === 'string'
+      ? ns.unit.trim().slice(0, 24)
+      : '';
+
+  return {
+    mode,
+    min,
+    max,
+    allowDecimal,
+    ...(unit ? { unit } : {}),
+  };
+}
+
+export function sanitizeDateSettings(
+  ds?: Partial<DateQuestionSettings>,
+): DateQuestionSettings {
+  return {
+    includeTime: Boolean(ds?.includeTime),
+  };
+}
+
+const VALID_METRICS_FIELD_TYPES = new Set<MetricsFieldType>([
+  'text',
+  'number',
+  'currency',
+]);
+
+export function sanitizeMetricsSettings(
+  ms?: Partial<MetricsRowSettings>,
+): MetricsRowSettings {
+  const rawFields = Array.isArray(ms?.fields) ? ms.fields : [];
+  const seenIds = new Set<string>();
+  const fields: MetricsRowField[] = [];
+
+  for (let i = 0; i < rawFields.slice(0, 6).length; i += 1) {
+    const item = rawFields[i];
+    if (!item || typeof item !== 'object') continue;
+    const rawId = typeof item.id === 'string' ? item.id.trim().slice(0, 48) : '';
+    let fieldId = /^[a-zA-Z0-9_-]+$/.test(rawId) ? rawId : `col_${i + 1}`;
+    while (seenIds.has(fieldId)) {
+      fieldId = `${fieldId}_${i + 1}`;
+    }
+    seenIds.add(fieldId);
+
+    const label =
+      (typeof item.label === 'string' ? item.label.trim() : '').slice(0, 80) ||
+      `Metrik ${fields.length + 1}`;
+    const type: MetricsFieldType = VALID_METRICS_FIELD_TYPES.has(
+      item.type as MetricsFieldType,
+    )
+      ? (item.type as MetricsFieldType)
+      : 'number';
+    const unit =
+      type !== 'currency' && typeof item.unit === 'string'
+        ? item.unit.trim().slice(0, 20)
+        : '';
+
+    fields.push({
+      id: fieldId,
+      label,
+      type,
+      ...(unit ? { unit } : {}),
+      required: Boolean(item.required),
+    });
+  }
+
+  if (fields.length === 0) {
+    fields.push(
+      { id: 'metric_1', label: 'Target', type: 'number', required: false },
+      { id: 'metric_2', label: 'Realisasi', type: 'number', required: false },
+    );
+  }
+
+  return { fields };
+}
+
+export function sanitizeConsentSettings(
+  cs?: Partial<ConsentQuestionSettings>,
+): ConsentQuestionSettings {
+  const statement =
+    typeof cs?.statement === 'string' ? cs.statement.trim().slice(0, 1500) : '';
+  const checkboxLabel =
+    (typeof cs?.checkboxLabel === 'string' ? cs.checkboxLabel.trim() : '').slice(
+      0,
+      200,
+    ) || 'Saya menyetujui pernyataan di atas';
+
+  return {
+    statement,
+    checkboxLabel,
+  };
+}
+
+export function sanitizeWhatsAppSettings(
+  ws?: Partial<WhatsAppQuestionSettings>,
+): WhatsAppQuestionSettings {
+  const rawCode =
+    typeof ws?.defaultCountryCode === 'string' ? ws.defaultCountryCode.trim() : '';
+  const digits = rawCode.replace(/\D/g, '').slice(0, 4);
+  return {
+    defaultCountryCode: digits ? `+${digits}` : '+62',
   };
 }
 
@@ -428,6 +580,23 @@ function getDefaultQuestionPayload(type: QuestionType, uploadMaxSizeMB = 5) {
       return { title: 'Pertanyaan Teks Singkat' };
     case 'long_text':
       return { title: 'Pertanyaan Teks Panjang' };
+    case 'number':
+      return {
+        title: 'Angka / Nominal',
+        numberSettings: {
+          mode: 'number' as NumberMode,
+          min: null,
+          max: null,
+          allowDecimal: false,
+        },
+      };
+    case 'date':
+      return {
+        title: 'Tanggal',
+        dateSettings: {
+          includeTime: false,
+        },
+      };
     case 'choice':
       return {
         title: 'Pertanyaan Pilihan',
@@ -437,12 +606,55 @@ function getDefaultQuestionPayload(type: QuestionType, uploadMaxSizeMB = 5) {
           allowOther: true,
         },
       };
+    case 'dropdown':
+      return {
+        title: 'Pilihan Dropdown',
+        choiceSettings: {
+          allowMultiple: false,
+          options: ['Opsi 1', 'Opsi 2', 'Opsi 3'],
+          allowOther: false,
+        },
+      };
+    case 'checkbox':
+      return {
+        title: 'Pertanyaan Checkbox',
+        choiceSettings: {
+          allowMultiple: true,
+          options: ['Pilihan 1', 'Pilihan 2'],
+          allowOther: false,
+        },
+      };
     case 'upload_file':
       return {
         title: 'Unggah File',
         uploadSettings: {
           acceptedTypes: ['any'] as UploadSettings['acceptedTypes'],
           maxSizeMB: Math.min(25, Math.max(1, Math.round(uploadMaxSizeMB) || 5)),
+        },
+      };
+    case 'metrics_row':
+      return {
+        title: 'Ringkasan Metrik',
+        metricsSettings: {
+          fields: [
+            { id: 'metric_1', label: 'Target', type: 'number' as MetricsFieldType, required: false },
+            { id: 'metric_2', label: 'Realisasi', type: 'number' as MetricsFieldType, required: false },
+          ],
+        },
+      };
+    case 'consent':
+      return {
+        title: 'Konfirmasi & Persetujuan',
+        consentSettings: {
+          statement: 'Saya menyatakan bahwa data yang saya kirimkan adalah benar dan dapat dipertanggungjawabkan.',
+          checkboxLabel: 'Saya menyetujui pernyataan di atas',
+        },
+      };
+    case 'whatsapp':
+      return {
+        title: 'Nomor WhatsApp',
+        whatsappSettings: {
+          defaultCountryCode: '+62',
         },
       };
     case 'choice_team':
@@ -519,7 +731,120 @@ export async function ensureFormQuotaColumnsDb(): Promise<void> {
   if (formQuotaColumnsEnsured) return;
   try {
     await db.execute(
+      sql`CREATE TABLE IF NOT EXISTS forms (
+        id text PRIMARY KEY,
+        title text NOT NULL,
+        description text NOT NULL DEFAULT '',
+        owner_id text NOT NULL,
+        owner_name text NOT NULL,
+        status text NOT NULL DEFAULT 'Draft',
+        is_archived boolean NOT NULL DEFAULT false,
+        archived_at timestamp with time zone,
+        current_version integer NOT NULL DEFAULT 1,
+        response_count integer NOT NULL DEFAULT 0,
+        response_limit integer,
+        per_user_response_limit integer,
+        take_item_list_id text,
+        take_item_list_title text,
+        batch_group_id text,
+        batch_number integer,
+        fee integer NOT NULL DEFAULT 0,
+        submission_open_at timestamp with time zone,
+        submission_close_at timestamp with time zone,
+        approvement_enabled boolean NOT NULL DEFAULT false,
+        approvement_roles jsonb NOT NULL DEFAULT '["owner"]'::jsonb,
+        submission_target_enabled boolean NOT NULL DEFAULT false,
+        submission_target_description text NOT NULL DEFAULT '',
+        submission_target_deadline_enabled boolean NOT NULL DEFAULT false,
+        submission_target_deadline_mode text NOT NULL DEFAULT 'respondent',
+        submission_target_fixed_deadline_at timestamp with time zone,
+        sensitive_vault_password_hash text,
+        sensitive_vault_version integer NOT NULL DEFAULT 1,
+        sensitive_vault_updated_at timestamp with time zone,
+        allow_edit_answers boolean NOT NULL DEFAULT false,
+        banner_url text NOT NULL DEFAULT '',
+        published_at timestamp with time zone,
+        created_at timestamp with time zone NOT NULL DEFAULT now(),
+        updated_at timestamp with time zone NOT NULL DEFAULT now()
+      )`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS is_archived boolean NOT NULL DEFAULT false`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS archived_at timestamp with time zone`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS current_version integer NOT NULL DEFAULT 1`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS response_count integer NOT NULL DEFAULT 0`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS response_limit integer`,
+    );
+    await db.execute(
       sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS per_user_response_limit integer`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS take_item_list_id text`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS take_item_list_title text`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS batch_group_id text`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS batch_number integer`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS fee integer NOT NULL DEFAULT 0`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS submission_open_at timestamp with time zone`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS submission_close_at timestamp with time zone`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS approvement_enabled boolean NOT NULL DEFAULT false`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS approvement_roles jsonb NOT NULL DEFAULT '["owner"]'::jsonb`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS submission_target_enabled boolean NOT NULL DEFAULT false`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS submission_target_description text NOT NULL DEFAULT ''`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS submission_target_deadline_enabled boolean NOT NULL DEFAULT false`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS submission_target_deadline_mode text NOT NULL DEFAULT 'respondent'`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS submission_target_fixed_deadline_at timestamp with time zone`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS sensitive_vault_password_hash text`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS sensitive_vault_version integer NOT NULL DEFAULT 1`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS sensitive_vault_updated_at timestamp with time zone`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS allow_edit_answers boolean NOT NULL DEFAULT false`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS banner_url text NOT NULL DEFAULT ''`,
+    );
+    await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS published_at timestamp with time zone`,
     );
     formQuotaColumnsEnsured = true;
   } catch (err) {
@@ -577,6 +902,7 @@ export async function createDraftFormDb(
   const cleanOwnerName = (ownerName.trim() || 'Pengguna').slice(0, 80);
 
   try {
+    await ensureFormQuotaColumnsDb();
     await db.insert(forms).values({
       id,
       title: 'Formulir Tanpa Judul',
@@ -814,6 +1140,29 @@ export async function updateFormApprovementDb(
     if (isAppHttpError(error)) throw error;
     logDbError('updateFormApprovementDb', error);
     throw new Error('Gagal memperbarui pengaturan Approvement formulir.', {
+      cause: error,
+    });
+  }
+}
+
+export async function updateFormEditAnswersDb(
+  formId: string,
+  ownerId: string,
+  allowEditAnswers: boolean,
+) {
+  try {
+    await assertFormEditable(formId, ownerId);
+    await db
+      .update(forms)
+      .set({
+        allowEditAnswers: Boolean(allowEditAnswers),
+        updatedAt: new Date(),
+      })
+      .where(eq(forms.id, formId));
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('updateFormEditAnswersDb', error);
+    throw new Error('Gagal memperbarui pengaturan edit jawaban formulir.', {
       cause: error,
     });
   }
@@ -1311,6 +1660,11 @@ export async function createFormBatchDb(
             order: idx,
             choiceSettings: q.choiceSettings ?? null,
             uploadSettings: q.uploadSettings ?? null,
+            numberSettings: q.numberSettings ?? null,
+            dateSettings: q.dateSettings ?? null,
+            metricsSettings: q.metricsSettings ?? null,
+            consentSettings: q.consentSettings ?? null,
+            whatsappSettings: q.whatsappSettings ?? null,
             teamChoiceSettings: q.teamChoiceSettings ?? null,
             socialMediaSettings: q.socialMediaSettings ?? null,
             readOnlyTextSettings: q.readOnlyTextSettings ?? null,
@@ -1447,6 +1801,11 @@ export async function addFormQuestionDb(
       order: Math.max(0, Math.floor(Number(order) || 0)),
       choiceSettings: defaults.choiceSettings ?? null,
       uploadSettings: defaults.uploadSettings ?? null,
+      numberSettings: 'numberSettings' in defaults ? defaults.numberSettings ?? null : null,
+      dateSettings: 'dateSettings' in defaults ? defaults.dateSettings ?? null : null,
+      metricsSettings: 'metricsSettings' in defaults ? defaults.metricsSettings ?? null : null,
+      consentSettings: 'consentSettings' in defaults ? defaults.consentSettings ?? null : null,
+      whatsappSettings: 'whatsappSettings' in defaults ? defaults.whatsappSettings ?? null : null,
       teamChoiceSettings: defaults.teamChoiceSettings ?? null,
       socialMediaSettings: defaults.socialMediaSettings ?? null,
       readOnlyTextSettings:
@@ -1477,6 +1836,11 @@ export async function saveFormQuestionDb(
     order?: unknown;
     choiceSettings?: Partial<ChoiceSettings>;
     uploadSettings?: Partial<UploadSettings>;
+    numberSettings?: Partial<NumberQuestionSettings>;
+    dateSettings?: Partial<DateQuestionSettings>;
+    metricsSettings?: Partial<MetricsRowSettings>;
+    consentSettings?: Partial<ConsentQuestionSettings>;
+    whatsappSettings?: Partial<WhatsAppQuestionSettings>;
     teamChoiceSettings?: Partial<TeamChoiceSettings>;
     socialMediaSettings?: Partial<SocialMediaQuestionSettings>;
     readOnlyTextSettings?: Partial<ReadOnlyTextSettings>;
@@ -1512,9 +1876,26 @@ export async function saveFormQuestionDb(
       required: isNonInputQuestionType(qType) ? false : Boolean(question.required),
       order: Math.min(500, Math.max(0, Math.floor(Number(question.order) || 0))),
       choiceSettings:
-        qType === 'choice' ? sanitizeChoiceSettings(question.choiceSettings) : null,
+        qType === 'choice' || qType === 'dropdown' || qType === 'checkbox'
+          ? sanitizeChoiceSettings(
+              qType === 'dropdown'
+                ? { ...question.choiceSettings, allowMultiple: false }
+                : question.choiceSettings,
+              qType === 'checkbox',
+            )
+          : null,
       uploadSettings:
         qType === 'upload_file' ? sanitizeUploadSettings(question.uploadSettings) : null,
+      numberSettings:
+        qType === 'number' ? sanitizeNumberSettings(question.numberSettings) : null,
+      dateSettings:
+        qType === 'date' ? sanitizeDateSettings(question.dateSettings) : null,
+      metricsSettings:
+        qType === 'metrics_row' ? sanitizeMetricsSettings(question.metricsSettings) : null,
+      consentSettings:
+        qType === 'consent' ? sanitizeConsentSettings(question.consentSettings) : null,
+      whatsappSettings:
+        qType === 'whatsapp' ? sanitizeWhatsAppSettings(question.whatsappSettings) : null,
       teamChoiceSettings:
         qType === 'choice_team'
           ? sanitizeTeamChoiceSettings(question.teamChoiceSettings)
@@ -1560,6 +1941,11 @@ export async function duplicateFormQuestionDb(
     required?: unknown;
     choiceSettings?: Partial<ChoiceSettings>;
     uploadSettings?: Partial<UploadSettings>;
+    numberSettings?: Partial<NumberQuestionSettings>;
+    dateSettings?: Partial<DateQuestionSettings>;
+    metricsSettings?: Partial<MetricsRowSettings>;
+    consentSettings?: Partial<ConsentQuestionSettings>;
+    whatsappSettings?: Partial<WhatsAppQuestionSettings>;
     teamChoiceSettings?: Partial<TeamChoiceSettings>;
     socialMediaSettings?: Partial<SocialMediaQuestionSettings>;
     readOnlyTextSettings?: Partial<ReadOnlyTextSettings>;
@@ -1597,12 +1983,37 @@ export async function duplicateFormQuestionDb(
       required: isNonInputQuestionType(qType) ? false : Boolean(source.required),
       order: Math.min(500, Math.max(0, Math.floor(Number(newOrder) || 0))),
       choiceSettings:
-        qType === 'choice' && source.choiceSettings
-          ? sanitizeChoiceSettings(source.choiceSettings)
+        (qType === 'choice' || qType === 'dropdown' || qType === 'checkbox') && source.choiceSettings
+          ? sanitizeChoiceSettings(
+              qType === 'dropdown'
+                ? { ...source.choiceSettings, allowMultiple: false }
+                : source.choiceSettings,
+              qType === 'checkbox',
+            )
           : null,
       uploadSettings:
         qType === 'upload_file' && source.uploadSettings
           ? sanitizeUploadSettings(source.uploadSettings)
+          : null,
+      numberSettings:
+        qType === 'number'
+          ? sanitizeNumberSettings(source.numberSettings)
+          : null,
+      dateSettings:
+        qType === 'date'
+          ? sanitizeDateSettings(source.dateSettings)
+          : null,
+      metricsSettings:
+        qType === 'metrics_row'
+          ? sanitizeMetricsSettings(source.metricsSettings)
+          : null,
+      consentSettings:
+        qType === 'consent'
+          ? sanitizeConsentSettings(source.consentSettings)
+          : null,
+      whatsappSettings:
+        qType === 'whatsapp'
+          ? sanitizeWhatsAppSettings(source.whatsappSettings)
           : null,
       teamChoiceSettings:
         qType === 'choice_team' && source.teamChoiceSettings
@@ -1708,6 +2119,33 @@ export async function getSensitiveQuestionIdsForFormDb(formId: string): Promise<
   return ids;
 }
 
+function maskSingleSensitiveFileObject(
+  obj: Record<string, unknown>,
+  key: string,
+  sensitiveQuestionIds?: Set<string>,
+): Record<string, unknown> | null {
+  const isFileLike =
+    'downloadURL' in obj || 'isSensitive' in obj || 'storagePath' in obj;
+  if (!isFileLike) return null;
+  const isSensitive =
+    isSensitiveStoragePath(obj.storagePath) ||
+    obj.isSensitive === true ||
+    Boolean(sensitiveQuestionIds?.has(key));
+  if (!isSensitive) return null;
+  return {
+    fileName: String(obj.fileName ?? 'file-sensitif').slice(0, 200),
+    fileSize: Math.max(0, Math.round(Number(obj.fileSize) || 0)),
+    contentType: String(obj.contentType ?? 'application/octet-stream').slice(0, 120),
+    storagePath: '',
+    downloadURL: '',
+    isSensitive: true,
+    locked: true,
+    ...(obj.storageProvider === 'r2' || obj.storageProvider === 'vault'
+      ? { storageProvider: obj.storageProvider }
+      : {}),
+  };
+}
+
 export function maskSensitiveAnswersMap(
   answers: Record<string, unknown>,
   sensitiveQuestionIds?: Set<string>,
@@ -1717,27 +2155,30 @@ export function maskSensitiveAnswersMap(
   }
   const masked: Record<string, unknown> = {};
   for (const [key, val] of Object.entries(answers)) {
+    if (Array.isArray(val)) {
+      const hasFileObjects = val.some(
+        (item) =>
+          item &&
+          typeof item === 'object' &&
+          !Array.isArray(item) &&
+          ('downloadURL' in item || 'isSensitive' in item || 'storagePath' in item),
+      );
+      if (hasFileObjects) {
+        masked[key] = val.map((item) => {
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            const obj = item as Record<string, unknown>;
+            return maskSingleSensitiveFileObject(obj, key, sensitiveQuestionIds) ?? obj;
+          }
+          return item;
+        });
+        continue;
+      }
+    }
     if (val && typeof val === 'object' && !Array.isArray(val)) {
       const obj = val as Record<string, unknown>;
-      const isFileLike =
-        'downloadURL' in obj || 'isSensitive' in obj || 'storagePath' in obj;
-      const isSensitive =
-        isSensitiveStoragePath(obj.storagePath) ||
-        obj.isSensitive === true ||
-        (Boolean(sensitiveQuestionIds?.has(key)) && isFileLike);
-      if (isSensitive) {
-        masked[key] = {
-          fileName: String(obj.fileName ?? 'file-sensitif').slice(0, 200),
-          fileSize: Math.max(0, Math.round(Number(obj.fileSize) || 0)),
-          contentType: String(obj.contentType ?? 'application/octet-stream').slice(0, 120),
-          storagePath: '',
-          downloadURL: '',
-          isSensitive: true,
-          locked: true,
-          ...(obj.storageProvider === 'r2' || obj.storageProvider === 'vault'
-            ? { storageProvider: obj.storageProvider }
-            : {}),
-        };
+      const maskedObj = maskSingleSensitiveFileObject(obj, key, sensitiveQuestionIds);
+      if (maskedObj) {
+        masked[key] = maskedObj;
         continue;
       }
     }
@@ -1758,6 +2199,87 @@ function serializeSubmissionMasked(
   };
 }
 
+function sanitizeSingleFilePayload(
+  fileAns: Record<string, unknown>,
+  key: string,
+  fileIndex: number | undefined,
+  ctx?: {
+    formId: string;
+    submissionId: string;
+    sensitiveQuestionIds: Set<string>;
+    existingAnswers?: Record<string, unknown>;
+  },
+): Record<string, unknown> | null {
+  const rawStoragePath = String(fileAns.storagePath ?? '').trim().slice(0, 300);
+  const isSensitiveQuestion = Boolean(ctx?.sensitiveQuestionIds.has(key));
+  const isSensitivePayload =
+    isSensitiveQuestion ||
+    fileAns.isSensitive === true ||
+    isSensitiveStoragePath(rawStoragePath);
+
+  if (isSensitivePayload) {
+    if (!rawStoragePath && ctx?.existingAnswers) {
+      const existingVal = ctx.existingAnswers[key];
+      if (Array.isArray(existingVal)) {
+        const matchExisting =
+          (typeof fileIndex === 'number' &&
+          existingVal[fileIndex] &&
+          typeof existingVal[fileIndex] === 'object'
+            ? existingVal[fileIndex]
+            : existingVal.find(
+                (item) =>
+                  item &&
+                  typeof item === 'object' &&
+                  String((item as Record<string, unknown>).fileName ?? '') ===
+                    String(fileAns.fileName ?? ''),
+              )) as Record<string, unknown> | undefined;
+        if (matchExisting && isSensitiveStoragePath(matchExisting.storagePath)) {
+          return matchExisting;
+        }
+      } else if (
+        existingVal &&
+        typeof existingVal === 'object' &&
+        !Array.isArray(existingVal) &&
+        isSensitiveStoragePath((existingVal as Record<string, unknown>).storagePath)
+      ) {
+        return existingVal as Record<string, unknown>;
+      }
+    }
+
+    if (!rawStoragePath) {
+      return null;
+    }
+
+    const expectedPrefix = ctx
+      ? `sensitive:sensitive/forms/${ctx.formId}/${ctx.submissionId}/`
+      : 'sensitive:sensitive/forms/';
+    if (
+      !isSensitiveStoragePath(rawStoragePath) ||
+      !rawStoragePath.startsWith(expectedPrefix)
+    ) {
+      throw new AppHttpError(400, 'Referensi sensitif content tidak valid.');
+    }
+
+    return {
+      fileName: String(fileAns.fileName ?? 'file-sensitif').slice(0, 200),
+      fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
+      contentType: String(fileAns.contentType ?? 'application/octet-stream').slice(0, 120),
+      storagePath: rawStoragePath,
+      downloadURL: '',
+      isSensitive: true,
+      storageProvider: fileAns.storageProvider === 'r2' ? 'r2' : 'vault',
+    };
+  }
+
+  return {
+    fileName: String(fileAns.fileName ?? 'file').slice(0, 200),
+    fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
+    contentType: String(fileAns.contentType ?? 'application/octet-stream').slice(0, 120),
+    storagePath: rawStoragePath,
+    downloadURL: sanitizeHttpOnlyUrl(fileAns.downloadURL),
+  };
+}
+
 function sanitizeAnswersPayload(
   raw: unknown,
   ctx?: {
@@ -1773,66 +2295,94 @@ function sanitizeAnswersPayload(
   const clean: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>).slice(0, 100)) {
     if (!key) continue;
+
+    if (Array.isArray(value)) {
+      const looksLikeFileArray =
+        value.length > 0 &&
+        value.every(
+          (item) =>
+            item &&
+            typeof item === 'object' &&
+            !Array.isArray(item) &&
+            ('downloadURL' in item || 'isSensitive' in item || 'storagePath' in item),
+        );
+      if (looksLikeFileArray) {
+        const sanitizedList: Record<string, unknown>[] = [];
+        for (let idx = 0; idx < value.slice(0, 10).length; idx += 1) {
+          const item = value[idx] as Record<string, unknown>;
+          const cleanFile = sanitizeSingleFilePayload(item, key, idx, ctx);
+          if (cleanFile) sanitizedList.push(cleanFile);
+        }
+        if (sanitizedList.length > 0) {
+          clean[key] = sanitizedList;
+        }
+        continue;
+      }
+      // String array (e.g., checkbox options)
+      clean[key] = value
+        .slice(0, 50)
+        .map((v) => String(v ?? '').slice(0, 300));
+      continue;
+    }
+
     if (
       value &&
       typeof value === 'object' &&
       !Array.isArray(value) &&
       ('downloadURL' in value || 'isSensitive' in value)
     ) {
-      const fileAns = value as Record<string, unknown>;
-      const rawStoragePath = String(fileAns.storagePath ?? '').trim().slice(0, 300);
-      const isSensitiveQuestion = Boolean(ctx?.sensitiveQuestionIds.has(key));
-      const isSensitivePayload =
-        isSensitiveQuestion ||
-        fileAns.isSensitive === true ||
-        isSensitiveStoragePath(rawStoragePath);
-
-      if (isSensitivePayload) {
-        if (!rawStoragePath && ctx?.existingAnswers) {
-          const existingVal = ctx.existingAnswers[key];
-          if (
-            existingVal &&
-            typeof existingVal === 'object' &&
-            !Array.isArray(existingVal) &&
-            isSensitiveStoragePath((existingVal as Record<string, unknown>).storagePath)
-          ) {
-            clean[key] = existingVal;
-            continue;
+      const cleanFile = sanitizeSingleFilePayload(
+        value as Record<string, unknown>,
+        key,
+        undefined,
+        ctx,
+      );
+      if (cleanFile) {
+        clean[key] = cleanFile;
+      }
+    } else if (
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      (value as { kind?: unknown }).kind === 'metrics_row'
+    ) {
+      const rawMetrics = value as { values?: unknown };
+      const rawValues =
+        rawMetrics.values && typeof rawMetrics.values === 'object' && !Array.isArray(rawMetrics.values)
+          ? (rawMetrics.values as Record<string, unknown>)
+          : {};
+      const cleanValues: Record<string, string | number> = {};
+      for (const [colKey, colVal] of Object.entries(rawValues).slice(0, 10)) {
+        const safeColKey = colKey.trim().slice(0, 64);
+        if (!safeColKey) continue;
+        if (typeof colVal === 'number' && Number.isFinite(colVal)) {
+          cleanValues[safeColKey] = colVal;
+        } else if (typeof colVal === 'string') {
+          const trimmed = colVal.trim().slice(0, 500);
+          if (trimmed !== '') {
+            cleanValues[safeColKey] = trimmed;
           }
         }
-
-        if (!rawStoragePath) {
-          continue;
-        }
-
-        const expectedPrefix = ctx
-          ? `sensitive:sensitive/forms/${ctx.formId}/${ctx.submissionId}/`
-          : 'sensitive:sensitive/forms/';
-        if (
-          !isSensitiveStoragePath(rawStoragePath) ||
-          !rawStoragePath.startsWith(expectedPrefix)
-        ) {
-          throw new AppHttpError(400, 'Referensi sensitif content tidak valid.');
-        }
-
-        clean[key] = {
-          fileName: String(fileAns.fileName ?? 'file-sensitif').slice(0, 200),
-          fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
-          contentType: String(fileAns.contentType ?? 'application/octet-stream').slice(0, 120),
-          storagePath: rawStoragePath,
-          downloadURL: '',
-          isSensitive: true,
-          storageProvider: fileAns.storageProvider === 'r2' ? 'r2' : 'vault',
-        };
-      } else {
-        clean[key] = {
-          fileName: String(fileAns.fileName ?? 'file').slice(0, 200),
-          fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
-          contentType: String(fileAns.contentType ?? 'application/octet-stream').slice(0, 120),
-          storagePath: rawStoragePath,
-          downloadURL: sanitizeHttpOnlyUrl(fileAns.downloadURL),
-        };
       }
+      clean[key] = {
+        kind: 'metrics_row',
+        values: cleanValues,
+      };
+    } else if (
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      (value as { kind?: unknown }).kind === 'consent'
+    ) {
+      const rawConsent = value as { agreed?: unknown; agreedAt?: unknown };
+      const agreed = Boolean(rawConsent.agreed);
+      clean[key] = {
+        kind: 'consent',
+        agreed,
+        ...(agreed && typeof rawConsent.agreedAt === 'string' && rawConsent.agreedAt
+          ? { agreedAt: rawConsent.agreedAt.slice(0, 40) }
+          : {}),
+      };
     } else if (
       value &&
       typeof value === 'object' &&
@@ -1876,6 +2426,12 @@ function sanitizeAnswersPayload(
       } else {
         clean[key] = value;
       }
+    } else if (typeof value === 'number') {
+      if (Number.isFinite(value)) {
+        clean[key] = value;
+      }
+    } else if (typeof value === 'string') {
+      clean[key] = value.slice(0, 10000);
     } else {
       clean[key] = value;
     }
@@ -2242,30 +2798,36 @@ export async function getUserRevisionSubmissionForFormDb(
 ) {
   if (!isSafeId(formId) || !isSafeId(userId)) return null;
   try {
-    const rows = await db
-      .select()
-      .from(submissions)
-      .where(
-        and(
-          eq(submissions.formId, formId),
-          eq(submissions.userId, userId),
-          eq(submissions.approvalStatus, 'revision'),
-        ),
-      )
-      .orderBy(desc(submissions.submittedAt))
-      .limit(1);
-
-    const sub = rows[0];
-    if (!sub) return null;
-
     const [formRows, sensitiveQuestionIds] = await Promise.all([
       db
-        .select({ approvementEnabled: forms.approvementEnabled })
+        .select({
+          approvementEnabled: forms.approvementEnabled,
+          allowEditAnswers: forms.allowEditAnswers,
+        })
         .from(forms)
         .where(eq(forms.id, formId))
         .limit(1),
       getSensitiveQuestionIdsForFormDb(formId),
     ]);
+
+    const allowEdit = Boolean(formRows[0]?.allowEditAnswers);
+    const condition = allowEdit
+      ? and(eq(submissions.formId, formId), eq(submissions.userId, userId))
+      : and(
+          eq(submissions.formId, formId),
+          eq(submissions.userId, userId),
+          eq(submissions.approvalStatus, 'revision'),
+        );
+
+    const rows = await db
+      .select()
+      .from(submissions)
+      .where(condition)
+      .orderBy(desc(submissions.submittedAt))
+      .limit(1);
+
+    const sub = rows[0];
+    if (!sub) return null;
 
     return serializeSubmissionMasked(
       sub,
@@ -3119,6 +3681,7 @@ export async function getSubmissionSensitiveFileForOwnerDb(
   submissionId: string,
   questionId: string,
   ownerId: string,
+  fileIndex?: number,
 ): Promise<{
   fileName: string;
   contentType: string;
@@ -3143,20 +3706,30 @@ export async function getSubmissionSensitiveFileForOwnerDb(
 
   const answersObj = (sub.answers as Record<string, unknown>) ?? {};
   const rawAns = answersObj[questionId];
-  if (!rawAns || typeof rawAns !== 'object' || Array.isArray(rawAns)) {
+  let resolvedFileObj: Record<string, unknown> | null = null;
+  if (Array.isArray(rawAns)) {
+    const idx = typeof fileIndex === 'number' && fileIndex >= 0 ? fileIndex : 0;
+    const item = rawAns[idx];
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      resolvedFileObj = item as Record<string, unknown>;
+    }
+  } else if (rawAns && typeof rawAns === 'object') {
+    resolvedFileObj = rawAns as Record<string, unknown>;
+  }
+
+  if (!resolvedFileObj) {
     throw new AppHttpError(404, 'Lampiran sensitif content tidak ditemukan.');
   }
 
-  const fileAns = rawAns as Record<string, unknown>;
-  const storagePath = String(fileAns.storagePath ?? '').trim();
+  const storagePath = String(resolvedFileObj.storagePath ?? '').trim();
   if (!isSensitiveStoragePath(storagePath)) {
     throw new AppHttpError(400, 'Lampiran ini bukan file terenkripsi brankas.');
   }
 
   return {
-    fileName: String(fileAns.fileName ?? 'file-sensitif').slice(0, 200),
-    contentType: String(fileAns.contentType ?? 'application/octet-stream').slice(0, 120),
-    fileSize: Math.max(0, Math.round(Number(fileAns.fileSize) || 0)),
+    fileName: String(resolvedFileObj.fileName ?? 'file-sensitif').slice(0, 200),
+    contentType: String(resolvedFileObj.contentType ?? 'application/octet-stream').slice(0, 120),
+    fileSize: Math.max(0, Math.round(Number(resolvedFileObj.fileSize) || 0)),
     storagePath,
   };
 }
@@ -3257,13 +3830,36 @@ function sanitizeTemplateQuestionSnapshots(
       order: sanitized.length,
     };
 
-    if (qType === 'choice') {
+    if (qType === 'choice' || qType === 'dropdown' || qType === 'checkbox') {
       snapshot.choiceSettings = sanitizeChoiceSettings(
-        item.choiceSettings as Partial<ChoiceSettings>,
+        qType === 'dropdown'
+          ? { ...(item.choiceSettings as Partial<ChoiceSettings>), allowMultiple: false }
+          : (item.choiceSettings as Partial<ChoiceSettings>),
+        qType === 'checkbox',
       );
     } else if (qType === 'upload_file') {
       snapshot.uploadSettings = sanitizeUploadSettings(
         item.uploadSettings as Partial<UploadSettings>,
+      );
+    } else if (qType === 'number') {
+      snapshot.numberSettings = sanitizeNumberSettings(
+        item.numberSettings as Partial<NumberQuestionSettings>,
+      );
+    } else if (qType === 'date') {
+      snapshot.dateSettings = sanitizeDateSettings(
+        item.dateSettings as Partial<DateQuestionSettings>,
+      );
+    } else if (qType === 'metrics_row') {
+      snapshot.metricsSettings = sanitizeMetricsSettings(
+        item.metricsSettings as Partial<MetricsRowSettings>,
+      );
+    } else if (qType === 'consent') {
+      snapshot.consentSettings = sanitizeConsentSettings(
+        item.consentSettings as Partial<ConsentQuestionSettings>,
+      );
+    } else if (qType === 'whatsapp') {
+      snapshot.whatsappSettings = sanitizeWhatsAppSettings(
+        item.whatsappSettings as Partial<WhatsAppQuestionSettings>,
       );
     } else if (qType === 'choice_team') {
       snapshot.teamChoiceSettings = sanitizeTeamChoiceSettings(
@@ -3593,6 +4189,7 @@ export async function createFormTemplateFromFormDb(
       submissionTargetFixedDeadlineAt: sourceForm.submissionTargetFixedDeadlineAt
         ? sourceForm.submissionTargetFixedDeadlineAt.toISOString()
         : null,
+      allowEditAnswers: Boolean(sourceForm.allowEditAnswers),
       bannerUrl: sourceForm.bannerUrl ?? '',
     };
 
@@ -3610,6 +4207,11 @@ export async function createFormTemplateFromFormDb(
         order: idx,
         ...(q.choiceSettings ? { choiceSettings: q.choiceSettings } : {}),
         ...(q.uploadSettings ? { uploadSettings: q.uploadSettings } : {}),
+        ...(q.numberSettings ? { numberSettings: q.numberSettings } : {}),
+        ...(q.dateSettings ? { dateSettings: q.dateSettings } : {}),
+        ...(q.metricsSettings ? { metricsSettings: q.metricsSettings } : {}),
+        ...(q.consentSettings ? { consentSettings: q.consentSettings } : {}),
+        ...(q.whatsappSettings ? { whatsappSettings: q.whatsappSettings } : {}),
         ...(q.teamChoiceSettings ? { teamChoiceSettings: q.teamChoiceSettings } : {}),
         ...(q.socialMediaSettings ? { socialMediaSettings: q.socialMediaSettings } : {}),
         ...(q.readOnlyTextSettings ? { readOnlyTextSettings: q.readOnlyTextSettings } : {}),
@@ -3922,6 +4524,7 @@ export async function createFormFromTemplateDb(
             ? 'owner'
             : 'respondent',
         submissionTargetFixedDeadlineAt: restoredFixedDeadlineAt,
+        allowEditAnswers: Boolean(settings.allowEditAnswers),
         bannerUrl: cleanBannerUrl,
         createdAt: now,
         updatedAt: now,
@@ -3952,6 +4555,11 @@ export async function createFormFromTemplateDb(
             order: idx,
             choiceSettings: q.choiceSettings ?? null,
             uploadSettings: q.uploadSettings ?? null,
+            numberSettings: q.numberSettings ?? null,
+            dateSettings: q.dateSettings ?? null,
+            metricsSettings: q.metricsSettings ?? null,
+            consentSettings: q.consentSettings ?? null,
+            whatsappSettings: q.whatsappSettings ?? null,
             teamChoiceSettings: q.teamChoiceSettings ?? null,
             socialMediaSettings: q.socialMediaSettings ?? null,
             readOnlyTextSettings: q.readOnlyTextSettings ?? null,
@@ -4097,6 +4705,11 @@ export async function createFormFromSystemPresetDb(input: {
                     ),
                   }
                 : (q.uploadSettings ?? null),
+            numberSettings: null,
+            dateSettings: null,
+            metricsSettings: null,
+            consentSettings: null,
+            whatsappSettings: null,
             teamChoiceSettings: q.teamChoiceSettings ?? null,
             socialMediaSettings: q.socialMediaSettings ?? null,
             readOnlyTextSettings: q.readOnlyTextSettings ?? null,

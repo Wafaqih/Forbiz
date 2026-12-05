@@ -100,6 +100,7 @@ import {
   importFormSubmissionsDb,
   updateBatchGroupTitleDb,
   updateFormApprovementDb,
+  updateFormEditAnswersDb,
   updateFormMetadataDb,
   updateFormPrivateFeeDb,
   updateFormResponseLimitDb,
@@ -1264,6 +1265,29 @@ export function createAppRoutes(): Router {
   );
 
   router.patch(
+    '/forms/:formId/edit-answers',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        await updateFormEditAnswersDb(
+          formId,
+          req.user!.uid,
+          Boolean(req.body?.allowEditAnswers),
+        );
+        broadcastTopics(
+          `form:${formId}`,
+          `forms:mine:${req.user!.uid}`,
+          `dashboard:performance:${req.user!.uid}`,
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui pengaturan edit jawaban formulir.');
+      }
+    },
+  );
+
+  router.patch(
     '/forms/:formId/submission-target-config',
     requireAuth,
     async (req: AuthRequest, res: Response) => {
@@ -1622,6 +1646,13 @@ export function createAppRoutes(): Router {
 
         const submissionId = String(req.body?.submissionId ?? '');
         const questionId = String(req.body?.questionId ?? '');
+        const rawFileIndex = req.body?.fileIndex;
+        const fileIndex =
+          typeof rawFileIndex === 'number' &&
+          Number.isInteger(rawFileIndex) &&
+          rawFileIndex >= 0
+            ? rawFileIndex
+            : undefined;
         const mode = req.body?.mode === 'download' ? 'download' : 'view';
 
         const fileMeta = await getSubmissionSensitiveFileForOwnerDb(
@@ -1629,6 +1660,7 @@ export function createAppRoutes(): Router {
           submissionId,
           questionId,
           ownerId,
+          fileIndex,
         );
         const plaintext = await readAndDecryptSensitiveFile(fileMeta.storagePath);
 

@@ -4,16 +4,19 @@ import {
   type SheetColumn,
   type SummaryGroupBy,
 } from '@/src/services/liveSheetService';
-import type { SubmissionRecord } from '@/src/types/form';
+import type { FormQuestion, SubmissionRecord } from '@/src/types/form';
+import { formatNumberValue } from '@/src/utils/formFieldUtils';
 
 interface LiveSheetSummaryCardProps {
   submissions: SubmissionRecord[];
   columns: SheetColumn[];
+  questions?: FormQuestion[];
 }
 
 export function LiveSheetSummaryCard({
   submissions,
   columns,
+  questions,
 }: LiveSheetSummaryCardProps) {
   const [groupBy, setGroupBy] = useState<SummaryGroupBy>('__userName__');
 
@@ -41,12 +44,29 @@ export function LiveSheetSummaryCard({
     [activeGroupBy, options],
   );
 
+  const activeQuestion = useMemo(
+    () =>
+      columns.find((col) => col.id === activeGroupBy)?.question ??
+      questions?.find((q) => q.id === activeGroupBy),
+    [activeGroupBy, columns, questions],
+  );
+
   const summary = useMemo(
-    () => buildSheetSummary(submissions, activeGroupBy),
-    [activeGroupBy, submissions],
+    () => buildSheetSummary(submissions, activeGroupBy, activeQuestion),
+    [activeGroupBy, activeQuestion, submissions],
   );
 
   if (submissions.length === 0) return null;
+
+  const numStat = summary.numericSummary;
+  const formatStat = (value: number, forceDecimal = false) =>
+    numStat
+      ? formatNumberValue(value, {
+          mode: numStat.mode,
+          allowDecimal: forceDecimal || numStat.allowDecimal,
+          unit: numStat.unit,
+        })
+      : String(value);
 
   return (
     <section
@@ -74,6 +94,31 @@ export function LiveSheetSummaryCard({
           ))}
         </select>
       </div>
+
+      {numStat && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 bg-slate-50/70 border-b border-slate-200">
+          <div className="px-4 py-3">
+            <p className="text-xs font-medium text-slate-500">
+              Total ({numStat.count} nilai)
+            </p>
+            <p className="mt-0.5 text-sm font-semibold text-slate-900 font-mono tabular-nums">
+              {formatStat(numStat.sum)}
+            </p>
+          </div>
+          <div className="px-4 py-3">
+            <p className="text-xs font-medium text-slate-500">Rata-rata</p>
+            <p className="mt-0.5 text-sm font-semibold text-slate-900 font-mono tabular-nums">
+              {formatStat(numStat.average, true)}
+            </p>
+          </div>
+          <div className="px-4 py-3">
+            <p className="text-xs font-medium text-slate-500">Min – Maks</p>
+            <p className="mt-0.5 text-sm font-semibold text-slate-900 font-mono tabular-nums">
+              {formatStat(numStat.min)} – {formatStat(numStat.max)}
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="max-h-80 overflow-y-auto">
         <table className="w-full text-left border-collapse">

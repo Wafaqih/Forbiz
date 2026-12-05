@@ -938,6 +938,7 @@ export interface SensitivePreviewTarget {
   formId: string;
   submissionId: string;
   questionId: string;
+  fileIndex?: number;
   respondentName: string;
   file: UploadedFileAnswer;
 }
@@ -1021,6 +1022,7 @@ export function SensitiveFilePreviewModal({
     fetchDecryptedSensitiveFileBlob(target.formId, {
       submissionId: target.submissionId,
       questionId: target.questionId,
+      ...(typeof target.fileIndex === 'number' ? { fileIndex: target.fileIndex } : {}),
       mode: 'view',
     })
       .then((res) => {
@@ -1079,6 +1081,7 @@ export function SensitiveFilePreviewModal({
       const res = await fetchDecryptedSensitiveFileBlob(target.formId, {
         submissionId: target.submissionId,
         questionId: target.questionId,
+        ...(typeof target.fileIndex === 'number' ? { fileIndex: target.fileIndex } : {}),
         mode: 'download',
       });
       const url = URL.createObjectURL(res.blob);
