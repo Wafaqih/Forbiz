@@ -49,7 +49,7 @@ erDiagram
 ### A. Billing & Subscriptions
 
 #### 1. `user_subscriptions`
-Menyimpan status paket langganan, kedaluwarsa Pass, flag agensi permanen, dan penghitung kumulatif pembuatan formulir.
+Menyimpan status paket langganan, kedaluwarsa paket, flag Business permanen, serta penghitung pembuatan formulir (kumulatif & bulanan untuk Starter).
 - **Primary Key:** `uid`
 - **Index/Constraint:** `uid` (PK)
 
@@ -58,9 +58,11 @@ Menyimpan status paket langganan, kedaluwarsa Pass, flag agensi permanen, dan pe
 | `uid` | `text` | PK, NOT NULL | ID pengguna (`users.uid`) |
 | `email` | `text` | NOT NULL | Email pengguna ternormalisasi (lowercase) |
 | `plan_tier` | `text` | NOT NULL, default `'starter'` | `'starter' \| 'pic' \| 'creator' \| 'agency'` |
-| `is_permanent_agency` | `boolean` | NOT NULL, default `false` | Status Agensi permanen |
-| `plan_expires_at` | `timestamptz` | NULL | Waktu berakhir Pass 30 hari |
+| `is_permanent_agency` | `boolean` | NOT NULL, default `false` | Status Business permanen |
+| `plan_expires_at` | `timestamptz` | NULL | Waktu berakhir paket aktif |
 | `forms_created_total` | `integer` | NOT NULL, default `0` | Total kumulatif formulir pernah dibuat (tidak berkurang saat hapus form) |
+| `forms_created_monthly` | `integer` | NOT NULL, default `0` | Jumlah formulir dibuat pada bulan berjalan (`forms_quota_month_key`, dipakai untuk kuota bulanan Starter) |
+| `forms_quota_month_key` | `text` | NULL | Kunci bulan (`YYYY-MM`, zona `Asia/Jakarta`) untuk reset kuota bulanan Starter |
 | `created_at` | `timestamptz` | NOT NULL, default `now()` | Waktu pembuatan record |
 | `updated_at` | `timestamptz` | NOT NULL, default `now()` | Waktu pembaruan terakhir |
 

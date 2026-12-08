@@ -798,6 +798,125 @@ html.theme-dark .fb-finance-highlight {
   background-color: rgba(255, 255, 255, 0.24);
 }
 
+/* Tier Card Visual Hierarchy (Light & Dark Safe) */
+.fb-tier-starter {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  box-shadow: none;
+}
+
+html.dark .fb-tier-starter,
+html.theme-dark .fb-tier-starter {
+  background-color: rgba(15, 23, 42, 0.5);
+  border-color: rgba(51, 65, 85, 0.68);
+}
+
+.fb-tier-plus {
+  background-color: #ffffff;
+  border: 1px solid #d1fae5;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+}
+
+html.dark .fb-tier-plus,
+html.theme-dark .fb-tier-plus {
+  background-color: rgba(15, 23, 42, 0.92);
+  border-color: rgba(16, 185, 129, 0.28);
+  box-shadow: 0 6px 20px -10px rgba(2, 6, 23, 0.45);
+}
+
+.fb-tier-plus-cta {
+  background-color: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+.fb-tier-plus-cta:hover:not(:disabled) {
+  background-color: #d1fae5;
+  border-color: #6ee7b7;
+}
+
+.fb-tier-plus-cta:disabled {
+  background-color: #f1f5f9;
+  color: #64748b;
+  border-color: transparent;
+}
+
+html.dark .fb-tier-plus-cta,
+html.theme-dark .fb-tier-plus-cta {
+  background-color: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+html.dark .fb-tier-plus-cta:hover:not(:disabled),
+html.theme-dark .fb-tier-plus-cta:hover:not(:disabled) {
+  background-color: rgba(16, 185, 129, 0.24);
+  border-color: rgba(52, 211, 153, 0.5);
+}
+
+html.dark .fb-tier-plus-cta:disabled,
+html.theme-dark .fb-tier-plus-cta:disabled {
+  background-color: #1e293b;
+  color: #94a3b8;
+  border-color: transparent;
+}
+
+.fb-tier-pro {
+  background:
+    radial-gradient(75% 48% at 90% 0%, rgba(0, 99, 255, 0.1) 0%, rgba(0, 99, 255, 0) 72%),
+    linear-gradient(170deg, #eff6ff 0%, #e0edff 55%, #f5f9ff 100%);
+  border: 1.5px solid rgba(0, 99, 255, 0.45);
+  box-shadow: 0 14px 32px -14px rgba(0, 99, 255, 0.22);
+}
+
+html.dark .fb-tier-pro,
+html.theme-dark .fb-tier-pro {
+  background:
+    radial-gradient(75% 48% at 90% 0%, rgba(59, 130, 246, 0.2) 0%, rgba(59, 130, 246, 0) 72%),
+    linear-gradient(170deg, rgba(30, 64, 175, 0.34) 0%, rgba(15, 31, 68, 0.94) 62%, rgba(15, 23, 42, 0.96) 100%);
+  border-color: rgba(59, 130, 246, 0.58);
+  box-shadow: 0 16px 34px -14px rgba(2, 6, 23, 0.65);
+}
+
+.fb-tier-business {
+  background:
+    radial-gradient(65% 42% at 92% 0%, rgba(251, 191, 36, 0.15) 0%, rgba(251, 191, 36, 0) 72%),
+    linear-gradient(155deg, #1e293b 0%, #0f172a 58%, #090f1d 100%);
+  border: 1.5px solid rgba(245, 158, 11, 0.48);
+  box-shadow: 0 18px 40px -16px rgba(15, 23, 42, 0.44);
+  color: #ffffff;
+}
+
+html.dark .fb-tier-business,
+html.theme-dark .fb-tier-business {
+  background:
+    radial-gradient(65% 42% at 92% 0%, rgba(251, 191, 36, 0.16) 0%, rgba(251, 191, 36, 0) 72%),
+    linear-gradient(155deg, #182338 0%, #0d1424 58%, #070b14 100%);
+  border-color: rgba(245, 158, 11, 0.52);
+  box-shadow: 0 20px 44px -16px rgba(0, 0, 0, 0.72);
+}
+
+.fb-tier-business-icon {
+  background-color: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.36);
+}
+
+.fb-tier-business-cta {
+  background: linear-gradient(180deg, #fcd34d 0%, #f59e0b 100%);
+  color: #0f172a;
+  box-shadow: 0 6px 18px -6px rgba(245, 158, 11, 0.45);
+}
+
+.fb-tier-business-cta:hover:not(:disabled) {
+  background: linear-gradient(180deg, #fde68a 0%, #fbbf24 100%);
+}
+
+.fb-tier-business-cta:disabled {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.55);
+  box-shadow: none;
+}
+
 @keyframes fbFadeIn {
   from {
     opacity: 0;
@@ -814,31 +933,29 @@ html.theme-dark .fb-finance-highlight {
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: none;
   }
 }
 
 @keyframes fbPanelIn {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
 .fb-modal-backdrop {
-  animation: fbFadeIn 160ms ease-out both;
+  animation: fbFadeIn 160ms ease-out backwards;
 }
 
 .fb-modal-panel {
-  animation: fbModalIn 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fbModalIn 210ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .fb-panel-enter {
-  animation: fbPanelIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: fbPanelIn 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -10,21 +10,45 @@ import {
   timestamp,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
+import type { PdfWatermarkConfig } from '../config/plans.ts';
 
 // ============================================================================
 // Billing & Subscriptions (Existing - Preserved Verbatim)
 // ============================================================================
 
-export const userSubscriptions = pgTable('user_subscriptions', {
-  uid: text('uid').primaryKey(),
-  email: text('email').notNull(),
-  planTier: text('plan_tier').notNull().default('starter'),
-  isPermanentAgency: boolean('is_permanent_agency').notNull().default(false),
-  planExpiresAt: timestamp('plan_expires_at', { withTimezone: true }),
-  formsCreatedTotal: integer('forms_created_total').notNull().default(0),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const userSubscriptions = pgTable(
+  'user_subscriptions',
+  {
+    uid: text('uid').primaryKey(),
+    email: text('email').notNull(),
+    planTier: text('plan_tier').notNull().default('starter'),
+    isPermanentAgency: boolean('is_permanent_agency').notNull().default(false),
+    planExpiresAt: timestamp('plan_expires_at', { withTimezone: true }),
+    formsCreatedTotal: integer('forms_created_total').notNull().default(0),
+    formsCreatedMonthly: integer('forms_created_monthly').notNull().default(0),
+    formsQuotaMonthKey: text('forms_quota_month_key'),
+    referralCode: text('referral_code'),
+    referredByUid: text('referred_by_uid'),
+    creditBalanceIdr: integer('credit_balance_idr').notNull().default(0),
+    creditExpiresAt: timestamp('credit_expires_at', { withTimezone: true }),
+    extraFormsQuota: integer('extra_forms_quota').notNull().default(0),
+    extraRecapsQuota: integer('extra_recaps_quota').notNull().default(0),
+    extraTakeItemListsQuota: integer('extra_take_item_lists_quota').notNull().default(0),
+    extraMembersQuota: integer('extra_members_quota').notNull().default(0),
+    extraPartnersQuota: integer('extra_partners_quota').notNull().default(0),
+    vaultAddonExpiresAt: timestamp('vault_addon_expires_at', { withTimezone: true }),
+    multipageAddonExpiresAt: timestamp('multipage_addon_expires_at', { withTimezone: true }),
+    cleanPdfAddonExpiresAt: timestamp('clean_pdf_addon_expires_at', { withTimezone: true }),
+    customPdfLogoAddonExpiresAt: timestamp('custom_pdf_logo_addon_expires_at', { withTimezone: true }),
+    componentAddonsExpiresAt: jsonb('component_addons_expires_at').$type<Record<string, number>>(),
+    pdfWatermarkConfig: jsonb('pdf_watermark_config').$type<PdfWatermarkConfig | null>(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('user_subscriptions_referral_code_unique').on(table.referralCode),
+  ],
+);
 
 export const billingTransactions = pgTable('billing_transactions', {
   id: serial('id').primaryKey(),
@@ -32,9 +56,20 @@ export const billingTransactions = pgTable('billing_transactions', {
   uid: text('uid')
     .notNull()
     .references(() => userSubscriptions.uid),
+  itemKind: text('item_kind').notNull().default('pass'),
+  paygItemId: text('payg_item_id'),
   planTier: text('plan_tier').notNull(),
   durationDays: integer('duration_days').notNull().default(30),
+  baseAmount: integer('base_amount'),
   amount: integer('amount').notNull(),
+  referralCodeUsed: text('referral_code_used'),
+  referrerUid: text('referrer_uid'),
+  referralDiscountIdr: integer('referral_discount_idr').notNull().default(0),
+  creditUsedIdr: integer('credit_used_idr').notNull().default(0),
+  referralRewardCreditedAt: timestamp('referral_reward_credited_at', {
+    withTimezone: true,
+  }),
+  creditDeductedAt: timestamp('credit_deducted_at', { withTimezone: true }),
   channelCode: text('channel_code').notNull().default('qris'),
   trxId: text('trx_id'),
   status: text('status').notNull().default('pending'),
@@ -47,10 +82,32 @@ export const billingTransactions = pgTable('billing_transactions', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const creditLedger = pgTable(
+  'credit_ledger',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid')
+      .notNull()
+      .references(() => userSubscriptions.uid, { onDelete: 'cascade' }),
+    entryType: text('entry_type').notNull(),
+    amountIdr: integer('amount_idr').notNull(),
+    balanceAfterIdr: integer('balance_after_idr').notNull(),
+    referenceId: text('reference_id'),
+    description: text('description').notNull().default(''),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('credit_ledger_uid_idx').on(table.uid, table.createdAt),
+    index('credit_ledger_ref_idx').on(table.referenceId),
+  ],
+);
+
 export const userSubscriptionsRelations = relations(
   userSubscriptions,
   ({ many }) => ({
     transactions: many(billingTransactions),
+    creditLedgerEntries: many(creditLedger),
   }),
 );
 
@@ -63,6 +120,13 @@ export const billingTransactionsRelations = relations(
     }),
   }),
 );
+
+export const creditLedgerRelations = relations(creditLedger, ({ one }) => ({
+  subscription: one(userSubscriptions, {
+    fields: [creditLedger.uid],
+    references: [userSubscriptions.uid],
+  }),
+}));
 
 // ============================================================================
 // Core App Entities (PostgreSQL)
@@ -195,6 +259,7 @@ export const takeItemLists = pgTable(
     description: text('description').notNull().default(''),
     ownerId: text('owner_id').notNull(),
     ownerName: text('owner_name').notNull(),
+    listMode: text('list_mode').notNull().default('exclusive'),
     reservationDurationMinutes: integer('reservation_duration_minutes')
       .notNull()
       .default(0),
@@ -218,11 +283,33 @@ export const takeItems = pgTable(
     takenUntil: timestamp('taken_until', { withTimezone: true }),
     submissionId: text('submission_id'),
     claimedAt: timestamp('claimed_at', { withTimezone: true }),
+    totalStock: integer('total_stock'),
+    maxPerUser: integer('max_per_user'),
     order: integer('order').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index('take_items_list_idx').on(table.listId)],
+);
+
+export const takeItemClaims = pgTable(
+  'take_item_claims',
+  {
+    id: text('id').primaryKey(),
+    itemId: text('item_id')
+      .notNull()
+      .references(() => takeItems.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull(),
+    userName: text('user_name').notNull(),
+    quantity: integer('quantity').notNull().default(1),
+    claimedAt: timestamp('claimed_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('take_item_claims_item_idx').on(table.itemId),
+    index('take_item_claims_user_idx').on(table.userId),
+    uniqueIndex('take_item_claims_item_user_unique').on(table.itemId, table.userId),
+  ],
 );
 
 export const batchGroups = pgTable(
@@ -345,6 +432,13 @@ export const formQuestions = pgTable(
     socialMediaSettings: jsonb('social_media_settings'),
     readOnlyTextSettings: jsonb('read_only_text_settings'),
     contentBlockSettings: jsonb('content_block_settings'),
+    imageSettings: jsonb('image_settings'),
+    copySnippetSettings: jsonb('copy_snippet_settings'),
+    fileAttachmentSettings: jsonb('file_attachment_settings'),
+    videoEmbedSettings: jsonb('video_embed_settings'),
+    linkCardSettings: jsonb('link_card_settings'),
+    sectionSettings: jsonb('section_settings'),
+    pageBreakSettings: jsonb('page_break_settings'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
@@ -387,6 +481,13 @@ export interface FormTemplateQuestionSnapshot {
   socialMediaSettings?: unknown;
   readOnlyTextSettings?: unknown;
   contentBlockSettings?: unknown;
+  imageSettings?: unknown;
+  copySnippetSettings?: unknown;
+  fileAttachmentSettings?: unknown;
+  videoEmbedSettings?: unknown;
+  linkCardSettings?: unknown;
+  sectionSettings?: unknown;
+  pageBreakSettings?: unknown;
 }
 
 export const formTemplates = pgTable(
@@ -435,6 +536,7 @@ export const submissions = pgTable(
     approvalUpdatedAt: timestamp('approval_updated_at', { withTimezone: true }),
     revisionSubmittedAt: timestamp('revision_submitted_at', { withTimezone: true }),
     submissionTargetId: text('submission_target_id'),
+    stageStates: jsonb('stage_states').$type<Record<string, unknown>>(),
     submittedAt: timestamp('submitted_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
@@ -634,6 +736,36 @@ export const personalPayments = pgTable(
   (table) => [index('personal_payments_owner_idx').on(table.ownerId)],
 );
 
+export const paymentProofs = pgTable(
+  'payment_proofs',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull(),
+    ownerName: text('owner_name').notNull().default(''),
+    sourceType: text('source_type').notNull(),
+    sourceId: text('source_id').notNull(),
+    scope: text('scope').notNull().default('general'),
+    rowKey: text('row_key'),
+    groupBy: text('group_by'),
+    rowLabel: text('row_label'),
+    targetUid: text('target_uid'),
+    sharedWithRecipient: boolean('shared_with_recipient').notNull().default(true),
+    caption: text('caption').notNull().default(''),
+    fileName: text('file_name').notNull(),
+    contentType: text('content_type').notNull(),
+    fileSize: integer('file_size').notNull().default(0),
+    storagePath: text('storage_path').notNull(),
+    storageProvider: text('storage_provider').notNull().default('vault'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('payment_proofs_source_idx').on(table.sourceType, table.sourceId),
+    index('payment_proofs_owner_idx').on(table.ownerId),
+    index('payment_proofs_target_idx').on(table.targetUid),
+  ],
+);
+
 export const maintenanceSettings = pgTable('maintenance_settings', {
   id: text('id').primaryKey(),
   mode: text('mode').notNull().default('normal'),
@@ -738,4 +870,37 @@ export const formDistributions = pgTable(
     index('form_distributions_owner_idx').on(table.ownerId),
   ],
 );
+
+export const passwordResetOtps = pgTable(
+  'password_reset_otps',
+  {
+    id: text('id').primaryKey(),
+    purpose: text('purpose').notNull(),
+    uid: text('uid').notNull(),
+    scopeId: text('scope_id').notNull().default(''),
+    targetEmail: text('target_email').notNull(),
+    otpSalt: text('otp_salt').notNull(),
+    otpHash: text('otp_hash').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    maxAttempts: integer('max_attempts').notNull().default(5),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true }),
+    requestIp: text('request_ip').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('password_reset_otps_lookup_idx').on(
+      table.purpose,
+      table.uid,
+      table.scopeId,
+      table.createdAt,
+    ),
+    index('password_reset_otps_email_idx').on(
+      table.purpose,
+      table.targetEmail,
+      table.createdAt,
+    ),
+  ],
+);
+
 

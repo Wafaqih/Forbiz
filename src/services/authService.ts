@@ -114,3 +114,44 @@ export async function logoutAuthSession(): Promise<void> {
     // Ignore Firebase client signOut failures after server session is cleared
   }
 }
+
+export async function requestAccountPasswordResetOtp(
+  email: string,
+): Promise<{
+  ok: boolean;
+  maskedEmail: string;
+  cooldownSeconds: number;
+  expiresInSeconds: number;
+}> {
+  return apiFetch<{
+    ok: boolean;
+    maskedEmail: string;
+    cooldownSeconds: number;
+    expiresInSeconds: number;
+  }>('/api/auth/forgot-password/request', {
+    method: 'POST',
+    authMode: 'none',
+    body: { email },
+  });
+}
+
+export async function confirmAccountPasswordResetOtp(input: {
+  email: string;
+  otp: string;
+  newPassword: string;
+}): Promise<UserProfile> {
+  const res = await apiFetch<{
+    ok: boolean;
+    profile: UserProfile;
+    sessionToken?: string;
+  }>('/api/auth/forgot-password/confirm', {
+    method: 'POST',
+    authMode: 'none',
+    body: input,
+  });
+  if (res.sessionToken) {
+    setClientSessionToken(res.sessionToken);
+  }
+  return hydrateTimestamps(res.profile);
+}
+

@@ -140,7 +140,7 @@ function ImageInputSection({
   if (imageUrl) {
     return (
       <div className="space-y-2">
-        <div className="relative inline-block max-w-md rounded-lg overflow-hidden border border-slate-200 bg-slate-50">
+        <div className="relative inline-block max-w-md rounded-2xl overflow-hidden border border-slate-200 bg-slate-50">
           <img
             src={imageUrl}
             alt={label}
@@ -167,7 +167,7 @@ function ImageInputSection({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg cursor-pointer transition-colors">
+        <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-full cursor-pointer transition-colors">
           <Upload className="w-3.5 h-3.5 text-slate-500" />
           <span>{uploading ? 'Memproses...' : label}</span>
           <input
@@ -185,7 +185,7 @@ function ImageInputSection({
             setUrlInputOpen((prev) => !prev);
             setErrorMsg(null);
           }}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 bg-white hover:bg-slate-50 border border-slate-200 rounded-full transition-colors cursor-pointer"
         >
           <ImageIcon className="w-3.5 h-3.5 text-slate-500" />
           <span>Pakai URL</span>
@@ -209,12 +209,12 @@ function ImageInputSection({
             }}
             placeholder="https://contoh.com/ilustrasi.png"
             aria-label="URL gambar"
-            className="flex-1 min-w-[200px] px-2.5 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-brand-600"
+            className="flex-1 min-w-[200px] px-3 py-1.5 text-xs text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-brand-600"
           />
           <button
             type="button"
             onClick={handleApplyUrl}
-            className="px-3 py-1.5 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer"
+            className="px-3.5 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full transition-colors cursor-pointer"
           >
             Pasang
           </button>
@@ -245,9 +245,6 @@ export function ContentBlockEditor({
     stepsEnabled: false,
     steps: [],
   };
-
-  const currentVariantMeta =
-    VARIANT_OPTIONS.find((v) => v.value === settings.variant) ?? VARIANT_OPTIONS[0];
 
   const updateSettings = (patch: Partial<ContentBlockSettings>) => {
     const nextSettings: ContentBlockSettings = {
@@ -308,9 +305,7 @@ export function ContentBlockEditor({
   };
 
   return (
-    <div
-      className={`bg-white border border-slate-200 border-l-4 ${currentVariantMeta.accentBorder} rounded-xl p-5 sm:p-6 transition-colors`}
-    >
+    <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 transition-colors">
       <div className="flex items-start gap-2.5">
         {!disabled && (
           <div className="flex flex-col items-center shrink-0 pt-1">
@@ -320,7 +315,7 @@ export function ContentBlockEditor({
               onClick={onMoveUp}
               title="Pindah ke atas"
               aria-label="Pindah ke atas"
-              className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+              className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
             >
               <ChevronUp className="w-4 h-4" />
             </button>
@@ -330,7 +325,7 @@ export function ContentBlockEditor({
               onClick={onMoveDown}
               title="Pindah ke bawah"
               aria-label="Pindah ke bawah"
-              className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+              className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
             >
               <ChevronDown className="w-4 h-4" />
             </button>
@@ -355,7 +350,7 @@ export function ContentBlockEditor({
                     disabled={disabled}
                     onClick={() => updateSettings({ variant: opt.value })}
                     aria-pressed={active}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border rounded-lg transition-colors cursor-pointer disabled:opacity-70 ${
+                    className={`inline-flex items-center gap-1 px-3 py-1 text-xs font-medium border rounded-full transition-colors cursor-pointer disabled:opacity-70 ${
                       active ? opt.activePillClass : `bg-white ${opt.pillClass}`
                     }`}
                   >
@@ -421,7 +416,7 @@ export function ContentBlockEditor({
                 {steps.map((step, idx) => (
                   <div
                     key={step.id}
-                    className="p-3.5 bg-slate-50/80 border border-slate-200 rounded-lg space-y-3"
+                    className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-3"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-slate-700">
@@ -436,7 +431,7 @@ export function ContentBlockEditor({
                             onClick={() => handleMoveStep(idx, 'up')}
                             title="Pindah langkah ke atas"
                             aria-label="Pindah langkah ke atas"
-                            className="p-1 text-slate-400 hover:text-slate-700 rounded disabled:opacity-30 cursor-pointer"
+                            className="p-1 text-slate-400 hover:text-slate-700 rounded-lg disabled:opacity-30 cursor-pointer"
                           >
                             <ChevronUp className="w-3.5 h-3.5" />
                           </button>
@@ -446,7 +441,7 @@ export function ContentBlockEditor({
                             onClick={() => handleMoveStep(idx, 'down')}
                             title="Pindah langkah ke bawah"
                             aria-label="Pindah langkah ke bawah"
-                            className="p-1 text-slate-400 hover:text-slate-700 rounded disabled:opacity-30 cursor-pointer"
+                            className="p-1 text-slate-400 hover:text-slate-700 rounded-lg disabled:opacity-30 cursor-pointer"
                           >
                             <ChevronDown className="w-3.5 h-3.5" />
                           </button>
@@ -455,7 +450,7 @@ export function ContentBlockEditor({
                             onClick={() => handleRemoveStep(idx)}
                             title="Hapus langkah"
                             aria-label="Hapus langkah"
-                            className="p-1 text-slate-400 hover:text-red-600 rounded cursor-pointer"
+                            className="p-1 text-slate-400 hover:text-red-600 rounded-lg cursor-pointer"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -473,7 +468,7 @@ export function ContentBlockEditor({
                       }
                       placeholder={`Judul langkah ${idx + 1}`}
                       aria-label={`Judul langkah ${idx + 1}`}
-                      className="w-full px-3 py-1.5 text-sm font-medium text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-brand-600 disabled:opacity-70"
+                      className="w-full px-3 py-1.5 text-sm font-medium text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-brand-600 disabled:opacity-70"
                     />
 
                     <RichTextEditor
@@ -506,7 +501,7 @@ export function ContentBlockEditor({
                 <button
                   type="button"
                   onClick={handleAddStep}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-full transition-colors cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Tambah Langkah</span>
@@ -525,7 +520,7 @@ export function ContentBlockEditor({
             onClick={onDuplicate}
             title="Gandakan Content Block"
             aria-label="Gandakan Content Block"
-            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+            className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
           >
             <Copy className="w-4 h-4" />
           </button>
@@ -534,7 +529,7 @@ export function ContentBlockEditor({
             onClick={onDelete}
             title="Hapus Content Block"
             aria-label="Hapus Content Block"
-            className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+            className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
           >
             <Trash2 className="w-4 h-4" />
           </button>

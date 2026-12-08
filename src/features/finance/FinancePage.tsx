@@ -24,8 +24,11 @@ import {
   Wallet,
   XCircle,
 } from 'lucide-react';
+import { CustomWatermarkModal } from '@/src/components/CustomWatermarkEditor';
 import { useMaintenance } from '@/src/components/MaintenanceGuard';
 import { SuccessToast, type SuccessToastItem } from '@/src/components/SuccessToast';
+import { UpgradePassModal } from '@/src/components/UpgradePassModal';
+import type { PaidPlanTier, PdfWatermarkConfig } from '@/src/config/plans';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import { useModalFocusTrap } from '@/src/utils/useModalFocusTrap';
@@ -161,9 +164,15 @@ const APPROVAL_GROUP_OPTION = {
   label: 'Status Review & Approval',
 } as const;
 
+const STAGE_PROGRESS_GROUP_OPTION = {
+  value: '__stageProgress__',
+  label: 'Progres Halaman',
+} as const;
+
 const ALL_SUMMARY_GROUP_OPTIONS = [
   ...SUMMARY_GROUP_OPTIONS,
   APPROVAL_GROUP_OPTION,
+  STAGE_PROGRESS_GROUP_OPTION,
 ] as const;
 
 const RECAP_APPROVAL_FILTER_LABELS: Record<RecapApprovalFilter, string> = {
@@ -236,9 +245,13 @@ interface FinanceRecapPayoutPanelProps {
   isRecipient: boolean;
   formsBreakdown: Array<{ formTitle: string; count: number; quota?: number | null }>;
   pdfWatermark: boolean;
+  allowCustomPdfWatermark: boolean;
+  customWatermarkConfig?: PdfWatermarkConfig | null;
   maintenanceLocked?: boolean;
   onUnsavedFeesChange?: (dirty: boolean) => void;
   onSuccessToast?: (message: string) => void;
+  onRequestCleanPdfUpgrade?: () => void;
+  onOpenCustomWatermarkModal?: () => void;
 }
 
 function FinanceRecapPayoutPanel({
@@ -248,20 +261,28 @@ function FinanceRecapPayoutPanel({
   isRecipient,
   formsBreakdown,
   pdfWatermark,
+  allowCustomPdfWatermark,
+  customWatermarkConfig,
   maintenanceLocked = false,
   onUnsavedFeesChange,
   onSuccessToast,
+  onRequestCleanPdfUpgrade,
+  onOpenCustomWatermarkModal,
 }: FinanceRecapPayoutPanelProps) {
   const submissions = recap.summaryData.submissions ?? [];
   const isQuotaMode = !isRecipient && recap.summaryData.recapBasis === 'quota';
   const defaultGroupBy = isQuotaMode ? '__formTitle__' : '__userName__';
   const hasApprovement = Boolean(recap.summaryData.hasApprovement);
+  const hasStagedForms =
+    Boolean(recap.summaryData.hasStagedForms) ||
+    submissions.some((s) => Boolean(s.stageProgress && s.stageProgress.totalStages > 1));
   const options = useMemo(
-    () =>
-      hasApprovement
-        ? [...SUMMARY_GROUP_OPTIONS, APPROVAL_GROUP_OPTION]
-        : [...SUMMARY_GROUP_OPTIONS],
-    [hasApprovement],
+    () => [
+      ...SUMMARY_GROUP_OPTIONS,
+      ...(hasApprovement ? [APPROVAL_GROUP_OPTION] : []),
+      ...(hasStagedForms ? [STAGE_PROGRESS_GROUP_OPTION] : []),
+    ],
+    [hasApprovement, hasStagedForms],
   );
   const serverFeeConfig = isRecipient
     ? (shareRecord ? shareRecord.feeConfig : recap.feeConfig)
@@ -450,6 +471,7 @@ function FinanceRecapPayoutPanel({
     teamOptions,
     userOptions,
     formOptions,
+    stageTierOptions,
     hasActiveFilter,
     filteredSubmissions,
     filterLabel: teamFilterLabel,
@@ -584,6 +606,9 @@ function FinanceRecapPayoutPanel({
     }
     if (activeGroupBy === '__userName__') {
       return 'Input Cepat (Semua Pengguna):';
+    }
+    if (activeGroupBy === '__stageProgress__') {
+      return 'Input Cepat (Semua Progres Halaman):';
     }
     return `Input Cepat (${activeLabel}):`;
   }, [activeGroupBy, activeLabel, hasActiveFilter, teamFilterLabel]);
@@ -976,6 +1001,7 @@ function FinanceRecapPayoutPanel({
         const unitFee = Math.max(0, Number(currentGroupFees[row.key]) || 0);
         return {
           label: row.label,
+          supportingText: row.supportingText,
           count: row.count,
           unitFee,
           subtotal: row.count * unitFee,
@@ -1005,6 +1031,8 @@ function FinanceRecapPayoutPanel({
           : undefined,
         grandTotalPayment,
         watermark: pdfWatermark,
+        allowCustomWatermark: allowCustomPdfWatermark,
+        customWatermark: customWatermarkConfig ?? null,
       });
     } catch (error) {
       setSummaryError(
@@ -1029,6 +1057,7 @@ function FinanceRecapPayoutPanel({
       const unitFee = Math.max(0, Number(currentGroupFees[row.key]) || 0);
       return {
         label: row.label,
+        supportingText: row.supportingText,
         count: row.count,
         unitFee,
         subtotal: row.count * unitFee,
@@ -1114,6 +1143,7 @@ function FinanceRecapPayoutPanel({
     maintenanceLocked || isRecipient || (!editingUnlocked && baseFeeLocked);
 
   return (
+    <>
     <section className="fb-finance-surface border border-slate-200/80 rounded-3xl overflow-hidden">
       <div className="p-5 sm:p-6 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
         <div className="flex flex-wrap items-center gap-3">
@@ -1174,6 +1204,32 @@ function FinanceRecapPayoutPanel({
                     <FileText className="w-4 h-4 text-blue-600" />
                     <span>Export ke CSV (.csv)</span>
                   </button>
+                  {allowCustomPdfWatermark && onOpenCustomWatermarkModal ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportDropdownOpen(false);
+                        onOpenCustomWatermarkModal();
+                      }}
+                      className="w-full text-left px-3.5 py-2 border-t border-slate-100 mt-1 pt-2 hover:bg-brand-50/70 text-xs font-medium text-brand-700 cursor-pointer"
+                    >
+                      Atur Watermark &amp; Logo PDF
+                    </button>
+                  ) : (
+                    pdfWatermark &&
+                    onRequestCleanPdfUpgrade && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExportDropdownOpen(false);
+                          onRequestCleanPdfUpgrade();
+                        }}
+                        className="w-full text-left px-3.5 py-2 border-t border-slate-100 mt-1 pt-2 hover:bg-brand-50/70 text-xs font-medium text-brand-700 cursor-pointer"
+                      >
+                        Custom Logo PDF (Pro / Ketengan)
+                      </button>
+                    )
+                  )}
                 </div>
               </>
             )}
@@ -1183,6 +1239,7 @@ function FinanceRecapPayoutPanel({
         <RecapGroupFilterControls
           activeGroupBy={activeGroupBy}
           hasApprovement={hasApprovement}
+          hasStagedForms={hasStagedForms}
           showTabLabels
           onChangeGroupBy={(next) => {
             setGroupBy(next);
@@ -1194,6 +1251,7 @@ function FinanceRecapPayoutPanel({
           teamOptions={teamOptions}
           userOptions={userOptions}
           formOptions={formOptions}
+          stageTierOptions={stageTierOptions}
           hasActiveFilter={hasActiveFilter}
           filterLabel={teamFilterLabel}
         />
@@ -1391,6 +1449,11 @@ function FinanceRecapPayoutPanel({
                           >
                             {row.label}
                           </p>
+                          {row.supportingText && (
+                            <p className="text-xs text-slate-500 mt-0.5 truncate">
+                              {row.supportingText}
+                            </p>
+                          )}
                           <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
                             {row.count} item ·{' '}
                             <span className={`font-semibold ${statusMeta.textClass}`}>
@@ -1553,7 +1616,12 @@ function FinanceRecapPayoutPanel({
                           row.isEmpty ? 'text-slate-400' : 'text-slate-800'
                         }`}
                       >
-                        <span>{row.label}</span>
+                        <span className="block">{row.label}</span>
+                        {row.supportingText && (
+                          <span className="block text-xs text-slate-500 mt-0.5">
+                            {row.supportingText}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900">
                         {row.count}
@@ -1619,6 +1687,7 @@ function FinanceRecapPayoutPanel({
           </>
         )}
       </div>
+    </section>
 
       {pdfConfirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
@@ -1808,12 +1877,18 @@ function FinanceRecapPayoutPanel({
           </div>
         </div>
       )}
-    </section>
+    </>
   );
 }
 
 export function FinancePage() {
-  const { profile, entitlement, refreshEntitlement, updateVisibilitySettings } = useAuth();
+  const {
+    profile,
+    entitlement,
+    refreshEntitlement,
+    applyEntitlementUpdate,
+    updateVisibilitySettings,
+  } = useAuth();
   const { effectivePhase } = useMaintenance();
   const isMaintenanceLocked = effectivePhase === 'locked';
   const [searchParams, setSearchParams] = useSearchParams();
@@ -1907,6 +1982,14 @@ export function FinancePage() {
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [copiedMethodId, setCopiedMethodId] = useState<string | null>(null);
   const [confirmDeleteMethodId, setConfirmDeleteMethodId] = useState<string | null>(null);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
+  const [upgradeInitialTier, setUpgradeInitialTier] = useState<PaidPlanTier>('creator');
+  const [upgradeInitialTab, setUpgradeInitialTab] = useState<'pass' | 'payg'>('pass');
+  const [upgradeInitialPaygItem, setUpgradeInitialPaygItem] = useState<
+    import('@/src/config/plans').PaygItemId | undefined
+  >(undefined);
+  const [watermarkModalOpen, setWatermarkModalOpen] = useState(false);
   const [successToast, setSuccessToast] = useState<SuccessToastItem | null>(null);
   const toastIdRef = useRef(0);
   const providerInputRef = useRef<HTMLInputElement | null>(null);
@@ -2702,10 +2785,55 @@ export function FinancePage() {
 
   const isAccountSecured = Boolean(profile.hasPassword || profile.hasGoogleLinked);
 
+  const sharedBillingModals = (
+    <>
+      <CustomWatermarkModal
+        open={watermarkModalOpen}
+        allowCustomPdfWatermark={entitlement.limits.allowCustomPdfWatermark}
+        config={entitlement.pdfWatermarkConfig}
+        onSaved={(next) => {
+          applyEntitlementUpdate(next);
+          showSuccessToast('Pengaturan watermark PDF berhasil disimpan.');
+        }}
+        onRequestUpgrade={() => {
+          setWatermarkModalOpen(false);
+          setUpgradeInitialTier('creator');
+          setUpgradeInitialTab('payg');
+          setUpgradeInitialPaygItem('custom_pdf_logo_30d');
+          setUpgradeReason(
+            'Fitur Custom Logo & Watermark PDF tersedia mulai Pro, Business, atau Ketengan Custom Logo PDF.',
+          );
+          setUpgradeModalOpen(true);
+        }}
+        onClose={() => setWatermarkModalOpen(false)}
+      />
+
+      <UpgradePassModal
+        open={upgradeModalOpen}
+        reason={upgradeReason}
+        initialTier={upgradeInitialTier}
+        initialTab={upgradeInitialTab}
+        initialPaygItem={upgradeInitialPaygItem}
+        onClose={() => {
+          setUpgradeModalOpen(false);
+          setUpgradeReason(null);
+          setUpgradeInitialTab('pass');
+          setUpgradeInitialPaygItem(undefined);
+        }}
+      />
+
+      <SuccessToast
+        toast={successToast}
+        onDismiss={() => setSuccessToast(null)}
+      />
+    </>
+  );
+
   if (activeTab === 'pembayaran' && activePersonalPayment) {
     return (
+      <>
       <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
-        <div className="max-w-5xl mx-auto relative z-10 fb-panel-enter">
+        <div className="max-w-5xl mx-auto fb-panel-enter">
           {isMaintenanceLocked && (
             <div className="mb-5 flex items-center gap-2.5 p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-800">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -2736,12 +2864,14 @@ export function FinancePage() {
             onToggleCompletion={(p) => void handleTogglePersonalCompletion(p)}
             onSuccessToast={showSuccessToast}
           />
-          <SuccessToast
-            toast={successToast}
-            onDismiss={() => setSuccessToast(null)}
-          />
         </div>
       </div>
+
+      <SuccessToast
+        toast={successToast}
+        onDismiss={() => setSuccessToast(null)}
+      />
+      </>
     );
   }
 
@@ -2805,8 +2935,9 @@ export function FinancePage() {
     const isRemovingFinance = removingFinanceKey === detailToggleKey;
 
     return (
+      <>
       <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
-        <div className="max-w-5xl mx-auto relative z-10 space-y-6 fb-panel-enter">
+        <div className="max-w-5xl mx-auto space-y-6 fb-panel-enter">
           {isMaintenanceLocked && (
             <div className="flex items-center gap-2.5 p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-800">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -2852,6 +2983,9 @@ export function FinancePage() {
                   activeRecap.summaryData.approvalFilter &&
                   activeRecap.summaryData.approvalFilter !== 'all'
                     ? ` · Filter: ${RECAP_APPROVAL_FILTER_LABELS[activeRecap.summaryData.approvalFilter]}`
+                    : ''}
+                  {activeRecap.summaryData.hasStagedForms
+                    ? ' · Multi-Halaman Submit'
                     : ''}
                   {isDetailCompleted && detailCompletedAt
                     ? ` · Ditandai selesai ${formatIndonesianDate(detailCompletedAt)}`
@@ -2929,130 +3063,140 @@ export function FinancePage() {
             isRecipient={isRecipient}
             formsBreakdown={formsBreakdown}
             pdfWatermark={entitlement.limits.pdfWatermark}
+            allowCustomPdfWatermark={entitlement.limits.allowCustomPdfWatermark}
+            customWatermarkConfig={entitlement.pdfWatermarkConfig ?? null}
             maintenanceLocked={isMaintenanceLocked}
             onUnsavedFeesChange={setRecapPanelHasUnsavedFees}
             onSuccessToast={showSuccessToast}
-          />
-
-          {confirmRemoveFinanceTarget && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
-              <div
-                className="fixed inset-0"
-                onClick={() => {
-                  if (!removingFinanceKey) setConfirmRemoveFinanceTarget(null);
-                }}
-                aria-hidden="true"
-              />
-              <div
-                ref={removeFinanceModalRef}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby={removeFinanceTitleId}
-                tabIndex={-1}
-                className="relative z-10 bg-white rounded-3xl shadow-xl max-w-md w-full p-6 border border-slate-200 space-y-4 outline-none fb-modal-panel"
-              >
-                <div className="space-y-1.5">
-                  <h3
-                    id={removeFinanceTitleId}
-                    className="text-base font-bold text-slate-900"
-                  >
-                    Keluarkan dari Keuangan?
-                  </h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Rekap{' '}
-                    <strong className="text-slate-900">
-                      {confirmRemoveFinanceTarget.recap.title}
-                    </strong>{' '}
-                    akan dikeluarkan dari daftar Keuangan. Data rekapitulasi tetap tersimpan di halaman Rekapitulasi dan dapat ditarik kembali kapan saja.
-                  </p>
-                </div>
-                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={Boolean(removingFinanceKey)}
-                    onClick={() => setConfirmRemoveFinanceTarget(null)}
-                    className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-full transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="button"
-                    disabled={Boolean(removingFinanceKey)}
-                    onClick={() =>
-                      void handleRemoveRecapFromFinance(
-                        confirmRemoveFinanceTarget.recap,
-                        confirmRemoveFinanceTarget.share,
-                      )
-                    }
-                    className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-full transition-colors cursor-pointer"
-                  >
-                    {removingFinanceKey && (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    )}
-                    <span>Keluarkan</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {pendingUnsavedAction && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
-              <div
-                className="fixed inset-0"
-                onClick={() => setPendingUnsavedAction(null)}
-                aria-hidden="true"
-              />
-              <div
-                ref={leaveUnsavedModalRef}
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby={leaveUnsavedTitleId}
-                tabIndex={-1}
-                className="relative z-10 bg-white rounded-3xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4 outline-none fb-modal-panel"
-              >
-                <div className="space-y-1.5">
-                  <h3
-                    id={leaveUnsavedTitleId}
-                    className="text-base font-bold text-slate-900"
-                  >
-                    Perubahan Fee Belum Disimpan
-                  </h3>
-                  <p className="text-xs text-slate-600 leading-relaxed">
-                    Anda mengubah nominal fee namun belum menekan tombol Simpan Fee. Melanjutkan sekarang akan membuang perubahan yang belum disimpan.
-                  </p>
-                </div>
-                <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setPendingUnsavedAction(null)}
-                    className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-full transition-colors cursor-pointer"
-                  >
-                    Tetap di Halaman
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nextAction = pendingUnsavedAction;
-                      setPendingUnsavedAction(null);
-                      setRecapPanelHasUnsavedFees(false);
-                      nextAction();
-                    }}
-                    className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-full transition-colors cursor-pointer"
-                  >
-                    Buang &amp; Lanjutkan
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          <SuccessToast
-            toast={successToast}
-            onDismiss={() => setSuccessToast(null)}
+            onOpenCustomWatermarkModal={() => setWatermarkModalOpen(true)}
+            onRequestCleanPdfUpgrade={() => {
+              setUpgradeInitialTier('creator');
+              setUpgradeInitialTab('payg');
+              setUpgradeInitialPaygItem('custom_pdf_logo_30d');
+              setUpgradeReason(
+                'Fitur Custom Logo & Watermark PDF tersedia mulai Pro, Business, atau Ketengan Custom Logo PDF.',
+              );
+              setUpgradeModalOpen(true);
+            }}
           />
         </div>
       </div>
+
+      {confirmRemoveFinanceTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+          <div
+            className="fixed inset-0"
+            onClick={() => {
+              if (!removingFinanceKey) setConfirmRemoveFinanceTarget(null);
+            }}
+            aria-hidden="true"
+          />
+          <div
+            ref={removeFinanceModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={removeFinanceTitleId}
+            tabIndex={-1}
+            className="relative z-10 bg-white rounded-3xl shadow-xl max-w-md w-full p-6 border border-slate-200 space-y-4 outline-none fb-modal-panel"
+          >
+            <div className="space-y-1.5">
+              <h3
+                id={removeFinanceTitleId}
+                className="text-base font-bold text-slate-900"
+              >
+                Keluarkan dari Keuangan?
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Rekap{' '}
+                <strong className="text-slate-900">
+                  {confirmRemoveFinanceTarget.recap.title}
+                </strong>{' '}
+                akan dikeluarkan dari daftar Keuangan. Data rekapitulasi tetap tersimpan di halaman Rekapitulasi dan dapat ditarik kembali kapan saja.
+              </p>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={Boolean(removingFinanceKey)}
+                onClick={() => setConfirmRemoveFinanceTarget(null)}
+                className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-full transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(removingFinanceKey)}
+                onClick={() =>
+                  void handleRemoveRecapFromFinance(
+                    confirmRemoveFinanceTarget.recap,
+                    confirmRemoveFinanceTarget.share,
+                  )
+                }
+                className="inline-flex items-center justify-center gap-1.5 min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50 rounded-full transition-colors cursor-pointer"
+              >
+                {removingFinanceKey && (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                )}
+                <span>Keluarkan</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingUnsavedAction && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+          <div
+            className="fixed inset-0"
+            onClick={() => setPendingUnsavedAction(null)}
+            aria-hidden="true"
+          />
+          <div
+            ref={leaveUnsavedModalRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={leaveUnsavedTitleId}
+            tabIndex={-1}
+            className="relative z-10 bg-white rounded-3xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4 outline-none fb-modal-panel"
+          >
+            <div className="space-y-1.5">
+              <h3
+                id={leaveUnsavedTitleId}
+                className="text-base font-bold text-slate-900"
+              >
+                Perubahan Fee Belum Disimpan
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Anda mengubah nominal fee namun belum menekan tombol Simpan Fee. Melanjutkan sekarang akan membuang perubahan yang belum disimpan.
+              </p>
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingUnsavedAction(null)}
+                className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-full transition-colors cursor-pointer"
+              >
+                Tetap di Halaman
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const nextAction = pendingUnsavedAction;
+                  setPendingUnsavedAction(null);
+                  setRecapPanelHasUnsavedFees(false);
+                  nextAction();
+                }}
+                className="min-h-11 sm:min-h-9 px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-full transition-colors cursor-pointer"
+              >
+                Buang &amp; Lanjutkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {sharedBillingModals}
+      </>
     );
   }
 
@@ -3073,6 +3217,7 @@ export function FinancePage() {
   };
 
   return (
+    <>
     <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
       {/* Ambient soft-blue decorative curves behind content */}
       <svg
@@ -3798,33 +3943,31 @@ export function FinancePage() {
             onChangePaymentVisibility={handleChangePaymentVisibility}
           />
         )}
-
-        {pullModalOpen && (
-          <PullRecapsModal
-            availableRecaps={unpulledRecaps}
-            availableShares={unpulledAcceptedShares}
-            onClose={() => setPullModalOpen(false)}
-            onPullSelected={handlePullSelectedRecaps}
-          />
-        )}
-
-        {personalModalOpen && (
-          <CreatePersonalPaymentModal
-            contacts={connectedPayees}
-            onClose={() => setPersonalModalOpen(false)}
-            onCreated={(created) => {
-              setPersonalPayments((curr) => [created, ...curr]);
-              setActivePersonalPaymentId(created.id);
-              showSuccessToast('Pembayaran berhasil dibuat.');
-            }}
-          />
-        )}
-
-        <SuccessToast
-          toast={successToast}
-          onDismiss={() => setSuccessToast(null)}
-        />
       </div>
     </div>
+
+      {pullModalOpen && (
+        <PullRecapsModal
+          availableRecaps={unpulledRecaps}
+          availableShares={unpulledAcceptedShares}
+          onClose={() => setPullModalOpen(false)}
+          onPullSelected={handlePullSelectedRecaps}
+        />
+      )}
+
+      {personalModalOpen && (
+        <CreatePersonalPaymentModal
+          contacts={connectedPayees}
+          onClose={() => setPersonalModalOpen(false)}
+          onCreated={(created) => {
+            setPersonalPayments((curr) => [created, ...curr]);
+            setActivePersonalPaymentId(created.id);
+            showSuccessToast('Pembayaran berhasil dibuat.');
+          }}
+        />
+      )}
+
+      {sharedBillingModals}
+    </>
   );
 }

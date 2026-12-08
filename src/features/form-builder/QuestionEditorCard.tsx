@@ -17,6 +17,15 @@ import {
 } from 'lucide-react';
 import { ContentBlockEditor } from '@/src/components/ContentBlockEditor';
 import {
+  CopySnippetEditor,
+  FileAttachmentEditor,
+  ImageContentEditor,
+  LinkCardEditor,
+  VideoEmbedEditor,
+} from '@/src/components/ContentComponentsEditor';
+import { PageBreakEditor } from '@/src/components/PageBreakComponents';
+import { SectionEditor } from '@/src/components/SectionComponents';
+import {
   canonicalHtmlToEditorHtml,
   domToCanonicalHtml,
   execValueToFontSize,
@@ -30,6 +39,7 @@ import type {
   MetricsRowField,
   NumberMode,
   QuestionType,
+  TakeItemList,
   TeamChoiceOption,
   TextDisplaySize,
   UploadFileCategory,
@@ -48,12 +58,19 @@ import {
 
 interface QuestionEditorCardProps {
   question: FormQuestion;
+  formId?: string;
   disabled: boolean;
   ownerTeam?: { uid: string; name: string };
   partnerTeams?: TeamConnection[];
   maxUploadSizeMB?: number;
   hasVaultPassword?: boolean;
+  allowSensitiveVault?: boolean;
+  onRequireVaultUpgrade?: () => void;
   onOpenVaultSettings?: () => void;
+  takeItemLists?: TakeItemList[];
+  onCreateTakeItemList?: (
+    stageTitle: string,
+  ) => Promise<{ listId: string; listTitle: string } | null>;
   canMoveUp: boolean;
   canMoveDown: boolean;
   onChange: (updated: FormQuestion) => void;
@@ -63,8 +80,20 @@ interface QuestionEditorCardProps {
   onMoveDown: () => void;
 }
 
+type NonInputQuestionType =
+  | 'read_only_text'
+  | 'content_block'
+  | 'image'
+  | 'copy_snippet'
+  | 'file_attachment'
+  | 'video_embed'
+  | 'link_card'
+  | 'section'
+  | 'separator'
+  | 'page_break';
+
 const INPUT_QUESTION_TYPE_LABELS: Record<
-  Exclude<QuestionType, 'read_only_text' | 'content_block' | 'separator'>,
+  Exclude<QuestionType, NonInputQuestionType>,
   string
 > = {
   short_text: 'Teks Singkat',
@@ -168,12 +197,17 @@ function getSelectionFontSize(container: HTMLElement, range: Range): TextDisplay
 
 export function QuestionEditorCard({
   question,
+  formId,
   disabled,
   ownerTeam,
   partnerTeams = [],
   maxUploadSizeMB = 25,
   hasVaultPassword = false,
+  allowSensitiveVault = true,
+  onRequireVaultUpgrade,
   onOpenVaultSettings,
+  takeItemLists,
+  onCreateTakeItemList,
   canMoveUp,
   canMoveDown,
   onChange,
@@ -256,6 +290,7 @@ export function QuestionEditorCard({
     delete updated.socialMediaSettings;
     delete updated.readOnlyTextSettings;
     delete updated.contentBlockSettings;
+    delete updated.sectionSettings;
     delete updated.numberSettings;
     delete updated.dateSettings;
     delete updated.metricsSettings;
@@ -451,9 +486,27 @@ export function QuestionEditorCard({
     });
   };
 
+  if (question.type === 'page_break') {
+    return (
+      <PageBreakEditor
+        question={question}
+        disabled={disabled}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
+        takeItemLists={takeItemLists}
+        onCreateTakeItemList={onCreateTakeItemList}
+        onChange={onChange}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+      />
+    );
+  }
+
   if (question.type === 'separator') {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex items-center justify-between gap-3">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl px-5 py-3.5 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 flex-1 min-w-0">
           {!disabled && (
             <div className="flex flex-col items-center shrink-0">
@@ -463,7 +516,7 @@ export function QuestionEditorCard({
                 onClick={onMoveUp}
                 title="Pindah ke atas"
                 aria-label="Pindah ke atas"
-                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <ChevronUp className="w-4 h-4" />
               </button>
@@ -473,7 +526,7 @@ export function QuestionEditorCard({
                 onClick={onMoveDown}
                 title="Pindah ke bawah"
                 aria-label="Pindah ke bawah"
-                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <ChevronDown className="w-4 h-4" />
               </button>
@@ -495,7 +548,7 @@ export function QuestionEditorCard({
               onClick={onDuplicate}
               title="Gandakan komponen"
               aria-label="Gandakan komponen"
-              className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
             >
               <Copy className="w-4 h-4" />
             </button>
@@ -504,7 +557,7 @@ export function QuestionEditorCard({
               onClick={onDelete}
               title="Hapus komponen"
               aria-label="Hapus komponen"
-              className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+              className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
             >
               <Trash2 className="w-4 h-4" />
             </button>
@@ -514,10 +567,111 @@ export function QuestionEditorCard({
     );
   }
 
+  if (question.type === 'section') {
+    return (
+      <SectionEditor
+        question={question}
+        disabled={disabled}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
+        onChange={onChange}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+      />
+    );
+  }
+
   if (question.type === 'content_block') {
     return (
       <ContentBlockEditor
         question={question}
+        disabled={disabled}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
+        onChange={onChange}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+      />
+    );
+  }
+
+  if (question.type === 'image') {
+    return (
+      <ImageContentEditor
+        question={question}
+        formId={formId}
+        disabled={disabled}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
+        onChange={onChange}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+      />
+    );
+  }
+
+  if (question.type === 'copy_snippet') {
+    return (
+      <CopySnippetEditor
+        question={question}
+        formId={formId}
+        disabled={disabled}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
+        onChange={onChange}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+      />
+    );
+  }
+
+  if (question.type === 'file_attachment') {
+    return (
+      <FileAttachmentEditor
+        question={question}
+        formId={formId}
+        disabled={disabled}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
+        onChange={onChange}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+      />
+    );
+  }
+
+  if (question.type === 'video_embed') {
+    return (
+      <VideoEmbedEditor
+        question={question}
+        formId={formId}
+        disabled={disabled}
+        canMoveUp={canMoveUp}
+        canMoveDown={canMoveDown}
+        onChange={onChange}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        onMoveUp={onMoveUp}
+        onMoveDown={onMoveDown}
+      />
+    );
+  }
+
+  if (question.type === 'link_card') {
+    return (
+      <LinkCardEditor
+        question={question}
+        formId={formId}
         disabled={disabled}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}
@@ -629,8 +783,8 @@ export function QuestionEditorCard({
     };
 
     return (
-      <div className="bg-white border border-slate-200 border-l-4 border-l-brand-600 rounded-xl p-5 sm:p-6 transition-colors">
-        <div className="flex items-start gap-2">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 transition-colors">
+        <div className="flex items-start gap-2.5">
           {!disabled && (
             <div className="flex flex-col items-center shrink-0 pt-1">
               <button
@@ -639,7 +793,7 @@ export function QuestionEditorCard({
                 onClick={onMoveUp}
                 title="Pindah ke atas"
                 aria-label="Pindah ke atas"
-                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <ChevronUp className="w-4 h-4" />
               </button>
@@ -649,7 +803,7 @@ export function QuestionEditorCard({
                 onClick={onMoveDown}
                 title="Pindah ke bawah"
                 aria-label="Pindah ke bawah"
-                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                className="p-0.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
               >
                 <ChevronDown className="w-4 h-4" />
               </button>
@@ -657,6 +811,9 @@ export function QuestionEditorCard({
           )}
 
           <div className="flex-1 min-w-0 space-y-3">
+            <span className="inline-block text-xs font-semibold text-slate-500">
+              Teks Informasi · Read-only
+            </span>
             <input
               type="text"
               disabled={disabled}
@@ -716,7 +873,7 @@ export function QuestionEditorCard({
                   onClick={() => setIsSizeModalOpen((prev) => !prev)}
                   title="Pilih Ukuran Heading (H)"
                   aria-label="Pilih Ukuran Heading (H)"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 transition-colors cursor-pointer"
                 >
                   <Heading className="w-4 h-4 text-slate-600" />
                   <span>
@@ -734,7 +891,7 @@ export function QuestionEditorCard({
                 </button>
 
                 {isSizeModalOpen && (
-                  <div className="absolute left-0 bottom-full mb-1 w-40 bg-white border border-slate-200 rounded-xl shadow-lg py-1 z-50">
+                  <div className="absolute left-0 bottom-full mb-1 w-40 bg-white border border-slate-200 rounded-2xl shadow-lg py-1.5 z-50">
                     <div className="px-3 py-1.5 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
                       Pilih Ukuran Teks (H)
                     </div>
@@ -773,7 +930,7 @@ export function QuestionEditorCard({
                 title="Tebal"
                 aria-label="Tebal"
                 aria-pressed={toolbarState.isBold}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
                   toolbarState.isBold
                     ? 'bg-brand-50 text-brand-700'
                     : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -789,7 +946,7 @@ export function QuestionEditorCard({
                 title="Miring"
                 aria-label="Miring"
                 aria-pressed={toolbarState.isItalic}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
                   toolbarState.isItalic
                     ? 'bg-brand-50 text-brand-700'
                     : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -807,7 +964,7 @@ export function QuestionEditorCard({
                 title="Daftar bullet"
                 aria-label="Daftar bullet"
                 aria-pressed={toolbarState.isBullet}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
                   toolbarState.isBullet
                     ? 'bg-brand-50 text-brand-700'
                     : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -823,7 +980,7 @@ export function QuestionEditorCard({
                 title="Daftar bernomor"
                 aria-label="Daftar bernomor"
                 aria-pressed={toolbarState.isNumbered}
-                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                className={`p-1.5 rounded-xl transition-colors cursor-pointer ${
                   toolbarState.isNumbered
                     ? 'bg-brand-50 text-brand-700'
                     : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
@@ -839,7 +996,7 @@ export function QuestionEditorCard({
                 onClick={onDuplicate}
                 title="Gandakan komponen"
                 aria-label="Gandakan komponen"
-                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
               >
                 <Copy className="w-4 h-4" />
               </button>
@@ -848,7 +1005,7 @@ export function QuestionEditorCard({
                 onClick={onDelete}
                 title="Hapus komponen"
                 aria-label="Hapus komponen"
-                className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
               >
                 <Trash2 className="w-4 h-4" />
               </button>
@@ -860,7 +1017,7 @@ export function QuestionEditorCard({
   }
 
   return (
-    <div className="bg-white border border-slate-200 rounded-xl p-5 sm:p-6 transition-colors">
+    <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 transition-colors">
       {/* Top Row: Reorder buttons, Title, Type selector */}
       <div className="flex flex-col sm:flex-row sm:items-start gap-3">
         <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -897,7 +1054,7 @@ export function QuestionEditorCard({
             onChange={(e) => onChange({ ...question, title: e.target.value })}
             placeholder="Judul pertanyaan"
             aria-label="Judul pertanyaan"
-            className="w-full px-3 py-2 text-sm font-medium text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:opacity-70"
+            className="w-full px-3.5 py-2 text-sm font-medium text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:opacity-70"
           />
         </div>
 
@@ -906,12 +1063,12 @@ export function QuestionEditorCard({
           value={question.type}
           onChange={(e) => handleTypeChange(e.target.value as QuestionType)}
           aria-label="Jenis input"
-          className="px-3 py-2 text-sm text-slate-700 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:opacity-70 shrink-0"
+          className="px-3.5 py-2 text-sm text-slate-700 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:opacity-70 shrink-0"
         >
           {(
             Object.keys(INPUT_QUESTION_TYPE_LABELS) as Exclude<
               QuestionType,
-              'read_only_text' | 'content_block' | 'separator'
+              NonInputQuestionType
             >[]
           ).map((typeKey) => (
             <option key={typeKey} value={typeKey}>
@@ -938,13 +1095,13 @@ export function QuestionEditorCard({
       {/* Type-Specific Settings / Preview */}
       <div className="mt-4 sm:pl-7">
         {question.type === 'short_text' && (
-          <div className="px-3 py-2 text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
+          <div className="px-3.5 py-2.5 text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
             Kolom jawaban singkat (satu baris)
           </div>
         )}
 
         {question.type === 'long_text' && (
-          <div className="px-3 py-4 text-xs text-slate-400 border border-dashed border-slate-200 rounded-lg bg-slate-50/50">
+          <div className="px-3.5 py-4 text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
             Kolom jawaban panjang (beberapa baris)
           </div>
         )}
@@ -1004,14 +1161,14 @@ export function QuestionEditorCard({
                     onChange={(e) => handleOptionChange(idx, e.target.value)}
                     placeholder={`Pilihan ${idx + 1}`}
                     aria-label={`Pilihan ${idx + 1}`}
-                    className="flex-1 px-3 py-1.5 text-sm text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:opacity-70"
+                    className="flex-1 px-3 py-1.5 text-sm text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 disabled:opacity-70"
                   />
                   {!disabled && options.length > 1 && (
                     <button
                       type="button"
                       onClick={() => handleRemoveOption(idx)}
                       aria-label={`Hapus pilihan ${idx + 1}`}
-                      className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition-colors cursor-pointer"
+                      className="p-1.5 text-slate-400 hover:text-red-600 rounded-xl transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -1025,7 +1182,7 @@ export function QuestionEditorCard({
                 <button
                   type="button"
                   onClick={handleAddOption}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-600 hover:text-brand-700 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tambah Pilihan
@@ -1063,12 +1220,12 @@ export function QuestionEditorCard({
           };
           const isCurrency = numSettings.mode === 'currency';
           return (
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+            <div className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-700">
                   Mode Input Angka
                 </span>
-                <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+                <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5">
                   {(
                     [
                       { value: 'number', label: 'Angka Biasa' },
@@ -1123,7 +1280,7 @@ export function QuestionEditorCard({
                       });
                     }}
                     placeholder="Contoh: 0"
-                    className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
+                    className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
                   />
                 </div>
                 <div>
@@ -1145,7 +1302,7 @@ export function QuestionEditorCard({
                       });
                     }}
                     placeholder="Contoh: 1000000"
-                    className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
+                    className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
                   />
                 </div>
                 {!isCurrency && (
@@ -1168,7 +1325,7 @@ export function QuestionEditorCard({
                         })
                       }
                       placeholder="Contoh: pcs, kg, jam"
-                      className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                      className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600"
                     />
                   </div>
                 )}
@@ -1199,7 +1356,7 @@ export function QuestionEditorCard({
         {question.type === 'date' && (() => {
           const includeTime = Boolean(question.dateSettings?.includeTime);
           return (
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+            <div className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-slate-600">
                   {includeTime
@@ -1275,7 +1432,7 @@ export function QuestionEditorCard({
           };
 
           return (
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+            <div className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium text-slate-700">
                   Kolom Baris Metrik (1 Baris Tetap)
@@ -1289,7 +1446,7 @@ export function QuestionEditorCard({
                 {fields.map((field, idx) => (
                   <div
                     key={field.id}
-                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white border border-slate-200 rounded-lg p-2.5"
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-white border border-slate-200 rounded-xl p-2.5"
                   >
                     <div className="sm:col-span-4">
                       <input
@@ -1302,7 +1459,7 @@ export function QuestionEditorCard({
                         }
                         placeholder={`Nama Kolom ${idx + 1}`}
                         aria-label={`Nama kolom metrik ${idx + 1}`}
-                        className="w-full px-2.5 py-1.5 text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
+                        className="w-full px-2.5 py-1.5 text-xs text-slate-800 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
                       />
                     </div>
                     <div className="sm:col-span-3">
@@ -1316,7 +1473,7 @@ export function QuestionEditorCard({
                           })
                         }
                         aria-label={`Tipe kolom metrik ${idx + 1}`}
-                        className="w-full px-2.5 py-1.5 text-xs text-slate-700 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-brand-600"
+                        className="w-full px-2.5 py-1.5 text-xs text-slate-700 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600"
                       >
                         <option value="number">Angka</option>
                         <option value="currency">Nominal (Rp)</option>
@@ -1335,7 +1492,7 @@ export function QuestionEditorCard({
                           }
                           placeholder="Satuan"
                           aria-label={`Satuan kolom metrik ${idx + 1}`}
-                          className="w-full px-2.5 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-brand-600"
+                          className="w-full px-2.5 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600"
                         />
                       ) : (
                         <span className="block px-2 text-[11px] font-mono text-slate-400">
@@ -1359,7 +1516,7 @@ export function QuestionEditorCard({
                           type="button"
                           onClick={() => handleRemoveMetricColumn(idx)}
                           aria-label={`Hapus kolom ${idx + 1}`}
-                          className="p-1 text-slate-400 hover:text-red-600 rounded transition-colors cursor-pointer"
+                          className="p-1 text-slate-400 hover:text-red-600 rounded-lg transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -1373,7 +1530,7 @@ export function QuestionEditorCard({
                 <button
                   type="button"
                   onClick={handleAddMetricColumn}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-600 hover:text-brand-700 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Tambah Kolom Metrik
@@ -1389,7 +1546,7 @@ export function QuestionEditorCard({
             checkboxLabel: 'Saya menyetujui pernyataan di atas',
           };
           return (
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-3">
+            <div className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-3">
               <div>
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">
                   Teks Pernyataan Konfirmasi
@@ -1409,7 +1566,7 @@ export function QuestionEditorCard({
                     })
                   }
                   placeholder="Tuliskan pernyataan persetujuan atau komitmen di sini..."
-                  className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 resize-y"
+                  className="w-full px-3 py-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 resize-y"
                 />
               </div>
               <div>
@@ -1431,7 +1588,7 @@ export function QuestionEditorCard({
                     })
                   }
                   placeholder="Saya menyetujui pernyataan di atas"
-                  className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                  className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600"
                 />
               </div>
             </div>
@@ -1441,7 +1598,7 @@ export function QuestionEditorCard({
         {question.type === 'whatsapp' && (() => {
           const defaultCode = question.whatsappSettings?.defaultCountryCode || '+62';
           return (
-            <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-0.5">
                 <p className="text-xs font-medium text-slate-700">
                   Nomor WhatsApp Otomatis Terformat
@@ -1463,7 +1620,7 @@ export function QuestionEditorCard({
                     })
                   }
                   aria-label="Kode negara default WhatsApp"
-                  className="px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                  className="px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600"
                 >
                   {WHATSAPP_COUNTRY_CODES.map((opt) => (
                     <option key={opt.code} value={opt.code}>
@@ -1477,7 +1634,7 @@ export function QuestionEditorCard({
         })()}
 
         {question.type === 'choice_team' && (
-          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+          <div className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-slate-700">
                 Pilih Partner/Tim yang Ditampilkan
@@ -1588,7 +1745,7 @@ export function QuestionEditorCard({
         )}
 
         {question.type === 'social_media' && (
-          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5">
+          <div className="p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-medium text-slate-700">
                 Pilih Platform Media Sosial yang Dijadikan Pertanyaan
@@ -1641,7 +1798,7 @@ export function QuestionEditorCard({
         )}
 
         {question.type === 'upload_file' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-3.5 bg-slate-50 border border-slate-200 rounded-lg">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-slate-50/90 border border-slate-200/80 rounded-2xl">
             <div>
               <p className="text-xs font-medium text-slate-700 mb-2">
                 Jenis File Diterima
@@ -1689,7 +1846,7 @@ export function QuestionEditorCard({
                     },
                   });
                 }}
-                className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600"
+                className="w-full px-3 py-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600"
               >
                 {SIZE_LIMIT_OPTIONS.map((size) => (
                   <option
@@ -1697,7 +1854,7 @@ export function QuestionEditorCard({
                     value={size}
                     disabled={size > effectiveMaxUploadMB}
                   >
-                    {size} MB{size > effectiveMaxUploadMB ? ' (Pass)' : ''}
+                    {size} MB{size > effectiveMaxUploadMB ? ' (Upgrade)' : ''}
                   </option>
                 ))}
               </select>
@@ -1754,7 +1911,7 @@ export function QuestionEditorCard({
                           },
                         })
                       }
-                      className="px-2.5 py-1 text-xs text-slate-800 bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
+                      className="px-2.5 py-1 text-xs text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600 font-mono tabular-nums"
                     >
                       {[2, 3, 4, 5, 6, 8, 10].map((count) => (
                         <option key={count} value={count}>
@@ -1773,7 +1930,11 @@ export function QuestionEditorCard({
                   type="checkbox"
                   disabled={disabled}
                   checked={isSensitive}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    if (e.target.checked && !allowSensitiveVault && !isSensitive) {
+                      onRequireVaultUpgrade?.();
+                      return;
+                    }
                     onChange({
                       ...question,
                       uploadSettings: {
@@ -1783,8 +1944,8 @@ export function QuestionEditorCard({
                         allowMultiple: allowMultipleFiles,
                         maxFiles,
                       },
-                    })
-                  }
+                    });
+                  }}
                   className="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-600"
                 />
                 <div className="space-y-0.5">
@@ -1799,14 +1960,14 @@ export function QuestionEditorCard({
               </label>
 
               {isSensitive && !hasVaultPassword && onOpenVaultSettings && !disabled && (
-                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-amber-50 border border-amber-200 rounded-xl">
                   <span className="text-[11px] font-medium text-amber-900">
                     Atur Password Brankas formulir terlebih dahulu sebelum mempublikasikan.
                   </span>
                   <button
                     type="button"
                     onClick={onOpenVaultSettings}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-amber-900 bg-white hover:bg-amber-100 border border-amber-300 rounded-md cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 text-[11px] font-semibold text-amber-900 bg-white hover:bg-amber-100 border border-amber-300 rounded-full cursor-pointer shrink-0"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
                     Atur Password Brankas
@@ -1838,7 +1999,7 @@ export function QuestionEditorCard({
               onClick={onDuplicate}
               title="Gandakan komponen"
               aria-label="Gandakan komponen"
-              className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+              className="p-2 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
             >
               <Copy className="w-4 h-4" />
             </button>
@@ -1847,7 +2008,7 @@ export function QuestionEditorCard({
               onClick={onDelete}
               title="Hapus komponen"
               aria-label="Hapus komponen"
-              className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+              className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
             >
               <Trash2 className="w-4 h-4" />
             </button>

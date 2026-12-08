@@ -8,21 +8,26 @@ import {
   CheckSquare,
   ChevronDown,
   Columns3,
+  Copy,
   FileText,
   Hash,
   Image as ImageIcon,
   Layers,
   LayoutList,
+  Link2,
   ListChecks,
   Loader2,
+  Lock,
   MessageCircle,
   Minus,
+  Paperclip,
   PlusSquare,
   SeparatorHorizontal,
   Share2,
   Type,
   Upload,
   Users,
+  Video,
 } from 'lucide-react';
 import type { QuestionType } from '@/src/types/form';
 
@@ -180,10 +185,43 @@ export const COMPONENT_CATEGORIES: ComponentCategoryConfig[] = [
       },
       {
         id: 'image',
+        type: 'image',
         label: 'Gambar',
-        description: 'Belum tersedia saat ini.',
+        description: 'Tampilkan gambar referensi dengan caption dan fitur perbesar.',
         icon: ImageIcon,
-        available: false,
+        available: true,
+      },
+      {
+        id: 'copy_snippet',
+        type: 'copy_snippet',
+        label: 'Teks Salin Cepat',
+        description: 'Blok teks, caption, atau format dengan tombol salin satu klik.',
+        icon: Copy,
+        available: true,
+      },
+      {
+        id: 'file_attachment',
+        type: 'file_attachment',
+        label: 'File Unduhan',
+        description: 'Sediakan file brief atau template yang dapat diunduh responden.',
+        icon: Paperclip,
+        available: true,
+      },
+      {
+        id: 'video_embed',
+        type: 'video_embed',
+        label: 'Video / Media',
+        description: 'Sematkan video panduan dari YouTube, Drive, TikTok, atau Vimeo.',
+        icon: Video,
+        available: true,
+      },
+      {
+        id: 'link_card',
+        type: 'link_card',
+        label: 'Kartu Tautan',
+        description: 'Kartu tautan eksternal rapi untuk grup WhatsApp, Drive, atau SOP.',
+        icon: Link2,
+        available: true,
       },
     ],
   },
@@ -194,10 +232,11 @@ export const COMPONENT_CATEGORIES: ComponentCategoryConfig[] = [
     items: [
       {
         id: 'section',
+        type: 'section',
         label: 'Section',
-        description: 'Belum tersedia saat ini.',
+        description: 'Header bagian formulir dengan opsi mode accordion (buka-tutup).',
         icon: LayoutList,
-        available: false,
+        available: true,
       },
       {
         id: 'separator',
@@ -209,10 +248,11 @@ export const COMPONENT_CATEGORIES: ComponentCategoryConfig[] = [
       },
       {
         id: 'page_break',
-        label: 'Page Break',
-        description: 'Belum tersedia saat ini.',
+        type: 'page_break',
+        label: 'Halaman Baru',
+        description: 'Pisahkan tampilan halaman atau buat halaman submit terpisah.',
         icon: SeparatorHorizontal,
-        available: false,
+        available: true,
       },
     ],
   },
@@ -222,6 +262,7 @@ interface ComponentCategoryDockProps {
   activeCategory: ComponentCategory | null;
   disabled?: boolean;
   busy: boolean;
+  lockedTypes?: Set<string>;
   sectionAriaLabel: string;
   toolbarAriaLabel: string;
   onChangeCategory: (category: ComponentCategory | null) => void;
@@ -257,6 +298,7 @@ interface CategoryOptionsMenuProps {
   categoryConfig: ComponentCategoryConfig;
   addingType: QuestionType | null;
   isActionLocked: boolean;
+  lockedTypes?: Set<string>;
   prefersReducedMotion: boolean;
   onSelectComponent: (type: QuestionType) => void;
 }
@@ -265,6 +307,7 @@ function CategoryOptionsMenu({
   categoryConfig,
   addingType,
   isActionLocked,
+  lockedTypes,
   prefersReducedMotion,
   onSelectComponent,
 }: CategoryOptionsMenuProps) {
@@ -346,6 +389,9 @@ function CategoryOptionsMenu({
           const Icon = item.icon;
           const isAvailable = item.available && Boolean(item.type);
           const isAddingThis = isAvailable && addingType === item.type;
+          const isPremiumLocked = Boolean(
+            isAvailable && item.type && lockedTypes?.has(item.type),
+          );
 
           return (
             <motion.button
@@ -353,7 +399,13 @@ function CategoryOptionsMenu({
               type="button"
               role="menuitem"
               disabled={!isAvailable || isActionLocked}
-              title={!isAvailable ? item.description : undefined}
+              title={
+                !isAvailable
+                  ? item.description
+                  : isPremiumLocked
+                    ? 'Fitur premium · bisa dicoba & dipratinjau, perlu Paket atau Ketengan untuk terbit'
+                    : undefined
+              }
               initial={
                 prefersReducedMotion ? false : { opacity: 0, y: 8, scale: 0.96 }
               }
@@ -392,6 +444,16 @@ function CategoryOptionsMenu({
                 />
               )}
               <span>{item.label}</span>
+              {isPremiumLocked && (
+                <Lock
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isAddingThis
+                      ? 'text-white/90'
+                      : 'text-amber-600 dark:text-amber-400'
+                  }`}
+                  aria-label="Fitur premium"
+                />
+              )}
               {!isAvailable && (
                 <span className="text-[11px] font-normal text-slate-400 dark:text-slate-500">
                   · Segera
@@ -409,6 +471,7 @@ export function ComponentCategoryDock({
   activeCategory,
   disabled = false,
   busy,
+  lockedTypes,
   sectionAriaLabel,
   toolbarAriaLabel,
   onChangeCategory,
@@ -511,6 +574,7 @@ export function ComponentCategoryDock({
                 categoryConfig={categoryConfig}
                 addingType={addingType}
                 isActionLocked={isActionLocked}
+                lockedTypes={lockedTypes}
                 prefersReducedMotion={prefersReducedMotion}
                 onSelectComponent={(type) => void handleSelectComponent(type)}
               />

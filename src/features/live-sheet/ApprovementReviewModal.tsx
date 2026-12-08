@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Loader2, RotateCcw, X, XCircle } from 'lucide-react';
-import type { SubmissionRecord } from '@/src/types/form';
+import type { SubmissionRecord, SubmissionStageState } from '@/src/types/form';
 import {
   APPROVAL_STATUS_META,
   formatApprovalActionLabel,
@@ -9,17 +9,24 @@ import {
 
 interface ApprovementReviewModalProps {
   submission: SubmissionRecord | null;
+  stageId?: string;
+  stageTitle?: string;
+  existingStageState?: SubmissionStageState | null;
   saving: boolean;
   error: string | null;
   onClose: () => void;
   onSubmit: (
     decision: 'approved' | 'revision' | 'rejected',
     note: string,
+    stageId?: string,
   ) => Promise<void> | void;
 }
 
 export function ApprovementReviewModal({
   submission,
+  stageId,
+  stageTitle,
+  existingStageState,
   saving,
   error,
   onClose,
@@ -27,18 +34,42 @@ export function ApprovementReviewModal({
 }: ApprovementReviewModalProps) {
   const [note, setNote] = useState('');
 
+  const effectiveStatusRaw = stageId
+    ? existingStageState?.approvalStatus
+    : submission?.approvalStatus;
+  const effectiveByRole = stageId
+    ? existingStageState?.approvalByRole
+    : submission?.approvalByRole;
+  const effectiveByName = stageId
+    ? existingStageState?.approvalByName
+    : submission?.approvalByName;
+  const effectiveNote = stageId
+    ? (existingStageState?.approvalNote ?? '')
+    : (submission?.approvalNote ?? '');
+
   useEffect(() => {
-    setNote(submission?.approvalNote ?? '');
-  }, [submission?.id, submission?.approvalNote]);
+    setNote(effectiveNote);
+  }, [submission?.id, stageId, effectiveNote]);
+
+  useEffect(() => {
+    if (!submission) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onClose, saving, submission]);
 
   if (!submission) return null;
 
-  const currentStatus = normalizeApprovalStatus(submission.approvalStatus);
+  const currentStatus = normalizeApprovalStatus(effectiveStatusRaw);
   const statusMeta = APPROVAL_STATUS_META[currentStatus];
   const statusLabel = formatApprovalActionLabel(
-    submission.approvalStatus,
-    submission.approvalByRole,
-    submission.approvalByName,
+    effectiveStatusRaw,
+    effectiveByRole,
+    effectiveByName,
   );
 
   return (
@@ -65,7 +96,7 @@ export function ApprovementReviewModal({
               Review &amp; Approval
             </h2>
             <p className="text-xs text-slate-500 truncate mt-0.5">
-              {submission.userName}
+              {stageTitle ? `${submission.userName} · ${stageTitle}` : submission.userName}
             </p>
           </div>
           <button
@@ -117,7 +148,7 @@ export function ApprovementReviewModal({
             <button
               type="button"
               disabled={saving}
-              onClick={() => void onSubmit('approved', note)}
+              onClick={() => void onSubmit('approved', note, stageId)}
               className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
             >
               {saving ? (
@@ -131,7 +162,7 @@ export function ApprovementReviewModal({
             <button
               type="button"
               disabled={saving}
-              onClick={() => void onSubmit('revision', note)}
+              onClick={() => void onSubmit('revision', note, stageId)}
               className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -141,7 +172,7 @@ export function ApprovementReviewModal({
             <button
               type="button"
               disabled={saving}
-              onClick={() => void onSubmit('rejected', note)}
+              onClick={() => void onSubmit('rejected', note, stageId)}
               className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
             >
               <XCircle className="w-3.5 h-3.5" />

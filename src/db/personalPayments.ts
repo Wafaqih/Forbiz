@@ -9,6 +9,7 @@ import {
 } from './errors.ts';
 import { db } from './index.ts';
 import { createNotificationsBatchDb } from './notifications.ts';
+import { deletePaymentProofsBySourceDb } from './paymentProofs.ts';
 import { earningsLedger, personalPayments, teamConnections } from './schema.ts';
 import type {
   PersonalPaymentCategory,
@@ -628,6 +629,7 @@ export async function deletePersonalPaymentDb(paymentId: string, ownerId: string
           ),
         );
     });
+    await deletePaymentProofsBySourceDb('personal_payment', paymentId);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     logDbError('deletePersonalPaymentDb', error);

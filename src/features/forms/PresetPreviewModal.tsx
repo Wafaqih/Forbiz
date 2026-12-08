@@ -26,7 +26,14 @@ const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   social_media: 'Media Sosial',
   read_only_text: 'Teks Informasi',
   content_block: 'Blok Konten',
+  image: 'Gambar',
+  copy_snippet: 'Teks Salin Cepat',
+  file_attachment: 'File Unduhan',
+  video_embed: 'Video / Media',
+  link_card: 'Kartu Tautan',
+  section: 'Section',
   separator: 'Pemisah',
+  page_break: 'Halaman Baru',
 };
 
 export function PresetPreviewModal({

@@ -49,13 +49,18 @@ export function TierBadgeIcon({ tier, className = 'w-4 h-4' }: TierBadgeIconProp
           strokeLinejoin="round"
         />
         <path
-          d="M7.6 14.9L6.9 9.8L10 12.1L12 8.3L14 12.1L17.1 9.8L16.4 14.9H7.6Z"
+          d="M12 7.3L16.4 11.2L12 16.9L7.6 11.2L12 7.3Z"
           fill="#0F172A"
           stroke="#0F172A"
-          strokeWidth="0.5"
+          strokeWidth="0.6"
           strokeLinejoin="round"
         />
-        <rect x="7.6" y="15.8" width="8.8" height="1.35" rx="0.675" fill="#0F172A" />
+        <path
+          d="M7.8 11.2H16.2M10.1 11.2L12 7.4L13.9 11.2L12 16.8L10.1 11.2Z"
+          stroke="#FBBF24"
+          strokeWidth="0.6"
+          strokeLinejoin="round"
+        />
       </svg>
     );
   }
@@ -144,9 +149,9 @@ export function TierBadgeIcon({ tier, className = 'w-4 h-4' }: TierBadgeIconProp
           fill={`url(#${picGradId})`}
         />
         <path
-          d="M8.6 12.3L10.9 14.6L15.6 9.7"
+          d="M12 8.2V15.8M8.2 12H15.8"
           stroke="#FFFFFF"
-          strokeWidth="2.2"
+          strokeWidth="2.3"
           strokeLinecap="round"
           strokeLinejoin="round"
         />

@@ -56,14 +56,14 @@ export function InviteAcceptPage() {
     profile && invite?.relationType === 'member' && isCreator,
   );
   const eligibilityMessage = blockedAsCreator
-    ? 'Undangan Anggota hanya ditujukan untuk pengguna non-Kreator.'
+    ? 'Undangan Anggota hanya ditujukan untuk pengguna Starter/Standar.'
     : null;
 
   const executeAccept = async (accepter: UserProfile) => {
     if (!invite || busy) return;
     if (invite.inviterId === accepter.uid) return;
     if (invite.relationType === 'member' && accepter.accountType === 'creator') {
-      setError('Undangan Anggota hanya ditujukan untuk pengguna non-Kreator.');
+      setError('Undangan Anggota hanya ditujukan untuk pengguna Starter/Standar.');
       return;
     }
     setError(null);

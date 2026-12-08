@@ -1,8 +1,10 @@
-import type {
-  FormQuestion,
-  FormSummary,
-  QuestionAnswerValue,
-  SubmissionRecord,
+import {
+  isNonInputQuestionType,
+  type ApprovalStatus,
+  type FormQuestion,
+  type FormSummary,
+  type QuestionAnswerValue,
+  type SubmissionRecord,
 } from '@/src/types/form';
 import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
 import {
@@ -10,7 +12,11 @@ import {
   createRealtimeSubscription,
   notifyTopic,
 } from '@/src/utils/apiClient';
-import { formatApprovalActionLabel } from '@/src/utils/approvement';
+import {
+  APPROVAL_STATUS_META,
+  formatApprovalActionLabel,
+  normalizeApprovalStatus,
+} from '@/src/utils/approvement';
 import { formatIndonesianDate, formatIndonesianDateTime } from '@/src/utils/date';
 import {
   formatMetricsRowAsText,
@@ -66,12 +72,160 @@ export interface NumericColumnSummary {
 export type SummaryGroupBy =
   | '__userName__'
   | '__submittedDate__'
+  | '__approvalStatus__'
   | string;
+
+export interface SummaryEntry {
+  key: string;
+  label: string;
+  isEmpty: boolean;
+}
+
+export type ApprovalStatusResolver = (
+  sub: SubmissionRecord,
+) => ApprovalStatus | string | null | undefined;
+
+function createSummaryEntry(
+  rawLabel: string,
+  isEmpty = false,
+  explicitKey?: string,
+): SummaryEntry {
+  const cleanLabel = rawLabel.trim();
+  const key = explicitKey ?? (isEmpty ? '__empty__' : cleanLabel.toLowerCase());
+  return {
+    key,
+    label: isEmpty ? '(Kosong)' : cleanLabel,
+    isEmpty,
+  };
+}
+
+export function extractSubmissionSummaryEntries(
+  sub: SubmissionRecord,
+  groupBy: SummaryGroupBy,
+  activeQuestion?: FormQuestion,
+  getApprovalStatus?: ApprovalStatusResolver,
+): SummaryEntry[] {
+  if (groupBy === '__userName__') {
+    const name = (sub.userName ?? '').trim();
+    return [name ? createSummaryEntry(name) : createSummaryEntry('', true)];
+  }
+
+  if (groupBy === '__submittedDate__') {
+    const ts = sub.submittedAt;
+    if (ts && typeof ts.toDate === 'function') {
+      const d = ts.toDate();
+      const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      return [createSummaryEntry(formatIndonesianDate(ts), false, dateKey)];
+    }
+    return [createSummaryEntry('-', true, '__no_date__')];
+  }
+
+  if (groupBy === '__approvalStatus__') {
+    const raw = getApprovalStatus ? getApprovalStatus(sub) : sub.approvalStatus;
+    if (raw === null) {
+      return [
+        {
+          key: '__not_submitted__',
+          label: 'Belum Mengisi',
+          isEmpty: true,
+        },
+      ];
+    }
+    const normalized = normalizeApprovalStatus(raw);
+    return [
+      {
+        key: normalized,
+        label: APPROVAL_STATUS_META[normalized].label,
+        isEmpty: false,
+      },
+    ];
+  }
+
+  const val = sub.answers?.[groupBy];
+
+  if (
+    val === undefined ||
+    val === null ||
+    val === '' ||
+    (Array.isArray(val) && val.length === 0)
+  ) {
+    return [createSummaryEntry('', true)];
+  }
+
+  if (isUploadedFileAnswerArray(val)) {
+    return val.map((item) =>
+      createSummaryEntry(
+        isSensitiveFileObject(item)
+          ? 'Sensitif Content (Terkunci)'
+          : item.fileName || 'File terlampir',
+      ),
+    );
+  }
+
+  if (Array.isArray(val)) {
+    const entries: SummaryEntry[] = [];
+    for (const item of val) {
+      const text = String(item ?? '').trim();
+      if (text) {
+        entries.push(createSummaryEntry(text));
+      }
+    }
+    return entries.length > 0 ? entries : [createSummaryEntry('', true)];
+  }
+
+  if (isUploadedFileAnswer(val)) {
+    return [
+      createSummaryEntry(
+        isSensitiveFileObject(val)
+          ? 'Sensitif Content (Terkunci)'
+          : val.fileName || 'File terlampir',
+      ),
+    ];
+  }
+
+  if (isTeamChoiceAnswer(val)) {
+    return [createSummaryEntry(val.teamName || 'Tim dipilih')];
+  }
+
+  if (isMetricsRowAnswer(val)) {
+    const text = formatMetricsRowAsText(val, activeQuestion?.metricsSettings).trim();
+    return [text ? createSummaryEntry(text) : createSummaryEntry('', true)];
+  }
+
+  if (isConsentAnswer(val)) {
+    return [createSummaryEntry(val.agreed ? 'Disetujui' : 'Tidak dicentang')];
+  }
+
+  if (isSocialMediaAnswer(val)) {
+    const text = formatSocialMediaAnswerAsText(val).trim();
+    return [text ? createSummaryEntry(text) : createSummaryEntry('', true)];
+  }
+
+  const text = formatAnswerAsText(val, activeQuestion).trim();
+  return [text ? createSummaryEntry(text) : createSummaryEntry('', true)];
+}
+
+export function doesSubmissionMatchSummaryRow(
+  sub: SubmissionRecord,
+  groupBy: SummaryGroupBy,
+  rowKey: string,
+  activeQuestion?: FormQuestion,
+  getApprovalStatus?: ApprovalStatusResolver,
+): boolean {
+  const entries = extractSubmissionSummaryEntries(
+    sub,
+    groupBy,
+    activeQuestion,
+    getApprovalStatus,
+  );
+  return entries.some((entry) => entry.key === rowKey);
+}
 
 export function buildSheetSummary(
   submissions: SubmissionRecord[],
   groupBy: SummaryGroupBy,
   activeQuestion?: FormQuestion,
+  getApprovalStatus?: ApprovalStatusResolver,
 ): {
   rows: SummaryRow[];
   totalMatches: number;
@@ -82,124 +236,39 @@ export function buildSheetSummary(
     { label: string; count: number; isEmpty: boolean }
   >();
 
-  const addEntry = (rawLabel: string, isEmpty = false, explicitKey?: string) => {
-    const cleanLabel = rawLabel.trim();
-    const key = explicitKey ?? (isEmpty ? '__empty__' : cleanLabel.toLowerCase());
-    const existing = buckets.get(key);
-    if (existing) {
-      existing.count += 1;
-    } else {
-      buckets.set(key, {
-        label: isEmpty ? '(Kosong)' : cleanLabel,
-        count: 1,
-        isEmpty,
-      });
-    }
-  };
-
   let totalMatches = 0;
   const numericValues: number[] = [];
   const isNumberColumn = activeQuestion?.type === 'number';
 
   for (const sub of submissions) {
-    if (groupBy === '__userName__') {
-      const name = (sub.userName ?? '').trim();
-      if (!name) {
-        addEntry('', true);
-      } else {
-        addEntry(name);
-      }
-      totalMatches += 1;
-      continue;
-    }
-
-    if (groupBy === '__submittedDate__') {
-      const ts = sub.submittedAt;
-      if (ts && typeof ts.toDate === 'function') {
-        const d = ts.toDate();
-        const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        addEntry(formatIndonesianDate(ts), false, dateKey);
-      } else {
-        addEntry('-', true, '__no_date__');
-      }
-      totalMatches += 1;
-      continue;
-    }
-
-    const val = sub.answers?.[groupBy];
-    if (isNumberColumn) {
-      const parsedNum = parseNumericValue(val);
+    if (
+      isNumberColumn &&
+      groupBy !== '__userName__' &&
+      groupBy !== '__submittedDate__' &&
+      groupBy !== '__approvalStatus__'
+    ) {
+      const parsedNum = parseNumericValue(sub.answers?.[groupBy]);
       if (parsedNum !== null) {
         numericValues.push(parsedNum);
       }
     }
 
-    if (
-      val === undefined ||
-      val === null ||
-      val === '' ||
-      (Array.isArray(val) && val.length === 0)
-    ) {
-      addEntry('', true);
-      totalMatches += 1;
-    } else if (isUploadedFileAnswerArray(val)) {
-      for (const item of val) {
-        addEntry(
-          isSensitiveFileObject(item)
-            ? 'Sensitif Content (Terkunci)'
-            : item.fileName || 'File terlampir',
-        );
-        totalMatches += 1;
-      }
-    } else if (Array.isArray(val)) {
-      let added = 0;
-      for (const item of val) {
-        const text = String(item ?? '').trim();
-        if (text) {
-          addEntry(text);
-          added += 1;
-          totalMatches += 1;
-        }
-      }
-      if (added === 0) {
-        addEntry('', true);
-        totalMatches += 1;
-      }
-    } else if (isUploadedFileAnswer(val)) {
-      addEntry(
-        isSensitiveFileObject(val)
-          ? 'Sensitif Content (Terkunci)'
-          : val.fileName || 'File terlampir',
-      );
-      totalMatches += 1;
-    } else if (isTeamChoiceAnswer(val)) {
-      addEntry(val.teamName || 'Tim dipilih');
-      totalMatches += 1;
-    } else if (isMetricsRowAnswer(val)) {
-      const text = formatMetricsRowAsText(val, activeQuestion?.metricsSettings).trim();
-      if (!text) {
-        addEntry('', true);
+    const entries = extractSubmissionSummaryEntries(
+      sub,
+      groupBy,
+      activeQuestion,
+      getApprovalStatus,
+    );
+    for (const entry of entries) {
+      const existing = buckets.get(entry.key);
+      if (existing) {
+        existing.count += 1;
       } else {
-        addEntry(text);
-      }
-      totalMatches += 1;
-    } else if (isConsentAnswer(val)) {
-      addEntry(val.agreed ? 'Disetujui' : 'Tidak dicentang');
-      totalMatches += 1;
-    } else if (isSocialMediaAnswer(val)) {
-      const text = formatSocialMediaAnswerAsText(val).trim();
-      if (!text) {
-        addEntry('', true);
-      } else {
-        addEntry(text);
-      }
-      totalMatches += 1;
-    } else {
-      const text = formatAnswerAsText(val, activeQuestion).trim();
-      if (!text) {
-        addEntry('', true);
-      } else {
-        addEntry(text);
+        buckets.set(entry.key, {
+          label: entry.label,
+          count: 1,
+          isEmpty: entry.isEmpty,
+        });
       }
       totalMatches += 1;
     }
@@ -285,6 +354,7 @@ export async function updateSubmissionApproval(
   input: {
     decision: 'approved' | 'revision' | 'rejected';
     note?: string;
+    stageId?: string;
   },
 ): Promise<SubmissionRecord> {
   const res = await apiFetch<{ submission: SubmissionRecord }>(
@@ -294,6 +364,7 @@ export async function updateSubmissionApproval(
       body: {
         decision: input.decision,
         note: (input.note ?? '').trim().slice(0, 500),
+        ...(input.stageId ? { stageId: input.stageId } : {}),
       },
     },
   );
@@ -312,10 +383,7 @@ export function buildDynamicSheetColumns(
   submissions: SubmissionRecord[],
 ): SheetColumn[] {
   const activeQuestions = currentQuestions.filter(
-    (q) =>
-      q.type !== 'read_only_text' &&
-      q.type !== 'content_block' &&
-      q.type !== 'separator',
+    (q) => !isNonInputQuestionType(q.type),
   );
   const columns: SheetColumn[] = activeQuestions.map((q) => ({
     id: q.id,
@@ -328,12 +396,7 @@ export function buildDynamicSheetColumns(
 
   for (const sub of submissions) {
     const snapshots = [...(sub.questionSnapshots ?? [])]
-      .filter(
-        (snap) =>
-          snap.type !== 'read_only_text' &&
-          snap.type !== 'content_block' &&
-          snap.type !== 'separator',
-      )
+      .filter((snap) => !isNonInputQuestionType(snap.type))
       .sort((a, b) => a.order - b.order);
     for (const snap of snapshots) {
       if (!knownIds.has(snap.id)) {
@@ -484,33 +547,20 @@ export async function exportBatchGroupToExcel(
     });
 
     let visibleQuestions = questions.filter(
-      (q) =>
-        q.type !== 'read_only_text' &&
-        q.type !== 'content_block' &&
-        q.type !== 'separator',
+      (q) => !isNonInputQuestionType(q.type),
     );
     let visibleSubmissions: SubmissionRecord[] = submissions;
 
     if (isClientMode) {
       const hiddenQuestionIds = new Set<string>();
       for (const q of questions) {
-        if (
-          q.type === 'choice_team' ||
-          q.type === 'read_only_text' ||
-          q.type === 'content_block' ||
-          q.type === 'separator'
-        ) {
+        if (q.type === 'choice_team' || isNonInputQuestionType(q.type)) {
           hiddenQuestionIds.add(q.id);
         }
       }
       for (const sub of submissions) {
         for (const snap of sub.questionSnapshots ?? []) {
-          if (
-            snap.type === 'choice_team' ||
-            snap.type === 'read_only_text' ||
-            snap.type === 'content_block' ||
-            snap.type === 'separator'
-          ) {
+          if (snap.type === 'choice_team' || isNonInputQuestionType(snap.type)) {
             hiddenQuestionIds.add(snap.id);
           }
         }
@@ -519,11 +569,7 @@ export async function exportBatchGroupToExcel(
         }
       }
       visibleQuestions = questions.filter(
-        (q) =>
-          q.type !== 'choice_team' &&
-          q.type !== 'read_only_text' &&
-          q.type !== 'content_block' &&
-          q.type !== 'separator',
+        (q) => q.type !== 'choice_team' && !isNonInputQuestionType(q.type),
       );
       visibleSubmissions = submissions.map((sub): SubmissionRecord => {
         const nextAnswers: Record<string, QuestionAnswerValue> = {};
@@ -536,10 +582,7 @@ export async function exportBatchGroupToExcel(
           answers: nextAnswers,
           questionSnapshots: (sub.questionSnapshots ?? []).filter(
             (snap) =>
-              snap.type !== 'choice_team' &&
-              snap.type !== 'read_only_text' &&
-              snap.type !== 'content_block' &&
-              snap.type !== 'separator',
+              snap.type !== 'choice_team' && !isNonInputQuestionType(snap.type),
           ),
         };
       });

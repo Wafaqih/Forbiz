@@ -81,8 +81,8 @@ Forbuz membedakan **peran identitas/profil**, **peran relasi kolaborasi**, dan *
 
 ## 6. Business Logic Penting
 
-- **Kuota Formulir Kumulatif (`forms_created_total`):** Batas jumlah formulir (`maxFormsTotal`) bersifat **kumulatif seumur hidup akun** pada tabel `user_subscriptions`, bukan hanya formulir yang aktif saat ini. Menghapus formulir tidak mengembalikan kuota `formsCreatedTotal`, dan pemeriksaan dilakukan secara atomik menggunakan row lock (`SELECT ... FOR UPDATE`) di `checkAndIncrementFormQuota` (`src/db/billing.ts`).
-- **Pembulatan/Sinkronisasi Pass Tidak Auto-Debit:** Semua Pass berbayar berlaku 30 hari per transaksi (`durationDays = 30`). Jika user membeli Pass saat Pass sebelumnya masih aktif, masa aktif ditambah dari `max(now, planExpiresAt)`, dan tier efektif mempertahankan peringkat tertinggi (`PLAN_TIER_RANK`: `starter < pic < creator < agency`) selama belum kedaluwarsa (`applyPaidTransactionIdempotent` di `src/db/billing.ts`).
+- **Kuota Formulir (Bulanan pada Starter, Kumulatif pada Paket Berbayar):** Paket **Starter** memperoleh **3 kuota formulir gratis setiap bulan** (`forms_created_monthly` & `forms_quota_month_key` zona waktu `Asia/Jakarta`) yang otomatis ter-reset setiap pergantian bulan. Untuk paket berbayar (**Plus**, **Pro**, **Business**), batas jumlah formulir (`maxFormsTotal`) dihitung dari `forms_created_total`. Menghapus formulir tidak mengembalikan kuota, dan pemeriksaan dilakukan secara atomik menggunakan row lock (`SELECT ... FOR UPDATE`) di `checkAndIncrementFormQuota` (`src/db/billing.ts`).
+- **Pembulatan/Sinkronisasi Paket Tidak Auto-Debit:** Semua paket berbayar tersedia dalam durasi 30, 90, atau 180 hari per transaksi (default `durationDays = 30`). Jika user membeli paket saat paket sebelumnya masih aktif, masa aktif ditambah dari `max(now, planExpiresAt)`, dan tier efektif mempertahankan peringkat tertinggi (`PLAN_TIER_RANK`: `starter < pic < creator < agency`) selama belum kedaluwarsa (`applyPaidTransactionIdempotent` di `src/db/billing.ts`).
 - **Atomisitas Take Item & Kedaluwarsa Reservasi:** Reservasi sementara (`reserved` hingga `taken_until`) otomatis dibebaskan jika waktu sudah lewat ketika item dibaca/diakses atau diklaim ulang. Klaim permanen (`claimed`) diikat ke `submissionId`.
 - **Snapshot Pertanyaan pada Submission:** Setiap pengiriman menyimpan `questionSnapshots` sehingga apabila pemilik mengubah judul pertanyaan formulir di versi berikutnya (`currentVersion`), riwayat jawaban lama tetap dapat terbaca sesuai konteks saat diisi.
 - **Masking & Visibilitas Profil:** Pemilik akun mengatur visibilitas kontak, pembayaran, dan informasi lainnya secara independen (`private`, `team`, `public`). Relasi `team` mengecek koneksi aktif pada `team_connections`.
@@ -94,30 +94,32 @@ Forbuz membedakan **peran identitas/profil**, **peran relasi kolaborasi**, dan *
 
 Seluruh definisi paket dan kuota bersumber langsung dari `src/config/plans.ts`:
 
-| Parameter Paket / Kuota | **Starter** (`starter`) | **PIC Pass** (`pic`) | **Kreator Pass** (`creator`) | **Agensi Pass** (`agency`) |
+| Parameter Paket / Kuota | **Starter** (`starter`) | **Plus** (`pic`) | **Pro** (`creator`) | **Business** (`agency`) |
 | :--- | :--- | :--- | :--- | :--- |
-| **Durasi Pass** | Gratis selamanya | 30 hari (tanpa auto-debit) | 30 hari (tanpa auto-debit) | 30 hari (tanpa auto-debit) |
-| **Harga Promo (Ditagih saat Checkout)** | **Rp0** | **Rp4.900** | **Rp15.000** | **Rp39.000** |
-| **Harga Normal (Tampilan Referensi)** | — | Rp19.000 | Rp49.000 | Rp129.000 |
-| **Maks. Total Formulir (`maxFormsTotal`)** | 2 (kumulatif) | 10 | 50 | Unlimited (`null`) |
-| **Maks. Respons per Formulir (`maxResponsesPerForm`)** | 100 | 500 | 5.000 | 100.000 |
+| **Durasi Paket** | Gratis selamanya | 30 / 90 / 180 hari (tanpa auto-debit) | 30 / 90 / 180 hari (tanpa auto-debit) | 30 / 90 / 180 hari (tanpa auto-debit) |
+| **Harga Promo Pengguna Baru (30 Hari)** | **Rp0** | **Rp7.500** | **Rp19.500** | **Rp39.000** |
+| **Harga Normal (30 Hari)** | — | Rp17.500 | Rp37.500 | Rp87.500 |
+| **Maks. Formulir (`maxFormsTotal`)** | **3 / bulan** (reset bulanan) | 10 | 65 | Unlimited (`null`) |
+| **Maks. Respons per Formulir (`maxResponsesPerForm`)** | 50 | 350 | 1.000 | 100.000 |
 | **Maks. Daftar Take Item (`maxTakeItemLists`)** | 1 | 5 | 20 | Unlimited (`null`) |
 | **Maks. Item per Daftar (`maxItemsPerTakeList`)** | 50 | 150 | 500 | 5.000 |
 | **Impor Spreadsheet Take Item (`allowTakeItemImport`)** | Tidak | Ya | Ya | Ya |
-| **Maks. Batch per Grup (`maxBatchesPerGroup`)** | 0 | 3 | 15 | 50 |
+| **Maks. Batch per Grup (`maxBatchesPerGroup`)** | 0 | 3 | 10 | 50 |
 | **Maks. Ukuran Upload File (`maxUploadSizeMB`)** | 2 MB | 5 MB | 10 MB | 25 MB |
 | **Share Live Sheet (`allowLiveSheetShare`)** | Tidak | Ya | Ya | Ya |
 | **Maks. Anggota Tim (`maxMembers`)** | 10 | 150 | 500 | Unlimited (`null`) |
 | **Maks. Partner Tim (`maxPartners`)** | 0 | 5 | 50 | Unlimited (`null`) |
-| **Maks. Rekap Tersimpan (`maxRecaps`)** | 0 | 3 | 10 | Unlimited (`null`) |
+| **Maks. Rekap Tersimpan (`maxRecaps`)** | 0 | 5 | 10 | Unlimited (`null`) |
 | **Maks. Formulir per Rekap (`maxFormsPerRecap`)** | 0 | 5 | 15 | 50 |
-| **Watermark Ekspor PDF (`pdfWatermark`)** | Ya | Ya | Ya | **Tidak** (tanpa watermark) |
+| **Watermark Ekspor PDF (`pdfWatermark` / `allowCustomPdfWatermark`)** | Watermark Forbuz | Watermark Forbuz | Custom Watermark & Logo PDF | **Tanpa watermark Forbuz** + Custom Watermark & Logo PDF |
+
+> **Add-on Pay As You Go (Ketengan):** Tersedia tambahan kuota instan dan add-on 30 hari termasuk **Add-on PDF Custom Watermark** (`clean_pdf_30d`) untuk membuka fitur custom logo & teks watermark sendiri serta ekspor PDF tanpa footer Forbuz pada tier Starter dan Plus.
 
 ### Mekanisme Pembayaran QRIS (`server.ts` & `src/db/billing.ts`)
 1. Endpoint `POST /api/billing/checkout` memvalidasi pilihan tier (`pic`, `creator`, `agency`), memastikan akun telah diamankan (`assertAccountSecuredDb`), dan memastikan bukan akun *Permanent Agency*.
-2. Harga transaksi diambil di sisi server dari `PLAN_DEFINITIONS[planTier].promoPriceIdr`.
+2. Harga transaksi diambil di sisi server dari `getPlanDurationPrice(planTier, durationDays, isFirstTimeBuyer)` di `src/config/plans.ts`.
 3. Server membuat transaksi QRIS ke gateway **Paymenku** (`POST {PAYMENKU_API_BASE}/transaction/create`, mencoba kanal `PAYMENKU_QRIS_CHANNEL` atau default `['qris3', 'qris']`, dengan auto-discovery ke `GET /payment-channels` jika gagal selain HTTP 401).
 4. Data transaksi awal (`FBZ-{TIER}-{TS}-{HEX}`) disimpan di tabel `billing_transactions`.
 5. Aktivasi paket dapat terjadi melalui dua jalur idempoten (`applyPaidTransactionIdempotent`):
-   - **Webhook Paymenku** (`POST /api/billing/webhook` atau `POST /webhook/paymenku`) yang memverifikasi ulang status ke API Paymenku (`check-status` / `transaction`) sebelum mengaktifkan Pass.
+   - **Webhook Paymenku** (`POST /api/billing/webhook` atau `POST /webhook/paymenku`) yang memverifikasi ulang status ke API Paymenku (`check-status` / `transaction`) sebelum mengaktifkan paket.
    - **Polling Status Klien** (`GET /api/billing/status/:id`) yang juga melakukan *active check* ke Paymenku bila status lokal masih `pending`.

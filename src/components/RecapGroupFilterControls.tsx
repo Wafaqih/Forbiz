@@ -4,6 +4,7 @@ import {
   ChevronDown,
   FileText,
   Filter,
+  ListChecks,
   User,
   Users,
 } from 'lucide-react';
@@ -20,6 +21,7 @@ export interface RecapFilterState {
   formulirUsers: string[] | null;
   partnerTeams: string[] | null;
   penggunaForms: string[] | null;
+  stageTiers: string[] | null;
 }
 
 export const INITIAL_RECAP_FILTER_STATE: RecapFilterState = {
@@ -27,6 +29,7 @@ export const INITIAL_RECAP_FILTER_STATE: RecapFilterState = {
   formulirUsers: null,
   partnerTeams: null,
   penggunaForms: null,
+  stageTiers: null,
 };
 
 const GROUP_TABS = [
@@ -55,6 +58,14 @@ export function getSubmissionTeamFilterKey(sub: RecapSubmissionItem): string {
 export function getSubmissionUserFilterKey(sub: RecapSubmissionItem): string {
   const name = (sub.userName ?? '').trim();
   return name ? name.toLowerCase() : '__empty__';
+}
+
+export function getSubmissionStageTierKey(sub: RecapSubmissionItem): string {
+  const sp = sub.stageProgress;
+  if (sp && sp.totalStages > 1) {
+    return `${sp.submittedCount}/${sp.totalStages}`;
+  }
+  return '__non_staged__';
 }
 
 export function useRecapFilterData(
@@ -127,6 +138,37 @@ export function useRecapFilterData(
     return Array.from(map.entries()).map(([key, label]) => ({ key, label }));
   }, [submissions, submissionsByForm]);
 
+  const stageTierOptions = useMemo<RecapFilterOption[]>(() => {
+    const map = new Map<
+      string,
+      { label: string; sortRank: number }
+    >();
+    let hasStaged = false;
+    for (const sub of submissions) {
+      const sp = sub.stageProgress;
+      if (sp && sp.totalStages > 1) {
+        hasStaged = true;
+        const key = `${sp.submittedCount}/${sp.totalStages}`;
+        if (!map.has(key)) {
+          const label = sp.isFullySubmitted
+            ? `${sp.submittedCount}/${sp.totalStages} halaman (Selesai)`
+            : `${sp.submittedCount}/${sp.totalStages} halaman`;
+          const sortRank = (sp.submittedCount / sp.totalStages) * 10000 + sp.totalStages;
+          map.set(key, { label, sortRank });
+        }
+      } else if (!map.has('__non_staged__')) {
+        map.set('__non_staged__', {
+          label: 'Formulir Standar (1 Halaman)',
+          sortRank: -1,
+        });
+      }
+    }
+    if (!hasStaged) return [];
+    return Array.from(map.entries())
+      .sort((a, b) => b[1].sortRank - a[1].sortRank)
+      .map(([key, item]) => ({ key, label: item.label }));
+  }, [submissions]);
+
   const validTeamKeys = useMemo(
     () => new Set(teamOptions.map((o) => o.key)),
     [teamOptions],
@@ -138,6 +180,10 @@ export function useRecapFilterData(
   const validFormKeys = useMemo(
     () => new Set(formOptions.map((o) => o.key)),
     [formOptions],
+  );
+  const validStageTierKeys = useMemo(
+    () => new Set(stageTierOptions.map((o) => o.key)),
+    [stageTierOptions],
   );
 
   const normalizedFilter = useMemo<RecapFilterState>(() => {
@@ -156,10 +202,14 @@ export function useRecapFilterData(
       formulirUsers: normalizeList(filterState.formulirUsers, validUserKeys),
       partnerTeams: normalizeList(filterState.partnerTeams, validTeamKeys),
       penggunaForms: normalizeList(filterState.penggunaForms, validFormKeys),
+      stageTiers: normalizeList(filterState.stageTiers, validStageTierKeys),
     };
-  }, [filterState, validFormKeys, validTeamKeys, validUserKeys]);
+  }, [filterState, validFormKeys, validStageTierKeys, validTeamKeys, validUserKeys]);
+
+  const hasStageFilter = normalizedFilter.stageTiers !== null;
 
   const hasActiveFilter = useMemo(() => {
+    if (hasStageFilter) return true;
     if (activeGroupBy === '__formTitle__') {
       return (
         normalizedFilter.formulirTeams !== null ||
@@ -173,10 +223,17 @@ export function useRecapFilterData(
       return normalizedFilter.penggunaForms !== null;
     }
     return false;
-  }, [activeGroupBy, normalizedFilter]);
+  }, [activeGroupBy, hasStageFilter, normalizedFilter]);
 
   const filteredSubmissions = useMemo(() => {
     if (!hasActiveFilter) return submissions;
+
+    const stageSet = normalizedFilter.stageTiers
+      ? new Set(normalizedFilter.stageTiers)
+      : null;
+
+    const matchStage = (sub: RecapSubmissionItem) =>
+      !stageSet || stageSet.has(getSubmissionStageTierKey(sub));
 
     if (activeGroupBy === '__formTitle__') {
       const teamSet = normalizedFilter.formulirTeams
@@ -186,6 +243,7 @@ export function useRecapFilterData(
         ? new Set(normalizedFilter.formulirUsers)
         : null;
       return submissions.filter((sub) => {
+        if (!matchStage(sub)) return false;
         if (teamSet && !teamSet.has(getSubmissionTeamFilterKey(sub))) {
           return false;
         }
@@ -196,19 +254,35 @@ export function useRecapFilterData(
       });
     }
 
-    if (activeGroupBy === '__teamName__' && normalizedFilter.partnerTeams !== null) {
-      const teamSet = new Set(normalizedFilter.partnerTeams);
-      return submissions.filter((sub) =>
-        teamSet.has(getSubmissionTeamFilterKey(sub)),
-      );
+    if (activeGroupBy === '__teamName__') {
+      const teamSet =
+        normalizedFilter.partnerTeams !== null
+          ? new Set(normalizedFilter.partnerTeams)
+          : null;
+      return submissions.filter((sub) => {
+        if (!matchStage(sub)) return false;
+        if (teamSet && !teamSet.has(getSubmissionTeamFilterKey(sub))) {
+          return false;
+        }
+        return true;
+      });
     }
 
-    if (activeGroupBy === '__userName__' && normalizedFilter.penggunaForms !== null) {
-      const formSet = new Set(normalizedFilter.penggunaForms);
-      return submissions.filter((sub) => formSet.has(sub.formId));
+    if (activeGroupBy === '__userName__') {
+      const formSet =
+        normalizedFilter.penggunaForms !== null
+          ? new Set(normalizedFilter.penggunaForms)
+          : null;
+      return submissions.filter((sub) => {
+        if (!matchStage(sub)) return false;
+        if (formSet && !formSet.has(sub.formId)) {
+          return false;
+        }
+        return true;
+      });
     }
 
-    return submissions;
+    return submissions.filter(matchStage);
   }, [activeGroupBy, hasActiveFilter, normalizedFilter, submissions]);
 
   const filterLabel = useMemo(() => {
@@ -225,27 +299,45 @@ export function useRecapFilterData(
       return `${selected.length} ${pluralNoun}`;
     };
 
+    const stagePart = summarizeSelection(
+      normalizedFilter.stageTiers,
+      stageTierOptions,
+      'Progres',
+    );
+
     if (activeGroupBy === '__formTitle__') {
       const parts = [
         summarizeSelection(normalizedFilter.formulirTeams, teamOptions, 'Tim'),
         summarizeSelection(normalizedFilter.formulirUsers, userOptions, 'Pengguna'),
+        stagePart,
       ].filter((p): p is string => Boolean(p));
       return parts.length > 0 ? parts.join(' · ') : undefined;
     }
     if (activeGroupBy === '__teamName__') {
-      return summarizeSelection(normalizedFilter.partnerTeams, teamOptions, 'Tim');
+      const parts = [
+        summarizeSelection(normalizedFilter.partnerTeams, teamOptions, 'Tim'),
+        stagePart,
+      ].filter((p): p is string => Boolean(p));
+      return parts.length > 0 ? parts.join(' · ') : undefined;
     }
     if (activeGroupBy === '__userName__') {
-      return summarizeSelection(
-        normalizedFilter.penggunaForms,
-        formOptions,
-        'Formulir',
-      );
+      const parts = [
+        summarizeSelection(
+          normalizedFilter.penggunaForms,
+          formOptions,
+          'Formulir',
+        ),
+        stagePart,
+      ].filter((p): p is string => Boolean(p));
+      return parts.length > 0 ? parts.join(' · ') : undefined;
     }
-    return undefined;
-  }, [activeGroupBy, formOptions, normalizedFilter, teamOptions, userOptions]);
+    return stagePart;
+  }, [activeGroupBy, formOptions, normalizedFilter, stageTierOptions, teamOptions, userOptions]);
 
   const filterScopeKey = useMemo(() => {
+    const s = normalizedFilter.stageTiers
+      ? `s:${normalizedFilter.stageTiers.slice().sort().join(',')}`
+      : 's:all';
     if (activeGroupBy === '__formTitle__') {
       const t = normalizedFilter.formulirTeams
         ? normalizedFilter.formulirTeams.slice().sort().join(',')
@@ -253,25 +345,31 @@ export function useRecapFilterData(
       const u = normalizedFilter.formulirUsers
         ? normalizedFilter.formulirUsers.slice().sort().join(',')
         : 'all';
-      return `t:${t}|u:${u}`;
+      return `t:${t}|u:${u}|${s}`;
     }
     if (activeGroupBy === '__teamName__') {
-      return normalizedFilter.partnerTeams
-        ? `pt:${normalizedFilter.partnerTeams.slice().sort().join(',')}`
-        : 'all';
+      return `${
+        normalizedFilter.partnerTeams
+          ? `pt:${normalizedFilter.partnerTeams.slice().sort().join(',')}`
+          : 'pt:all'
+      }|${s}`;
     }
     if (activeGroupBy === '__userName__') {
-      return normalizedFilter.penggunaForms
-        ? `pf:${normalizedFilter.penggunaForms.slice().sort().join(',')}`
-        : 'all';
+      return `${
+        normalizedFilter.penggunaForms
+          ? `pf:${normalizedFilter.penggunaForms.slice().sort().join(',')}`
+          : 'pf:all'
+      }|${s}`;
     }
-    return 'all';
+    return s;
   }, [activeGroupBy, normalizedFilter]);
 
   return {
     teamOptions,
     userOptions,
     formOptions,
+    stageTierOptions,
+    hasStagedForms: stageTierOptions.length > 0,
     normalizedFilter,
     hasActiveFilter,
     filteredSubmissions,
@@ -283,12 +381,14 @@ export function useRecapFilterData(
 interface RecapGroupFilterControlsProps {
   activeGroupBy: string;
   hasApprovement: boolean;
+  hasStagedForms?: boolean;
   onChangeGroupBy: (nextGroupBy: string) => void;
   filterState: RecapFilterState;
   onChangeFilterState: (next: RecapFilterState) => void;
   teamOptions: RecapFilterOption[];
   userOptions: RecapFilterOption[];
   formOptions: RecapFilterOption[];
+  stageTierOptions?: RecapFilterOption[];
   hasActiveFilter: boolean;
   filterLabel?: string;
   showTabLabels?: boolean;
@@ -322,12 +422,14 @@ function toggleAllChecklistSelection(
 export function RecapGroupFilterControls({
   activeGroupBy,
   hasApprovement,
+  hasStagedForms = false,
   onChangeGroupBy,
   filterState,
   onChangeFilterState,
   teamOptions,
   userOptions,
   formOptions,
+  stageTierOptions = [],
   hasActiveFilter,
   filterLabel,
   showTabLabels = false,
@@ -349,7 +451,9 @@ export function RecapGroupFilterControls({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [dropdownOpen]);
 
+  const showStageTierFilter = stageTierOptions.length > 1;
   const showFilterDropdown =
+    showStageTierFilter ||
     (activeGroupBy === '__formTitle__' &&
       (teamOptions.length > 0 || userOptions.length > 0)) ||
     (activeGroupBy === '__teamName__' && teamOptions.length > 0) ||
@@ -360,13 +464,19 @@ export function RecapGroupFilterControls({
       ? 'Semua Tim & Pengguna'
       : activeGroupBy === '__teamName__'
         ? 'Semua Tim'
-        : 'Semua Formulir';
+        : activeGroupBy === '__userName__'
+          ? 'Semua Formulir'
+          : 'Semua Progres';
 
   const buttonText = filterLabel || defaultButtonText;
 
   const teamKeys = useMemo(() => teamOptions.map((o) => o.key), [teamOptions]);
   const userKeys = useMemo(() => userOptions.map((o) => o.key), [userOptions]);
   const formKeys = useMemo(() => formOptions.map((o) => o.key), [formOptions]);
+  const stageTierKeys = useMemo(
+    () => stageTierOptions.map((o) => o.key),
+    [stageTierOptions],
+  );
 
   const renderChecklistSection = (params: {
     title?: string;
@@ -489,6 +599,29 @@ export function RecapGroupFilterControls({
             {showTabLabels && <span>Approval</span>}
           </button>
         )}
+
+        {hasStagedForms && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeGroupBy === '__stageProgress__'}
+            aria-label="Progres Halaman"
+            title="Progres Halaman"
+            onClick={() => onChangeGroupBy('__stageProgress__')}
+            className={`inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 rounded-lg ${
+              showTabLabels
+                ? 'px-2.5 min-h-10 sm:min-h-8 text-xs font-medium'
+                : 'min-w-10 min-h-10 sm:min-w-8 sm:min-h-8 p-1.5'
+            } ${
+              activeGroupBy === '__stageProgress__'
+                ? 'bg-white text-brand-700 shadow-xs font-semibold'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ListChecks className="w-4 h-4 shrink-0" />
+            {showTabLabels && <span>Halaman</span>}
+          </button>
+        )}
       </div>
 
       {/* Checklist Filter Dropdown */}
@@ -573,6 +706,20 @@ export function RecapGroupFilterControls({
                         onChangeFilterState({
                           ...filterState,
                           penggunaForms: next,
+                        }),
+                    })}
+
+                  {showStageTierFilter &&
+                    renderChecklistSection({
+                      title: 'Progres Halaman',
+                      options: stageTierOptions,
+                      allKeys: stageTierKeys,
+                      selected: filterState.stageTiers,
+                      allLabel: 'Semua Progres Halaman',
+                      onChange: (next) =>
+                        onChangeFilterState({
+                          ...filterState,
+                          stageTiers: next,
                         }),
                     })}
                 </div>

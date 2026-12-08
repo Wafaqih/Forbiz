@@ -1,4 +1,12 @@
-import { useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -25,6 +33,8 @@ import {
   PaymentActionCell,
   formatRupiah,
 } from '@/src/features/finance/financePaymentShared';
+import { PaymentProofsGeneralSection } from '@/src/features/finance/PaymentProofsGeneralSection';
+import { listPaymentProofs } from '@/src/services/paymentProofService';
 import {
   createPersonalPayment,
   deletePersonalPayment,
@@ -32,6 +42,7 @@ import {
   updatePersonalPaymentRecipients,
 } from '@/src/services/personalPaymentService';
 import type {
+  PaymentProofRecord,
   PersonalPaymentMode,
   PersonalPaymentRecipient,
   PersonalPaymentRecipientType,
@@ -1229,6 +1240,11 @@ interface PersonalPaymentDetailViewProps {
   contacts: ConnectedPayeeOption[];
   isTogglingCompletion: boolean;
   maintenanceLocked?: boolean;
+  allowPaymentProofs?: boolean;
+  maxPaymentProofsGeneral?: number | null;
+  maxPaymentProofsPerRow?: number | null;
+  maxUploadSizeMB?: number;
+  onRequestPaymentProofUpgrade?: () => void;
   onBack: () => void;
   onUpdated: (payment: PersonalPaymentRecord) => void;
   onDeleted: (paymentId: string) => void;
@@ -1241,6 +1257,11 @@ export function PersonalPaymentDetailView({
   contacts,
   isTogglingCompletion,
   maintenanceLocked = false,
+  allowPaymentProofs = false,
+  maxPaymentProofsGeneral = 0,
+  maxPaymentProofsPerRow = 0,
+  maxUploadSizeMB = 5,
+  onRequestPaymentProofUpgrade,
   onBack,
   onUpdated,
   onDeleted,
@@ -1265,6 +1286,30 @@ export function PersonalPaymentDetailView({
   const [deleting, setDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [proofs, setProofs] = useState<PaymentProofRecord[]>([]);
+  const [proofsLoading, setProofsLoading] = useState(true);
+  const [proofsError, setProofsError] = useState<string | null>(null);
+
+  const loadProofs = useCallback(async () => {
+    setProofsLoading(true);
+    setProofsError(null);
+    try {
+      const res = await listPaymentProofs('personal_payment', payment.id);
+      setProofs(res.proofs);
+    } catch (err) {
+      setProofsError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal memuat bukti pembayaran.',
+      );
+    } finally {
+      setProofsLoading(false);
+    }
+  }, [payment.id]);
+
+  useEffect(() => {
+    void loadProofs();
+  }, [loadProofs]);
 
   const bulkModalRef = useRef<HTMLDivElement>(null);
   const bulkTitleId = useId();
@@ -1431,6 +1476,7 @@ export function PersonalPaymentDetailView({
   };
 
   return (
+    <>
     <div className="space-y-6 fb-panel-enter">
       <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-start sm:items-center gap-3.5 min-w-0">
@@ -1656,6 +1702,23 @@ export function PersonalPaymentDetailView({
         </div>
       </div>
 
+      {/* General Payment Proofs */}
+      <PaymentProofsGeneralSection
+        sourceType="personal_payment"
+        sourceId={payment.id}
+        proofs={proofs}
+        loading={proofsLoading}
+        loadError={proofsError}
+        allowUpload={allowPaymentProofs}
+        maxGeneralProofs={maxPaymentProofsGeneral}
+        maxUploadSizeMB={maxUploadSizeMB}
+        maintenanceLocked={maintenanceLocked}
+        onRetryLoad={() => void loadProofs()}
+        onProofsChanged={() => void loadProofs()}
+        onRequestUpgrade={onRequestPaymentProofUpgrade}
+        onSuccessToast={onSuccessToast}
+      />
+
       {/* Recipients Table / Mobile Cards */}
       <section className="fb-finance-surface border border-slate-200/80 rounded-3xl overflow-hidden">
         <div className="p-5 sm:p-6 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
@@ -1788,6 +1851,23 @@ export function PersonalPaymentDetailView({
                       onUpdateStatus={(status, rowNote) =>
                         handleUpdateSingleStatus(row.id, status, rowNote)
                       }
+                      proofContext={{
+                        sourceType: 'personal_payment',
+                        sourceId: payment.id,
+                        rowKey: row.id,
+                        rowLabel: row.recipientName,
+                        targetUid: row.recipientUid,
+                        proofs: proofs.filter(
+                          (p) => p.scope === 'row' && p.rowKey === row.id,
+                        ),
+                        allowUpload: allowPaymentProofs,
+                        maxRowProofs: maxPaymentProofsPerRow,
+                        maxUploadSizeMB,
+                        maintenanceLocked,
+                        onProofsChanged: () => void loadProofs(),
+                        onRequestUpgrade: onRequestPaymentProofUpgrade,
+                        onSuccessToast,
+                      }}
                     />
                     {resolvedRecipients.length > 1 &&
                       (isConfirmingRemove ? (
@@ -1908,6 +1988,23 @@ export function PersonalPaymentDetailView({
                           onUpdateStatus={(status, rowNote) =>
                             handleUpdateSingleStatus(row.id, status, rowNote)
                           }
+                          proofContext={{
+                            sourceType: 'personal_payment',
+                            sourceId: payment.id,
+                            rowKey: row.id,
+                            rowLabel: row.recipientName,
+                            targetUid: row.recipientUid,
+                            proofs: proofs.filter(
+                              (p) => p.scope === 'row' && p.rowKey === row.id,
+                            ),
+                            allowUpload: allowPaymentProofs,
+                            maxRowProofs: maxPaymentProofsPerRow,
+                            maxUploadSizeMB,
+                            maintenanceLocked,
+                            onProofsChanged: () => void loadProofs(),
+                            onRequestUpgrade: onRequestPaymentProofUpgrade,
+                            onSuccessToast,
+                          }}
                         />
                         {resolvedRecipients.length > 1 &&
                           (isConfirmingRemove ? (
@@ -1950,6 +2047,7 @@ export function PersonalPaymentDetailView({
           </table>
         </div>
       </section>
+    </div>
 
       {addModalOpen && (
         <AddPersonalRecipientsModal
@@ -2093,6 +2191,6 @@ export function PersonalPaymentDetailView({
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }

@@ -10,11 +10,13 @@ import {
 import type { User } from 'firebase/auth';
 import { fromMillis, type Unsubscribe } from '@/src/types/timestamp';
 import {
+  confirmAccountPasswordResetOtp,
   fetchAuthSession,
   instantRegisterAccount,
   linkGoogleAccountPopup,
   loginWithIdentifierPassword,
   logoutAuthSession,
+  requestAccountPasswordResetOtp,
   signInWithGooglePopup,
 } from '@/src/services/authService';
 import { syncLegacyFirestoreDataForUser } from '@/src/services/legacyMigrationService';
@@ -73,6 +75,16 @@ interface AuthContextValue {
   closeAuthPrompt: () => void;
   instantRegister: (displayName: string) => Promise<UserProfile | null>;
   loginWithPassword: (identifier: string, password: string) => Promise<UserProfile | null>;
+  requestAccountPasswordReset: (email: string) => Promise<{
+    maskedEmail: string;
+    cooldownSeconds: number;
+    expiresInSeconds: number;
+  } | null>;
+  confirmAccountPasswordReset: (input: {
+    email: string;
+    otp: string;
+    newPassword: string;
+  }) => Promise<UserProfile | null>;
   loginWithGoogle: () => Promise<UserProfile | null>;
   linkGoogleAccount: () => Promise<UserProfile | null>;
   updateProfileName: (newName: string) => Promise<UserProfile | null>;
@@ -382,6 +394,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [activateAuthenticatedProfile],
   );
 
+  const requestAccountPasswordReset = useCallback(
+    async (
+      email: string,
+    ): Promise<{
+      maskedEmail: string;
+      cooldownSeconds: number;
+      expiresInSeconds: number;
+    } | null> => {
+      setAuthError(null);
+      setAuthBusy(true);
+      try {
+        return await requestAccountPasswordResetOtp(email);
+      } catch (error) {
+        setAuthError(getFriendlyAuthErrorMessage(error));
+        return null;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [],
+  );
+
+  const confirmAccountPasswordReset = useCallback(
+    async (input: {
+      email: string;
+      otp: string;
+      newPassword: string;
+    }): Promise<UserProfile | null> => {
+      setAuthError(null);
+      setAuthBusy(true);
+      try {
+        clearAllInMemoryVaultUnlockSessions();
+        const updatedProfile = await confirmAccountPasswordResetOtp(input);
+        activateAuthenticatedProfile(updatedProfile);
+        return updatedProfile;
+      } catch (error) {
+        setAuthError(getFriendlyAuthErrorMessage(error));
+        return null;
+      } finally {
+        setAuthBusy(false);
+      }
+    },
+    [activateAuthenticatedProfile],
+  );
+
   const loginWithGoogle = useCallback(async (): Promise<UserProfile | null> => {
     setAuthError(null);
     setAuthBusy(true);
@@ -560,6 +617,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         closeAuthPrompt,
         instantRegister,
         loginWithPassword,
+        requestAccountPasswordReset,
+        confirmAccountPasswordReset,
         loginWithGoogle,
         linkGoogleAccount,
         updateProfileName,

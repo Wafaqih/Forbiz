@@ -1,34 +1,47 @@
-import type {
-  ApprovementRole,
-  BatchGroup,
-  ChoiceSettings,
-  ConsentQuestionSettings,
-  ContentBlockSettings,
-  DateQuestionSettings,
-  FormQuestion,
-  FormSummary,
-  FormTemplateQuestionSnapshot,
-  FormTemplateSettingsSnapshot,
-  FormTemplateSummary,
-  MetricsRowSettings,
-  NumberQuestionSettings,
-  QuestionType,
-  ReadOnlyTextSettings,
-  SharedFormRecord,
-  TeamChoiceSettings,
-  UploadSettings,
-  WhatsAppQuestionSettings,
+import {
+  isNonInputQuestionType,
+  type ApprovementRole,
+  type BatchGroup,
+  type ChoiceSettings,
+  type ConsentQuestionSettings,
+  type ContentBlockSettings,
+  type CopySnippetSettings,
+  type DateQuestionSettings,
+  type FileAttachmentSettings,
+  type FormQuestion,
+  type FormSummary,
+  type FormTemplateQuestionSnapshot,
+  type FormTemplateSettingsSnapshot,
+  type FormTemplateSummary,
+  type ImageContentSettings,
+  type LinkCardSettings,
+  type MetricsRowSettings,
+  type NumberQuestionSettings,
+  type PageBreakSettings,
+  type QuestionType,
+  type ReadOnlyTextSettings,
+  type SectionSettings,
+  type SharedFormRecord,
+  type TeamChoiceSettings,
+  type UploadSettings,
+  type VideoEmbedSettings,
+  type WhatsAppQuestionSettings,
 } from '@/src/types/form';
 import type { SocialMediaQuestionSettings } from '@/src/types/socialMedia';
 import { hydrateTimestamps, type Unsubscribe } from '@/src/types/timestamp';
 import {
   ApiError,
   apiFetch,
+  buildSessionHeaders,
   createPollingSubscription,
   createRealtimeSubscription,
   isPermissionDeniedError,
   notifyTopic,
 } from '@/src/utils/apiClient';
+import {
+  CONTENT_ATTACHMENT_MAX_DATA_URL_LENGTH,
+  CONTENT_ATTACHMENT_MAX_RAW_BYTES,
+} from '@/src/utils/contentMedia';
 
 export const FORM_TITLE_MAX_LENGTH = 150;
 export const FORM_DESC_MAX_LENGTH = 2000;
@@ -450,7 +463,7 @@ export async function createFormBatch(
   sourceForm: FormSummary,
   ownerId: string,
   ownerName: string,
-  maxBatchesPerGroup: number = MAX_BATCHES_PER_GROUP,
+  _maxBatchesPerGroup: number = MAX_BATCHES_PER_GROUP,
 ): Promise<string> {
   const res = await apiFetch<{ id: string }>(
     `/api/forms/${encodeURIComponent(sourceForm.id)}/batches`,
@@ -458,7 +471,6 @@ export async function createFormBatch(
       method: 'POST',
       body: {
         ownerName: (ownerName.trim() || 'Pengguna').slice(0, 80),
-        maxBatchesPerGroup,
       },
     },
   );
@@ -507,10 +519,7 @@ export async function saveFormQuestion(
   question: FormQuestion,
 ): Promise<void> {
   const rawTitle = question.title.trim();
-  const isNonInput =
-    question.type === 'read_only_text' ||
-    question.type === 'content_block' ||
-    question.type === 'separator';
+  const isNonInput = isNonInputQuestionType(question.type);
   const cleanTitle = (
     isNonInput ? rawTitle : rawTitle || 'Pertanyaan Tanpa Judul'
   ).slice(0, QUESTION_TITLE_MAX_LENGTH);
@@ -528,6 +537,13 @@ export async function saveFormQuestion(
     socialMediaSettings?: SocialMediaQuestionSettings;
     readOnlyTextSettings?: ReadOnlyTextSettings;
     contentBlockSettings?: ContentBlockSettings;
+    imageSettings?: ImageContentSettings;
+    copySnippetSettings?: CopySnippetSettings;
+    fileAttachmentSettings?: FileAttachmentSettings;
+    videoEmbedSettings?: VideoEmbedSettings;
+    linkCardSettings?: LinkCardSettings;
+    sectionSettings?: SectionSettings;
+    pageBreakSettings?: PageBreakSettings;
     numberSettings?: NumberQuestionSettings;
     dateSettings?: DateQuestionSettings;
     metricsSettings?: MetricsRowSettings;
@@ -557,6 +573,20 @@ export async function saveFormQuestion(
     payload.readOnlyTextSettings = question.readOnlyTextSettings;
   } else if (question.type === 'content_block') {
     payload.contentBlockSettings = question.contentBlockSettings;
+  } else if (question.type === 'image') {
+    payload.imageSettings = question.imageSettings;
+  } else if (question.type === 'copy_snippet') {
+    payload.copySnippetSettings = question.copySnippetSettings;
+  } else if (question.type === 'file_attachment') {
+    payload.fileAttachmentSettings = question.fileAttachmentSettings;
+  } else if (question.type === 'video_embed') {
+    payload.videoEmbedSettings = question.videoEmbedSettings;
+  } else if (question.type === 'link_card') {
+    payload.linkCardSettings = question.linkCardSettings;
+  } else if (question.type === 'section') {
+    payload.sectionSettings = question.sectionSettings;
+  } else if (question.type === 'page_break') {
+    payload.pageBreakSettings = question.pageBreakSettings;
   } else if (question.type === 'number') {
     payload.numberSettings = question.numberSettings;
   } else if (question.type === 'date') {
@@ -598,6 +628,118 @@ export async function duplicateFormQuestion(
 
   notifyTopic(`form:${formId}:questions`);
   return res.id;
+}
+
+export async function uploadContentAttachmentFile(
+  formId: string,
+  questionId: string,
+  file: File,
+): Promise<{
+  fileName: string;
+  fileUrl: string;
+  fileSize: number;
+  contentType: string;
+}> {
+  if (!file || file.size <= 0) {
+    throw new Error('File tidak valid atau kosong.');
+  }
+  if (file.size > 25 * 1024 * 1024) {
+    throw new Error('Ukuran file maksimal 25 MB.');
+  }
+
+  const safeFormId =
+    /^[a-zA-Z0-9_-]{3,80}$/.test(formId) ? formId : 'template_assets';
+  const safeQuestionId =
+    /^[a-zA-Z0-9_-]{3,80}$/.test(questionId) ? questionId : 'attachment';
+
+  try {
+    const signRes = await fetch('/api/cloudinary/sign', {
+      method: 'POST',
+      credentials: 'include',
+      headers: buildSessionHeaders({
+        'Content-Type': 'application/json',
+      }),
+      body: JSON.stringify({
+        formId: safeFormId,
+        submissionId: 'content_assets',
+        questionId: safeQuestionId,
+        fileName: file.name,
+        contentType: file.type || 'application/octet-stream',
+        fileSize: file.size,
+      }),
+    });
+
+    if (signRes.ok) {
+      const config = (await signRes.json()) as {
+        mode: 'signed' | 'unsigned';
+        cloudName: string;
+        apiKey?: string;
+        timestamp?: number;
+        signature?: string;
+        uploadPreset?: string;
+        folder: string;
+        publicId: string;
+        resourceType?: string;
+      };
+
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('folder', config.folder);
+      formData.append('public_id', config.publicId);
+      if (config.mode === 'signed' && config.apiKey && config.timestamp && config.signature) {
+        formData.append('api_key', config.apiKey);
+        formData.append('timestamp', String(config.timestamp));
+        formData.append('signature', config.signature);
+      } else if (config.uploadPreset) {
+        formData.append('upload_preset', config.uploadPreset);
+      }
+
+      const resourceType = config.resourceType || 'auto';
+      const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(config.cloudName)}/${resourceType}/upload`;
+      const uploadRes = await fetch(endpoint, { method: 'POST', body: formData });
+      const payload = (await uploadRes.json()) as {
+        secure_url?: string;
+        bytes?: number;
+        error?: { message?: string };
+      };
+      if (uploadRes.ok && payload.secure_url) {
+        return {
+          fileName: file.name.slice(0, 180),
+          fileUrl: payload.secure_url,
+          fileSize: payload.bytes ?? file.size,
+          contentType: file.type || 'application/octet-stream',
+        };
+      }
+    }
+  } catch {
+    // Fall through to inline data URL fallback for small files
+  }
+
+  if (file.size <= CONTENT_ATTACHMENT_MAX_RAW_BYTES) {
+    const allowedDataUrlPrefix =
+      /^data:(application\/(pdf|vnd\.openxmlformats-officedocument\.[a-z0-9.-]+|vnd\.ms-excel|msword|zip)|text\/(plain|csv)|image\/(png|jpeg|jpg|webp|gif));base64,/i;
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(new Error('Gagal membaca file.'));
+      reader.readAsDataURL(file);
+    });
+    if (
+      allowedDataUrlPrefix.test(dataUrl) &&
+      dataUrl.length <= CONTENT_ATTACHMENT_MAX_DATA_URL_LENGTH
+    ) {
+      return {
+        fileName: file.name.slice(0, 180),
+        fileUrl: dataUrl,
+        fileSize: file.size,
+        contentType: file.type || 'application/octet-stream',
+      };
+    }
+  }
+
+  throw new Error(
+    'Penyimpanan file cloud belum aktif untuk file besar. Gunakan tautan URL (misalnya Google Drive) untuk file di atas 500 KB.',
+  );
 }
 
 export async function deleteFormQuestion(

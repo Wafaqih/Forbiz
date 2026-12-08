@@ -22,6 +22,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { CustomWatermarkModal } from '@/src/components/CustomWatermarkEditor';
+import { SuccessToast, type SuccessToastItem } from '@/src/components/SuccessToast';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import {
   INITIAL_RECAP_FILTER_STATE,
@@ -33,6 +35,7 @@ import {
   getNextUpgradeTier,
   PLAN_DEFINITIONS,
   type PaidPlanTier,
+  type PdfWatermarkConfig,
 } from '@/src/config/plans';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { ShareRecapModal } from '@/src/features/recap/ShareRecapModal';
@@ -79,6 +82,11 @@ const APPROVAL_GROUP_OPTION = {
   label: 'Status Review & Approval',
 } as const;
 
+const STAGE_PROGRESS_GROUP_OPTION = {
+  value: '__stageProgress__',
+  label: 'Progres Halaman',
+} as const;
+
 const RECAP_APPROVAL_FILTER_LABELS: Record<RecapApprovalFilter, string> = {
   all: 'Semua Jawaban',
   approved: 'Disetujui Saja',
@@ -94,6 +102,10 @@ interface RecapSummarySectionProps {
   isRecipient: boolean;
   formsBreakdown: Array<{ formTitle: string; count: number; quota?: number | null }>;
   pdfWatermark: boolean;
+  allowCustomPdfWatermark: boolean;
+  customWatermarkConfig?: PdfWatermarkConfig | null;
+  onRequestCleanPdfUpgrade?: () => void;
+  onOpenCustomWatermarkModal?: () => void;
 }
 
 function RecapSummarySection({
@@ -102,17 +114,25 @@ function RecapSummarySection({
   isRecipient,
   formsBreakdown,
   pdfWatermark,
+  allowCustomPdfWatermark,
+  customWatermarkConfig,
+  onRequestCleanPdfUpgrade,
+  onOpenCustomWatermarkModal,
 }: RecapSummarySectionProps) {
   const submissions = recap.summaryData.submissions ?? [];
   const isQuotaMode = !isRecipient && recap.summaryData.recapBasis === 'quota';
   const defaultGroupBy = isQuotaMode ? '__formTitle__' : '__userName__';
   const hasApprovement = Boolean(recap.summaryData.hasApprovement);
+  const hasStagedForms =
+    Boolean(recap.summaryData.hasStagedForms) ||
+    submissions.some((s) => Boolean(s.stageProgress && s.stageProgress.totalStages > 1));
   const options = useMemo(
-    () =>
-      hasApprovement
-        ? [...SUMMARY_GROUP_OPTIONS, APPROVAL_GROUP_OPTION]
-        : [...SUMMARY_GROUP_OPTIONS],
-    [hasApprovement],
+    () => [
+      ...SUMMARY_GROUP_OPTIONS,
+      ...(hasApprovement ? [APPROVAL_GROUP_OPTION] : []),
+      ...(hasStagedForms ? [STAGE_PROGRESS_GROUP_OPTION] : []),
+    ],
+    [hasApprovement, hasStagedForms],
   );
 
   const [groupBy, setGroupBy] = useState<string>(defaultGroupBy);
@@ -152,6 +172,7 @@ function RecapSummarySection({
     teamOptions,
     userOptions,
     formOptions,
+    stageTierOptions,
     hasActiveFilter,
     filteredSubmissions,
     filterLabel: teamFilterLabel,
@@ -193,6 +214,7 @@ function RecapSummarySection({
     teamFilterLabel,
     rows: summary.rows.map((row) => ({
       label: row.label,
+      supportingText: row.supportingText,
       count: row.count,
       unitFee: 0,
       subtotal: 0,
@@ -212,6 +234,8 @@ function RecapSummarySection({
       await exportRecapToPdf({
         ...buildPureExportInput(),
         watermark: pdfWatermark,
+        allowCustomWatermark: allowCustomPdfWatermark,
+        customWatermark: customWatermarkConfig ?? null,
       });
     } catch (error) {
       setSummaryError(
@@ -317,6 +341,32 @@ function RecapSummarySection({
                     <FileText className="w-4 h-4 text-blue-600" />
                     <span>Export ke CSV (.csv)</span>
                   </button>
+                  {allowCustomPdfWatermark && onOpenCustomWatermarkModal ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportDropdownOpen(false);
+                        onOpenCustomWatermarkModal();
+                      }}
+                      className="w-full text-left px-3.5 py-2 border-t border-slate-100 mt-1 pt-2 hover:bg-brand-50/70 text-xs font-medium text-brand-700 cursor-pointer"
+                    >
+                      Atur Watermark &amp; Logo PDF
+                    </button>
+                  ) : (
+                    pdfWatermark &&
+                    onRequestCleanPdfUpgrade && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExportDropdownOpen(false);
+                          onRequestCleanPdfUpgrade();
+                        }}
+                        className="w-full text-left px-3.5 py-2 border-t border-slate-100 mt-1 pt-2 hover:bg-brand-50/70 text-xs font-medium text-brand-700 cursor-pointer"
+                      >
+                        Custom Logo PDF (Pro / Ketengan)
+                      </button>
+                    )
+                  )}
                 </div>
               </>
             )}
@@ -326,6 +376,7 @@ function RecapSummarySection({
         <RecapGroupFilterControls
           activeGroupBy={activeGroupBy}
           hasApprovement={hasApprovement}
+          hasStagedForms={hasStagedForms}
           showTabLabels
           onChangeGroupBy={(next) => setGroupBy(next)}
           filterState={filterState}
@@ -333,6 +384,7 @@ function RecapSummarySection({
           teamOptions={teamOptions}
           userOptions={userOptions}
           formOptions={formOptions}
+          stageTierOptions={stageTierOptions}
           hasActiveFilter={hasActiveFilter}
           filterLabel={teamFilterLabel}
         />
@@ -363,13 +415,20 @@ function RecapSummarySection({
                     key={row.key}
                     className="p-4 flex items-center justify-between gap-3"
                   >
-                    <span
-                      className={`text-sm font-medium truncate ${
-                        row.isEmpty ? 'text-slate-400' : 'text-slate-800'
-                      }`}
-                    >
-                      {row.label}
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span
+                        className={`block text-sm font-medium truncate ${
+                          row.isEmpty ? 'text-slate-400' : 'text-slate-800'
+                        }`}
+                      >
+                        {row.label}
+                      </span>
+                      {row.supportingText && (
+                        <span className="block text-xs text-slate-500 mt-0.5 truncate">
+                          {row.supportingText}
+                        </span>
+                      )}
+                    </div>
                     <span className="font-mono tabular-nums font-semibold text-sm text-slate-900 shrink-0">
                       {row.count}
                     </span>
@@ -407,7 +466,12 @@ function RecapSummarySection({
                         row.isEmpty ? 'text-slate-400' : 'text-slate-800'
                       }`}
                     >
-                      <span>{row.label}</span>
+                      <span className="block">{row.label}</span>
+                      {row.supportingText && (
+                        <span className="block text-xs text-slate-500 mt-0.5">
+                          {row.supportingText}
+                        </span>
+                      )}
                     </td>
                     <td className="py-3 px-5 text-right font-mono tabular-nums font-medium text-slate-900">
                       {row.count}
@@ -434,7 +498,13 @@ function RecapSummarySection({
 }
 
 export function RecapPage() {
-  const { profile, entitlement, refreshEntitlement, openAuthPrompt } = useAuth();
+  const {
+    profile,
+    entitlement,
+    refreshEntitlement,
+    applyEntitlementUpdate,
+    openAuthPrompt,
+  } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedRecapId = searchParams.get('recapId');
 
@@ -463,6 +533,26 @@ export function RecapPage() {
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
   const [upgradeInitialTier, setUpgradeInitialTier] =
     useState<PaidPlanTier>('creator');
+  const [upgradeInitialTab, setUpgradeInitialTab] =
+    useState<'pass' | 'payg'>('pass');
+  const [upgradeInitialPaygItem, setUpgradeInitialPaygItem] = useState<
+    import('@/src/config/plans').PaygItemId | undefined
+  >(undefined);
+  const [watermarkModalOpen, setWatermarkModalOpen] = useState(false);
+  const [successToast, setSuccessToast] = useState<SuccessToastItem | null>(null);
+  const toastIdRef = useRef(0);
+  const showSuccessToast = (message: string) => {
+    toastIdRef.current += 1;
+    setSuccessToast({ id: toastIdRef.current, message });
+  };
+
+  useEffect(() => {
+    if (!successToast) return;
+    const timer = window.setTimeout(() => {
+      setSuccessToast(null);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [successToast]);
 
   const [recapTitle, setRecapTitle] = useState('');
   const [recapBasis, setRecapBasis] = useState<RecapBasis>('responses');
@@ -705,9 +795,10 @@ export function RecapPage() {
 
   const hasSelectedApprovementForm = useMemo(
     () =>
-      selectedFormIds.some(
-        (id) => userForms.find((f) => f.id === id)?.approvementEnabled,
-      ),
+      selectedFormIds.some((id) => {
+        const form = userForms.find((f) => f.id === id);
+        return Boolean(form?.approvementEnabled || form?.hasStageApprovement);
+      }),
     [selectedFormIds, userForms],
   );
 
@@ -809,8 +900,10 @@ export function RecapPage() {
 
     if (maxRecaps === 0) {
       setUpgradeInitialTier('pic');
+      setUpgradeInitialTab('pass');
+      setUpgradeInitialPaygItem(undefined);
       setUpgradeReason(
-        'Fitur Rekapitulasi tersedia mulai PIC Pass.',
+        'Fitur Rekapitulasi tersedia mulai paket Plus.',
       );
       setUpgradeModalOpen(true);
       return;
@@ -820,6 +913,8 @@ export function RecapPage() {
       const nextTier = getNextUpgradeTier(activeEntitlement.effectiveTier);
       const nextPlan = PLAN_DEFINITIONS[nextTier];
       setUpgradeInitialTier(nextTier);
+      setUpgradeInitialTab('pass');
+      setUpgradeInitialPaygItem(undefined);
       setUpgradeReason(
         `Batas maksimal ${maxRecaps} rekap pada ${currentPlan.name} telah tercapai. Aktifkan ${nextPlan.name} untuk kapasitas rekap lebih besar.`,
       );
@@ -1103,6 +1198,50 @@ export function RecapPage() {
     }
   };
 
+  const sharedBillingModals = (
+    <>
+      <CustomWatermarkModal
+        open={watermarkModalOpen}
+        allowCustomPdfWatermark={entitlement.limits.allowCustomPdfWatermark}
+        config={entitlement.pdfWatermarkConfig}
+        onSaved={(next) => {
+          applyEntitlementUpdate(next);
+          showSuccessToast('Pengaturan watermark PDF berhasil disimpan.');
+        }}
+        onRequestUpgrade={() => {
+          setWatermarkModalOpen(false);
+          setUpgradeInitialTier('creator');
+          setUpgradeInitialTab('payg');
+          setUpgradeInitialPaygItem('custom_pdf_logo_30d');
+          setUpgradeReason(
+            'Fitur Custom Logo & Watermark PDF tersedia mulai Pro, Business, atau Ketengan Custom Logo PDF.',
+          );
+          setUpgradeModalOpen(true);
+        }}
+        onClose={() => setWatermarkModalOpen(false)}
+      />
+
+      <UpgradePassModal
+        open={upgradeModalOpen}
+        reason={upgradeReason}
+        initialTier={upgradeInitialTier}
+        initialTab={upgradeInitialTab}
+        initialPaygItem={upgradeInitialPaygItem}
+        onClose={() => {
+          setUpgradeModalOpen(false);
+          setUpgradeReason(null);
+          setUpgradeInitialTab('pass');
+          setUpgradeInitialPaygItem(undefined);
+        }}
+      />
+
+      <SuccessToast
+        toast={successToast}
+        onDismiss={() => setSuccessToast(null)}
+      />
+    </>
+  );
+
   if (activeRecap && profile) {
     const rawSubmissions = activeRecap.summaryData.submissions ?? [];
     const submissions = isRecipient && activeShareRecord
@@ -1151,6 +1290,7 @@ export function RecapPage() {
     );
 
     return (
+      <>
       <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
         <div className="max-w-5xl mx-auto relative z-10 space-y-6 fb-panel-enter">
           {/* Header */}
@@ -1227,6 +1367,9 @@ export function RecapPage() {
                   activeRecap.summaryData.approvalFilter &&
                   activeRecap.summaryData.approvalFilter !== 'all'
                     ? ` · Filter: ${RECAP_APPROVAL_FILTER_LABELS[activeRecap.summaryData.approvalFilter]}`
+                    : ''}
+                  {activeRecap.summaryData.hasStagedForms
+                    ? ' · Multi-Halaman Submit'
                     : ''}
                 </p>
               </div>
@@ -1391,19 +1534,34 @@ export function RecapPage() {
             isRecipient={isRecipient}
             formsBreakdown={formsBreakdown}
             pdfWatermark={entitlement.limits.pdfWatermark}
+            allowCustomPdfWatermark={entitlement.limits.allowCustomPdfWatermark}
+            customWatermarkConfig={entitlement.pdfWatermarkConfig ?? null}
+            onOpenCustomWatermarkModal={() => setWatermarkModalOpen(true)}
+            onRequestCleanPdfUpgrade={() => {
+              setUpgradeInitialTier('creator');
+              setUpgradeInitialTab('payg');
+              setUpgradeInitialPaygItem('custom_pdf_logo_30d');
+              setUpgradeReason(
+                'Fitur Custom Logo & Watermark PDF tersedia mulai Pro, Business, atau Ketengan Custom Logo PDF.',
+              );
+              setUpgradeModalOpen(true);
+            }}
           />
-
-          {shareModalOpen && !isRecipient && (
-            <ShareRecapModal
-              recap={activeRecap}
-              ownerId={profile.uid}
-              ownerName={profile.name}
-              existingShares={activeRecapShares}
-              onClose={() => setShareModalOpen(false)}
-            />
-          )}
         </div>
       </div>
+
+      {shareModalOpen && !isRecipient && (
+        <ShareRecapModal
+          recap={activeRecap}
+          ownerId={profile.uid}
+          ownerName={profile.name}
+          existingShares={activeRecapShares}
+          onClose={() => setShareModalOpen(false)}
+        />
+      )}
+
+      {sharedBillingModals}
+      </>
     );
   }
 
@@ -1413,6 +1571,7 @@ export function RecapPage() {
     acceptedIncomingShares.filter((s) => Boolean(s.inFinance)).length;
 
   return (
+    <>
     <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
       {/* Ambient soft-blue decorative curves behind content */}
       <svg
@@ -1496,7 +1655,12 @@ export function RecapPage() {
                     {totalCombinedRecapCount} Total Rekap
                   </p>
                   <p className="mt-1.5 text-xs sm:text-sm text-blue-50/90 leading-relaxed tabular-nums">
-                    {recaps.length} rekap saya · {acceptedIncomingShares.length} dibagikan ke Anda
+                    {recaps.length} rekap saya
+                    {entitlement.limits.maxRecaps !== null && entitlement.limits.maxRecaps > 0
+                      ? ` (kuota ${recaps.length}/${entitlement.limits.maxRecaps})`
+                      : ''}
+                    {' · '}
+                    {acceptedIncomingShares.length} dibagikan ke Anda
                     {totalInFinanceCount > 0
                       ? ` · ${totalInFinanceCount} di Keuangan`
                       : ''}
@@ -1649,7 +1813,9 @@ export function RecapPage() {
                   Belum ada rekapan
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-500 max-w-md mx-auto leading-relaxed">
-                  Buat rekapitulasi baru untuk menggabungkan jawaban dari beberapa formulir pilihan Anda.
+                  {entitlement.limits.maxRecaps === 0
+                    ? 'Fitur Rekapitulasi tersedia mulai paket Plus untuk menggabungkan jawaban beberapa formulir menjadi satu ringkasan.'
+                    : 'Buat rekapitulasi baru untuk menggabungkan jawaban dari beberapa formulir pilihan Anda.'}
                 </p>
               </div>
               <div className="pt-1 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 max-w-md mx-auto sm:max-w-none">
@@ -1878,10 +2044,12 @@ export function RecapPage() {
             </div>
           )}
         </section>
+      </div>
+    </div>
 
         {/* Create Recap Modal */}
         {createModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+          <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-6 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
             <div
               className="fixed inset-0"
               onClick={() => {
@@ -1895,7 +2063,7 @@ export function RecapPage() {
               aria-modal="true"
               aria-labelledby={createModalTitleId}
               tabIndex={-1}
-              className="relative z-10 bg-white rounded-3xl shadow-xl max-w-lg md:max-w-3xl lg:max-w-4xl w-full border border-slate-200/80 max-h-[88vh] flex flex-col overflow-hidden outline-none fb-modal-panel"
+              className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-xl max-w-lg md:max-w-3xl lg:max-w-4xl w-full border border-slate-200/80 max-h-[90dvh] sm:max-h-[88dvh] flex flex-col overflow-hidden outline-none fb-modal-panel"
             >
               <div className="px-5 sm:px-6 py-4 sm:py-5 border-b border-slate-100 flex items-start justify-between gap-4 shrink-0">
                 <div className="flex items-start gap-3.5 min-w-0">
@@ -2151,6 +2319,9 @@ export function RecapPage() {
                                   <p className="text-[11px] sm:text-xs text-slate-500 tabular-nums">
                                     {form.status} · {form.responseCount}
                                     {hasQuota ? `/${form.responseLimit}` : ''} jawaban
+                                    {(form.stageCount ?? 0) > 1
+                                      ? ` · ${form.stageCount} halaman submit`
+                                      : ''}
                                     {form.batchNumber
                                       ? ` · Sheet ${form.batchNumber}`
                                       : ''}
@@ -2212,16 +2383,7 @@ export function RecapPage() {
           </div>
         )}
 
-        <UpgradePassModal
-          open={upgradeModalOpen}
-          reason={upgradeReason}
-          initialTier={upgradeInitialTier}
-          onClose={() => {
-            setUpgradeModalOpen(false);
-            setUpgradeReason(null);
-          }}
-        />
-      </div>
-    </div>
+        {sharedBillingModals}
+    </>
   );
 }

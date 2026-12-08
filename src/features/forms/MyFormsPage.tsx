@@ -23,6 +23,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  QrCode,
   ScrollText,
   Search,
   Table2,
@@ -31,6 +32,7 @@ import {
   Users,
   Share2,
 } from 'lucide-react';
+import { QrCodeModal, type QrCodeModalTarget } from '@/src/components/QrCodeModal';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import {
   SYSTEM_FORM_PRESETS,
@@ -51,7 +53,6 @@ import {
   TemplateListModal,
   type TemplateModalSection,
 } from '@/src/features/forms/TemplateListModal';
-import { checkAndIncrementFormQuotaOnServer } from '@/src/services/billingService';
 import { subscribeUserForms } from '@/src/services/dashboardService';
 import {
   closeForm,
@@ -75,7 +76,7 @@ import {
 import type { FormSummary, FormTemplateSummary } from '@/src/types/form';
 import type { RecapRecord } from '@/src/types/recap';
 import type { UserProfile } from '@/src/types/user';
-import { apiFetch } from '@/src/utils/apiClient';
+import { ApiError, apiFetch } from '@/src/utils/apiClient';
 import { formatIndonesianDate } from '@/src/utils/date';
 import { buildShareUrl } from '@/src/utils/shareUrl';
 
@@ -256,6 +257,7 @@ export function MyFormsPage() {
   const [quickRecapGroupKey, setQuickRecapGroupKey] = useState<string | null>(null);
   const [briefForm, setBriefForm] = useState<FormSummary | null>(null);
   const [shareFormTarget, setShareFormTarget] = useState<FormSummary | null>(null);
+  const [qrTarget, setQrTarget] = useState<QrCodeModalTarget | null>(null);
   const [templateModalTarget, setTemplateModalTarget] =
     useState<FormTemplateModalState>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -455,16 +457,6 @@ export function MyFormsPage() {
     setActionError(null);
     setCreating(true);
     try {
-      const check = await checkAndIncrementFormQuotaOnServer(forms.length);
-      if (!check.allowed) {
-        setUpgradeInitialTier(getNextUpgradeTier(entitlement.effectiveTier));
-        setUpgradeReason(
-          check.message || 'Kuota pembuatan formulir Anda telah tercapai.',
-        );
-        setUpgradeModalOpen(true);
-        return;
-      }
-
       const activeEntitlement =
         profile?.uid === creator.uid
           ? entitlement
@@ -477,6 +469,17 @@ export function MyFormsPage() {
       void refreshEntitlement();
       navigate(`/forms/${formId}/edit`);
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.code === 'QUOTA_EXCEEDED' || error.status === 403)
+      ) {
+        setUpgradeInitialTier(getNextUpgradeTier(entitlement.effectiveTier));
+        setUpgradeReason(
+          error.message || 'Kuota pembuatan formulir Anda telah tercapai.',
+        );
+        setUpgradeModalOpen(true);
+        return;
+      }
       setActionError(
         error instanceof Error ? error.message : 'Gagal membuat formulir baru.',
       );
@@ -545,9 +548,18 @@ export function MyFormsPage() {
     try {
       await publishForm(formId);
     } catch (error) {
-      setActionError(
-        error instanceof Error ? error.message : 'Gagal membuka kembali formulir.',
-      );
+      if (
+        error instanceof ApiError &&
+        (error.code === 'QUOTA_EXCEEDED' || error.status === 403)
+      ) {
+        setUpgradeInitialTier('pic');
+        setUpgradeReason(error.message);
+        setUpgradeModalOpen(true);
+      } else {
+        setActionError(
+          error instanceof Error ? error.message : 'Gagal membuka kembali formulir.',
+        );
+      }
     } finally {
       setBusyFormId(null);
     }
@@ -629,7 +641,7 @@ export function MyFormsPage() {
     if (maxBatches <= 0) {
       setUpgradeInitialTier('pic');
       setUpgradeReason(
-        `Duplikasi sheet formulir tersedia mulai PIC Pass (hingga ${PLAN_DEFINITIONS.pic.limits.maxBatchesPerGroup} sheet/grup).`,
+        `Duplikasi sheet formulir tersedia mulai paket Plus (hingga ${PLAN_DEFINITIONS.pic.limits.maxBatchesPerGroup} sheet/grup).`,
       );
       setUpgradeModalOpen(true);
       return;
@@ -652,25 +664,25 @@ export function MyFormsPage() {
 
     setBusyFormId(form.id);
     try {
-      const check = await checkAndIncrementFormQuotaOnServer(forms.length);
-      if (!check.allowed) {
-        setUpgradeInitialTier(getNextUpgradeTier(entitlement.effectiveTier));
-        setUpgradeReason(
-          check.message || 'Kuota formulir Anda telah tercapai untuk membuat sheet baru.',
-        );
-        setUpgradeModalOpen(true);
-        return;
-      }
-
       const newFormId = await createFormBatch(
         form,
         profile.uid,
         profile.name,
-        maxBatches,
       );
       void refreshEntitlement();
       navigate(`/forms/${newFormId}/edit`);
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.code === 'QUOTA_EXCEEDED' || error.status === 403)
+      ) {
+        setUpgradeInitialTier(getNextUpgradeTier(entitlement.effectiveTier));
+        setUpgradeReason(
+          error.message || 'Kuota formulir atau batas sheet pada paket Anda telah tercapai.',
+        );
+        setUpgradeModalOpen(true);
+        return;
+      }
       setActionError(
         error instanceof Error ? error.message : 'Gagal membuat sheet formulir.',
       );
@@ -687,7 +699,7 @@ export function MyFormsPage() {
     if (maxRecaps === 0) {
       setUpgradeInitialTier('pic');
       setUpgradeReason(
-        'Fitur Rekapitulasi tersedia mulai PIC Pass.',
+        'Fitur Rekapitulasi tersedia mulai paket Plus.',
       );
       setUpgradeModalOpen(true);
       return;
@@ -774,6 +786,17 @@ export function MyFormsPage() {
       });
       navigate(`/recap?recapId=${encodeURIComponent(recapId)}`);
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.code === 'QUOTA_EXCEEDED' || error.status === 403)
+      ) {
+        setUpgradeInitialTier(getNextUpgradeTier(entitlement.effectiveTier));
+        setUpgradeReason(
+          error.message || 'Kapasitas rekap pada paket Anda telah tercapai.',
+        );
+        setUpgradeModalOpen(true);
+        return;
+      }
       setActionError(
         error instanceof Error ? error.message : 'Gagal membuat quick rekap.',
       );
@@ -1055,6 +1078,22 @@ export function MyFormsPage() {
                           <Link2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           <span>Salin Link</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setQrTarget({
+                              url: buildShareUrl(`/f/${form.id}`),
+                              title: form.title,
+                              category: 'Formulir Forbuz',
+                              subtitle: form.description?.trim() || undefined,
+                            });
+                            setOpenMenuFormId(null);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-3 py-1.5 text-slate-700 hover:bg-slate-50 hover:text-brand-600 transition-colors cursor-pointer text-left"
+                        >
+                          <QrCode className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span>QR Code Tautan</span>
+                        </button>
                         {!isArchiveView && form.status === 'Published' && (
                           <button
                             type="button"
@@ -1188,6 +1227,7 @@ export function MyFormsPage() {
   const segmentsToRender = viewTab === 'archive' ? archivedSegments : activeSegments;
 
   return (
+    <>
     <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-8 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
       {/* Ambient soft-blue decorative curves behind content */}
       <svg
@@ -1252,12 +1292,33 @@ export function MyFormsPage() {
             <FileText className="w-6 h-6" />
           </div>
           <div className="min-w-0">
-            <span className="block text-[11px] md:text-xs font-medium text-slate-500 truncate">
+            <span className="block text-xs font-medium text-slate-500 truncate">
               Total Formulir
             </span>
             <div className="text-base md:text-2xl font-bold tracking-tight text-slate-900 md:mt-0.5 font-mono tabular-nums">
               {totalFormsCount}
             </div>
+            {(() => {
+              const maxFormsTotal = entitlement.limits.maxFormsTotal;
+              if (maxFormsTotal === null) return null;
+              const isStarterMonthly = entitlement.effectiveTier === 'starter';
+              const usedFormsCount = isStarterMonthly
+                ? (entitlement.formsCreatedThisMonth ?? 0)
+                : entitlement.formsCreatedTotal;
+              return (
+                <span
+                  className={`block text-xs tabular-nums truncate mt-0.5 ${
+                    usedFormsCount >= maxFormsTotal
+                      ? 'text-amber-700 font-semibold'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {isStarterMonthly
+                    ? `Kuota bulan ini ${usedFormsCount}/${maxFormsTotal}`
+                    : `Kuota ${usedFormsCount}/${maxFormsTotal}`}
+                </span>
+              );
+            })()}
           </div>
         </div>
 
@@ -1668,6 +1729,9 @@ export function MyFormsPage() {
         </div>
       )}
 
+      </div>
+    </div>
+
       {/* Modals */}
       <FormBriefModal
         form={briefForm}
@@ -1735,7 +1799,8 @@ export function MyFormsPage() {
           setUpgradeReason(null);
         }}
       />
-      </div>
-    </div>
+
+      <QrCodeModal target={qrTarget} onClose={() => setQrTarget(null)} />
+    </>
   );
 }

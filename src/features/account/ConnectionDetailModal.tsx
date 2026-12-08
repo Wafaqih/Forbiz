@@ -31,7 +31,7 @@ interface ConnectionDetailModalProps {
   loadingInspectedProfile: boolean;
   memberPayments: Record<string, PaymentInfo | null>;
   pendingPartnerInviteByUid: Map<string, TeamInvite>;
-  isCreator: boolean;
+  canManagePartners: boolean;
   activeTab: 'member' | 'partner' | 'incoming' | 'joined';
   modalError: string | null;
   busyActionId: string | null;
@@ -57,7 +57,7 @@ export function ConnectionDetailModal({
   loadingInspectedProfile,
   memberPayments,
   pendingPartnerInviteByUid,
-  isCreator,
+  canManagePartners,
   activeTab,
   modalError,
   busyActionId,
@@ -95,13 +95,12 @@ export function ConnectionDetailModal({
       : undefined;
   const canPromote =
     isOwned &&
-    isCreator &&
+    canManagePartners &&
     activeTab === 'member' &&
     conn.relationType === 'member' &&
     !pendingPartnerInvite;
   const canDemote =
     isOwned &&
-    isCreator &&
     activeTab === 'partner' &&
     conn.relationType === 'partner' &&
     conn.memberAccountType !== 'creator';
@@ -129,7 +128,7 @@ export function ConnectionDetailModal({
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="relative z-10 w-full sm:max-w-md bg-white border-0 sm:border sm:border-slate-200 rounded-none sm:rounded-3xl shadow-xl overflow-hidden h-full sm:h-auto sm:max-h-[90vh] flex flex-col focus:outline-none fb-modal-panel"
+        className="relative z-10 w-full sm:max-w-md bg-white border-0 sm:border sm:border-slate-200 rounded-none sm:rounded-3xl shadow-xl overflow-hidden h-dvh sm:h-auto sm:max-h-[90dvh] flex flex-col focus:outline-none fb-modal-panel"
       >
         {/* Header */}
         <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">

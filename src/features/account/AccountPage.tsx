@@ -4,12 +4,17 @@ import {
   AlertCircle,
   Check,
   ChevronRight,
+  Copy,
+  Gift,
   LogOut,
+  QrCode,
+  Receipt,
   Share2,
   ShieldAlert,
   ShieldCheck,
   User,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { AccountRoleBadge } from '@/src/components/AccountRoleBadge';
 import { useMaintenance } from '@/src/components/MaintenanceGuard';
@@ -18,10 +23,15 @@ import { TierBadgeIcon } from '@/src/components/TierBadgeIcon';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import { UserAvatar } from '@/src/components/UserAvatar';
 import {
+  formatIdrCurrency,
   getNextUpgradeTier,
+  isValidPaygItemId,
+  PAYG_ITEMS,
   PLAN_DEFINITIONS,
   type PaidPlanTier,
+  type PaygItemId,
 } from '@/src/config/plans';
+import { AccountBillingTab } from '@/src/features/account/AccountBillingTab';
 import {
   AccountProfileTab,
   type ContactFieldErrors,
@@ -43,9 +53,14 @@ import { ConnectionDetailModal } from '@/src/features/account/ConnectionDetailMo
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import {
+  confirmAccountPasswordResetOtp,
+  requestAccountPasswordResetOtp,
+} from '@/src/services/authService';
+import {
   fetchAdminStorageStatus,
   triggerAdminStorageCheck,
   type AdminStorageStatus,
+  type BillingTransaction,
 } from '@/src/services/billingService';
 import {
   updateMaintenanceStatus,
@@ -103,7 +118,7 @@ import {
   validateWhatsapp,
 } from '@/src/utils/validation';
 
-type AccountSettingsTab = 'profil' | 'sosial' | 'keamanan' | 'tim';
+type AccountSettingsTab = 'profil' | 'sosial' | 'keamanan' | 'tim' | 'tagihan';
 
 function formatShortPassDate(ms: number): string {
   return new Intl.DateTimeFormat('id-ID', {
@@ -118,6 +133,8 @@ export function AccountPage() {
     profile,
     entitlement,
     authBusy,
+    refreshEntitlement,
+    applyEntitlementUpdate,
     updateProfileName,
     updateUsername,
     updateEmail,
@@ -134,6 +151,11 @@ export function AccountPage() {
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
   const [upgradeInitialTier, setUpgradeInitialTier] = useState<PaidPlanTier>('creator');
+  const [upgradeInitialTab, setUpgradeInitialTab] = useState<'pass' | 'payg'>('pass');
+  const [upgradeInitialPaygItem, setUpgradeInitialPaygItem] = useState<
+    PaygItemId | undefined
+  >(undefined);
+  const [resumeTransaction, setResumeTransaction] = useState<BillingTransaction | null>(null);
 
   const [nameInput, setNameInput] = useState(profile?.name ?? '');
   const [accountUsernameInput, setAccountUsernameInput] = useState(profile?.username ?? '');
@@ -171,6 +193,12 @@ export function AccountPage() {
   const [showAccountPasswords, setShowAccountPasswords] = useState(false);
   const [editingPassword, setEditingPassword] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordResetMode, setPasswordResetMode] = useState(false);
+  const [passwordOtpSent, setPasswordOtpSent] = useState(false);
+  const [passwordOtpMaskedEmail, setPasswordOtpMaskedEmail] = useState('');
+  const [passwordOtpCooldown, setPasswordOtpCooldown] = useState(0);
+  const [sendingPasswordOtp, setSendingPasswordOtp] = useState(false);
+  const [passwordOtpInput, setPasswordOtpInput] = useState('');
   const [passwordFieldErrors, setPasswordFieldErrors] = useState<PasswordFieldErrors>({});
   const [passwordFeedback, setPasswordFeedback] = useState<{
     type: 'error';
@@ -188,6 +216,14 @@ export function AccountPage() {
     toastIdRef.current += 1;
     setSuccessToast({ id: toastIdRef.current, message });
   };
+
+  useEffect(() => {
+    if (passwordOtpCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setPasswordOtpCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [passwordOtpCooldown]);
 
   const securitySectionRef = useRef<HTMLElement | null>(null);
   const socialSectionRef = useRef<HTMLElement | null>(null);
@@ -301,6 +337,8 @@ export function AccountPage() {
       navigate('/finance?tab=pendapatan', { replace: true });
     } else if (location.hash === '#tim') {
       setSettingsTab('tim');
+    } else if (location.hash === '#tagihan') {
+      setSettingsTab('tagihan');
     }
   }, [location.hash, navigate, profileUid]);
 
@@ -705,10 +743,22 @@ export function AccountPage() {
   const isEmailChanged = normalizedEmailInput !== (profile.email || '').toLowerCase();
   const isProfileUnchanged = !isNameChanged && !isUsernameChanged && !isEmailChanged;
 
-  const maxFormsTotal = entitlement.limits.maxFormsTotal;
-  const formQuotaPercent =
-    maxFormsTotal && maxFormsTotal > 0
-      ? Math.min(100, Math.round((entitlement.formsCreatedTotal / maxFormsTotal) * 100))
+  const nowMs = Date.now();
+  const availableCreditIdr = Math.max(0, entitlement.availableCreditIdr ?? 0);
+  const reservedCreditIdr = Math.max(0, entitlement.reservedCreditIdr ?? 0);
+  const activePendingTx =
+    entitlement.transactions.find(
+      (tx) =>
+        tx.status === 'pending' &&
+        (Boolean(tx.qrString) || Boolean(tx.payUrl)) &&
+        (!tx.expiresAtMs || tx.expiresAtMs > nowMs),
+    ) ?? null;
+
+  const remainingPassDays =
+    entitlement.isActivePass &&
+    !entitlement.isPermanent &&
+    entitlement.planExpiresAtMs
+      ? Math.max(0, Math.ceil((entitlement.planExpiresAtMs - nowMs) / (24 * 60 * 60 * 1000)))
       : null;
 
   const passStatusMeta = entitlement.isPermanent
@@ -716,14 +766,18 @@ export function AccountPage() {
         label: 'Aktif Permanen',
         tone: 'text-emerald-700 bg-emerald-50 border-emerald-200',
         dotClass: 'bg-emerald-300',
-        detail: 'Akses penuh Agensi tanpa masa berlaku.',
+        detail: 'Akses penuh Business tanpa masa berlaku.',
       }
     : entitlement.isActivePass && entitlement.planExpiresAtMs
       ? {
-          label: 'Pass Aktif',
+          label: 'Aktif',
           tone: 'text-emerald-700 bg-emerald-50 border-emerald-200',
           dotClass: 'bg-emerald-300',
-          detail: `Berlaku hingga ${formatShortPassDate(entitlement.planExpiresAtMs)}`,
+          detail: `Berlaku hingga ${formatShortPassDate(entitlement.planExpiresAtMs)} · ${
+            remainingPassDays && remainingPassDays > 0
+              ? `${remainingPassDays} hari lagi`
+              : 'Berakhir hari ini'
+          }`,
         }
       : entitlement.isExpired && entitlement.planExpiresAtMs
         ? {
@@ -771,6 +825,10 @@ export function AccountPage() {
     setNewPasswordInput('');
     setConfirmPasswordInput('');
     setShowAccountPasswords(false);
+    setPasswordResetMode(false);
+    setPasswordOtpSent(false);
+    setPasswordOtpMaskedEmail('');
+    setPasswordOtpInput('');
     setPasswordFieldErrors({});
     setPasswordFeedback(null);
     setEditingPassword(true);
@@ -784,6 +842,10 @@ export function AccountPage() {
     setNewPasswordInput('');
     setConfirmPasswordInput('');
     setShowAccountPasswords(false);
+    setPasswordResetMode(false);
+    setPasswordOtpSent(false);
+    setPasswordOtpMaskedEmail('');
+    setPasswordOtpInput('');
     setPasswordFieldErrors({});
     setPasswordFeedback(null);
     setEditingPassword(false);
@@ -1004,13 +1066,42 @@ export function AccountPage() {
     }
   };
 
+  const handleSendAccountPasswordOtp = async () => {
+    if (!profile.email || sendingPasswordOtp || passwordOtpCooldown > 0) return;
+    setPasswordFeedback(null);
+    setPasswordFieldErrors((prev) => ({ ...prev, otp: undefined }));
+    setSendingPasswordOtp(true);
+    try {
+      const res = await requestAccountPasswordResetOtp(profile.email);
+      setPasswordOtpSent(true);
+      setPasswordOtpMaskedEmail(res.maskedEmail || profile.email);
+      setPasswordOtpCooldown(res.cooldownSeconds || 60);
+    } catch (error) {
+      setPasswordFeedback({
+        type: 'error',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Gagal mengirim kode OTP ke email akun.',
+      });
+    } finally {
+      setSendingPasswordOtp(false);
+    }
+  };
+
   const handleSavePassword = async (e: FormEvent) => {
     e.preventDefault();
     if (savingPassword) return;
     setPasswordFeedback(null);
 
     const nextErrors: PasswordFieldErrors = {};
-    if (profile.hasPassword && !currentPasswordInput) {
+    const usingOtpReset = Boolean(profile.hasPassword && passwordResetMode);
+
+    if (usingOtpReset) {
+      if (!/^\d{6}$/.test(passwordOtpInput.trim())) {
+        nextErrors.otp = 'Masukkan kode OTP 6 digit dari email Anda.';
+      }
+    } else if (profile.hasPassword && !currentPasswordInput) {
       nextErrors.currentPassword = 'Masukkan password saat ini.';
     }
     if (
@@ -1032,19 +1123,36 @@ export function AccountPage() {
     const wasPasswordSet = profile.hasPassword;
     setSavingPassword(true);
     try {
-      await setAccountPassword(
-        newPasswordInput,
-        wasPasswordSet ? currentPasswordInput : undefined,
-      );
+      if (usingOtpReset) {
+        if (!profile.email) {
+          throw new Error('Akun belum memiliki alamat email untuk reset via OTP.');
+        }
+        await confirmAccountPasswordResetOtp({
+          email: profile.email,
+          otp: passwordOtpInput.trim(),
+          newPassword: newPasswordInput,
+        });
+        notifyTopic(`user:${profile.uid}`);
+      } else {
+        await setAccountPassword(
+          newPasswordInput,
+          wasPasswordSet ? currentPasswordInput : undefined,
+        );
+      }
       setCurrentPasswordInput('');
       setNewPasswordInput('');
       setConfirmPasswordInput('');
+      setPasswordOtpInput('');
+      setPasswordResetMode(false);
+      setPasswordOtpSent(false);
       setShowAccountPasswords(false);
       setEditingPassword(false);
       showSuccessToast(
-        wasPasswordSet
-          ? 'Password akun berhasil diubah.'
-          : 'Password akun berhasil dibuat.',
+        usingOtpReset
+          ? 'Password akun berhasil direset.'
+          : wasPasswordSet
+            ? 'Password akun berhasil diubah.'
+            : 'Password akun berhasil dibuat.',
       );
     } catch (error) {
       setPasswordFeedback({
@@ -1216,9 +1324,33 @@ export function AccountPage() {
     }
   };
 
-  const openUpgradeModal = (reason?: string, tier?: PaidPlanTier) => {
+  const openUpgradeModal = (
+    reason?: string,
+    tier?: PaidPlanTier,
+    options?: { tab?: 'pass' | 'payg'; paygItem?: PaygItemId },
+  ) => {
+    setResumeTransaction(null);
     setUpgradeReason(reason ?? null);
     setUpgradeInitialTier(tier ?? getNextUpgradeTier(entitlement.effectiveTier));
+    setUpgradeInitialTab(options?.tab ?? 'pass');
+    setUpgradeInitialPaygItem(options?.paygItem);
+    setUpgradeModalOpen(true);
+  };
+
+  const openResumeTransactionModal = (tx: BillingTransaction) => {
+    const tier: PaidPlanTier =
+      tx.planTier === 'agency'
+        ? 'agency'
+        : tx.planTier === 'creator'
+          ? 'creator'
+          : 'pic';
+    setUpgradeReason(null);
+    setUpgradeInitialTier(tier);
+    setUpgradeInitialTab(tx.itemKind === 'payg' ? 'payg' : 'pass');
+    setUpgradeInitialPaygItem(
+      isValidPaygItemId(tx.paygItemId) ? tx.paygItemId : undefined,
+    );
+    setResumeTransaction(tx);
     setUpgradeModalOpen(true);
   };
 
@@ -1230,8 +1362,9 @@ export function AccountPage() {
       const nextTier = getNextUpgradeTier(entitlement.effectiveTier);
       const nextPlan = PLAN_DEFINITIONS[nextTier];
       openUpgradeModal(
-        `Fitur Partner/Tim memerlukan paket berbayar (Paket Starter tidak dapat mengundang partner). Aktifkan ${nextPlan.name} untuk mengundang partner.`,
+        `Kuota Partner/Tim pada akun Anda belum tersedia. Tambah +3 Slot Partner lewat Ketengan atau aktifkan ${nextPlan.name}.`,
         nextTier,
+        { tab: 'payg', paygItem: 'extra_partners_3' },
       );
       return false;
     }
@@ -1244,8 +1377,9 @@ export function AccountPage() {
       const nextTier = getNextUpgradeTier(entitlement.effectiveTier);
       const nextPlan = PLAN_DEFINITIONS[nextTier];
       openUpgradeModal(
-        `Batas ${maxMembers} Anggota pada ${activePlanDef.name} tercapai. Aktifkan ${nextPlan.name} untuk kapasitas lebih besar.`,
+        `Batas ${maxMembers} Anggota pada ${activePlanDef.name} tercapai. Tambah +10 Slot Anggota lewat Ketengan atau aktifkan ${nextPlan.name}.`,
         nextTier,
+        { tab: 'payg', paygItem: 'extra_members_25' },
       );
       return false;
     }
@@ -1258,8 +1392,9 @@ export function AccountPage() {
       const nextTier = getNextUpgradeTier(entitlement.effectiveTier);
       const nextPlan = PLAN_DEFINITIONS[nextTier];
       openUpgradeModal(
-        `Batas ${maxPartners} Partner/Tim pada ${activePlanDef.name} tercapai. Aktifkan ${nextPlan.name} untuk kapasitas lebih besar.`,
+        `Batas ${maxPartners} Partner/Tim pada ${activePlanDef.name} tercapai. Tambah +3 Slot Partner lewat Ketengan atau aktifkan ${nextPlan.name}.`,
         nextTier,
+        { tab: 'payg', paygItem: 'extra_partners_3' },
       );
       return false;
     }
@@ -1567,9 +1702,10 @@ export function AccountPage() {
       setSelectedConnectionId(null);
       openUpgradeModal(
         maxPartners === 0
-          ? `Fitur Partner/Tim memerlukan paket berbayar (${activePlanDef.name} starter tidak dapat mengundang partner). Aktifkan ${nextPlan.name} untuk menjadikan partner.`
-          : `Batas ${maxPartners} Partner/Tim pada ${activePlanDef.name} tercapai. Aktifkan ${nextPlan.name} untuk kapasitas lebih besar.`,
+          ? `Kuota Partner/Tim pada akun Anda belum tersedia. Tambah +3 Slot Partner lewat Ketengan atau aktifkan ${nextPlan.name}.`
+          : `Batas ${maxPartners} Partner/Tim pada ${activePlanDef.name} tercapai. Tambah +3 Slot Partner lewat Ketengan atau aktifkan ${nextPlan.name}.`,
         nextTier,
+        { tab: 'payg', paygItem: 'extra_partners_3' },
       );
       return;
     }
@@ -1654,6 +1790,12 @@ export function AccountPage() {
       icon: Users,
       badge: incomingInvites.length > 0 ? incomingInvites.length : undefined,
     },
+    {
+      id: 'tagihan',
+      label: 'Tagihan',
+      icon: Receipt,
+      badge: activePendingTx ? 1 : undefined,
+    },
   ];
 
   const handleSettingsTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -1673,6 +1815,7 @@ export function AccountPage() {
   };
 
   return (
+    <>
     <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
       <svg
         aria-hidden="true"
@@ -1788,97 +1931,260 @@ export function AccountPage() {
                   </>
                 )}
               </span>
-              <span className="font-['Inter',ui-sans-serif,system-ui,sans-serif] tabular-nums font-medium">
+              <span className="font-mono tabular-nums font-medium">
                 {myConnections.length} Tim Terhubung · {socialAccounts.length} Media Sosial
               </span>
             </div>
           </section>
 
-          {/* Membership / Pass Overview (Signature Blue Highlight Card) */}
-          <section className="lg:col-span-5 fb-finance-highlight rounded-[26px] p-5 sm:p-6 text-white relative overflow-hidden flex flex-col justify-between gap-4">
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 260 200"
-              className="pointer-events-none select-none absolute -right-4 -bottom-6 w-48 h-auto text-white opacity-[0.09]"
-            >
-              <circle cx="170" cy="130" r="95" fill="currentColor" />
-              <circle cx="105" cy="155" r="62" fill="currentColor" />
-            </svg>
+          {/* Membership / Package Status Banner (Tier-aware visual hierarchy) */}
+          {(() => {
+            const tier = entitlement.effectiveTier;
+            const isBusinessTier = tier === 'agency';
+            const isProTier = tier === 'creator';
+            const isPlusTier = tier === 'pic';
 
-            <div className="relative z-10 space-y-3.5">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-white/85 border border-white/40 shadow-xs flex items-center justify-center shrink-0">
-                    <TierBadgeIcon tier={entitlement.effectiveTier} className="w-6 h-6" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-base font-bold text-white truncate">
-                        {activePlanDef.name}
-                      </h3>
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-semibold text-white bg-white/18 border border-white/25 rounded-full">
-                        <span className={`w-1.5 h-1.5 rounded-full ${passStatusMeta.dotClass}`} />
-                        <span>{passStatusMeta.label}</span>
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-xs text-blue-50/90 leading-relaxed">
-                      {passStatusMeta.detail}
-                    </p>
-                  </div>
-                </div>
-              </div>
+            const bannerSurfaceClass = isBusinessTier
+              ? 'fb-tier-business'
+              : isProTier
+                ? 'fb-tier-pro'
+                : isPlusTier
+                  ? 'fb-tier-plus'
+                  : 'fb-tier-starter';
 
-              <div className="space-y-1.5 pt-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-blue-50/90">Kuota Formulir</span>
-                  <span className="font-['Inter',ui-sans-serif,system-ui,sans-serif] font-bold text-white tabular-nums">
-                    {maxFormsTotal === null
-                      ? `${entitlement.formsCreatedTotal} (Unlimited)`
-                      : `${entitlement.formsCreatedTotal} / ${maxFormsTotal}`}
-                  </span>
-                </div>
-                {formQuotaPercent !== null && (
-                  <div className="h-2 w-full bg-white/20 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        formQuotaPercent >= 100
-                          ? 'bg-amber-300'
-                          : 'bg-white/85'
-                      }`}
-                      style={{ width: `${Math.max(4, formQuotaPercent)}%` }}
+            const iconBoxClass = isBusinessTier
+              ? 'fb-tier-business-icon'
+              : isProTier
+                ? 'bg-white border border-brand-200 shadow-xs'
+                : isPlusTier
+                  ? 'bg-emerald-50 border border-emerald-200/80'
+                  : 'bg-slate-100 border border-slate-200/80';
+
+            const statusLabelClass = isBusinessTier
+              ? 'text-amber-300'
+              : isProTier
+                ? 'text-brand-700'
+                : isPlusTier
+                  ? 'text-emerald-700'
+                  : entitlement.isExpired
+                    ? 'text-amber-700'
+                    : 'text-slate-500';
+
+            const ctaClass = isBusinessTier
+              ? 'fb-tier-business-cta'
+              : isPlusTier
+                ? 'fb-tier-plus-cta'
+                : 'bg-brand-600 hover:bg-brand-700 text-white shadow-xs';
+
+            return (
+              <section
+                className={`lg:col-span-5 rounded-[26px] p-5 sm:p-6 relative overflow-hidden flex flex-col justify-between gap-4 ${bannerSurfaceClass}`}
+              >
+                {isProTier && (
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 260 200"
+                    className="pointer-events-none select-none absolute -right-4 -bottom-6 w-44 h-auto text-brand-500 opacity-[0.07]"
+                  >
+                    <circle cx="170" cy="130" r="90" fill="currentColor" />
+                    <circle cx="105" cy="155" r="58" fill="currentColor" />
+                  </svg>
+                )}
+                {isBusinessTier && (
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 260 200"
+                    className="pointer-events-none select-none absolute -right-4 -bottom-6 w-48 h-auto text-amber-300 opacity-[0.07]"
+                  >
+                    <path
+                      d="M145 30L225 62V122C225 170 190 204 145 220C100 204 65 170 65 122V62L145 30Z"
+                      fill="currentColor"
                     />
+                  </svg>
+                )}
+
+                <div className="relative z-10 space-y-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${iconBoxClass}`}
+                      >
+                        <TierBadgeIcon tier={tier} className="w-6 h-6" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3
+                            className={`text-base font-bold truncate ${
+                              isBusinessTier ? 'text-white' : 'text-slate-900'
+                            }`}
+                          >
+                            {activePlanDef.name}
+                          </h3>
+                          <span className={`text-xs font-semibold ${statusLabelClass}`}>
+                            · {passStatusMeta.label}
+                          </span>
+                        </div>
+                        <p
+                          className={`mt-0.5 text-xs leading-relaxed ${
+                            isBusinessTier ? 'text-white/80' : 'text-slate-600'
+                          }`}
+                        >
+                          {passStatusMeta.detail}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {!entitlement.isPermanent && (
+                    <div
+                      className={`space-y-2 pt-2.5 border-t text-xs sm:text-[13px] ${
+                        isBusinessTier
+                          ? 'border-white/15'
+                          : isProTier
+                            ? 'border-brand-200/70'
+                            : isPlusTier
+                              ? 'border-emerald-200/70'
+                              : 'border-slate-200/70'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span
+                          className={`inline-flex items-center gap-1.5 font-medium ${
+                            isBusinessTier ? 'text-white/80' : 'text-slate-600'
+                          }`}
+                        >
+                          <Wallet className="w-3.5 h-3.5 shrink-0" />
+                          <span>Kredit Saldo</span>
+                        </span>
+                        <span className="text-right font-mono tabular-nums">
+                          <span
+                            className={`font-bold ${
+                              isBusinessTier
+                                ? availableCreditIdr > 0
+                                  ? 'text-amber-300'
+                                  : 'text-white'
+                                : availableCreditIdr > 0
+                                  ? isPlusTier
+                                    ? 'text-emerald-700'
+                                    : 'text-brand-700'
+                                  : 'text-slate-900'
+                            }`}
+                          >
+                            {formatIdrCurrency(availableCreditIdr)}
+                          </span>
+                          {reservedCreditIdr > 0 && (
+                            <span
+                              className={`block text-[11px] font-normal ${
+                                isBusinessTier ? 'text-amber-200/85' : 'text-amber-700'
+                              }`}
+                            >
+                              {formatIdrCurrency(reservedCreditIdr)} pending
+                            </span>
+                          )}
+                        </span>
+                      </div>
+
+                      {entitlement.referralCode && (
+                        <div className="flex items-center justify-between gap-3">
+                          <span
+                            className={`inline-flex items-center gap-1.5 font-medium ${
+                              isBusinessTier ? 'text-white/80' : 'text-slate-600'
+                            }`}
+                          >
+                            <Gift className="w-3.5 h-3.5 shrink-0" />
+                            <span>Kode Referral</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleCopyText('account-referral', entitlement.referralCode!)
+                            }
+                            aria-label="Salin kode referral"
+                            className={`inline-flex items-center gap-1.5 font-mono font-bold tracking-wider transition-colors cursor-pointer ${
+                              isBusinessTier
+                                ? 'text-amber-200 hover:text-white'
+                                : 'text-slate-900 hover:text-brand-700'
+                            }`}
+                          >
+                            <span>{entitlement.referralCode}</span>
+                            {copiedContactKey === 'account-referral' ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {!entitlement.isPermanent && (
+                  <div className="relative z-10 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => openUpgradeModal()}
+                      className={`w-full inline-flex items-center justify-center gap-2 px-5 min-h-11 sm:min-h-10 text-sm font-semibold rounded-full transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap ${ctaClass}`}
+                    >
+                      <span>
+                        {entitlement.isActivePass ? 'Perpanjang / Upgrade' : 'Aktifkan Paket'}
+                      </span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
                   </div>
                 )}
-              </div>
-            </div>
-
-            {!entitlement.isPermanent && (
-              <div className="relative z-10 pt-1">
-                <button
-                  type="button"
-                  onClick={() => openUpgradeModal()}
-                  className="fb-highlight-pill-cta w-full inline-flex items-center justify-center gap-2 px-5 min-h-11 sm:min-h-10 text-sm font-semibold rounded-full transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
-                >
-                  <span>
-                    {entitlement.isActivePass ? 'Perpanjang / Upgrade' : 'Aktifkan Pass'}
-                  </span>
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-          </section>
+              </section>
+            );
+          })()}
         </div>
+
+        {activePendingTx && (
+          <div className="p-4 sm:p-5 bg-brand-50/70 border border-brand-200 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="min-w-0 space-y-0.5">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Pembayaran QRIS{' '}
+                {activePendingTx.itemKind === 'payg' &&
+                isValidPaygItemId(activePendingTx.paygItemId)
+                  ? PAYG_ITEMS[activePendingTx.paygItemId].name
+                  : PLAN_DEFINITIONS[
+                      activePendingTx.planTier === 'agency'
+                        ? 'agency'
+                        : activePendingTx.planTier === 'creator'
+                          ? 'creator'
+                          : 'pic'
+                    ].name}{' '}
+                menunggu penyelesaian
+              </h2>
+              <p className="text-xs text-slate-600 font-mono tabular-nums">
+                {formatIdrCurrency(activePendingTx.amount)}
+                {activePendingTx.durationDays > 0
+                  ? ` · ${activePendingTx.durationDays} hari`
+                  : ' · Permanen'}{' '}
+                · Ref {activePendingTx.referenceId}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openResumeTransactionModal(activePendingTx)}
+              className="inline-flex items-center justify-center gap-1.5 px-4 min-h-11 sm:min-h-9 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>Lanjutkan QRIS</span>
+            </button>
+          </div>
+        )}
 
         {/* 4. Account Settings Navigation (Unified Segmented Pill Bar without underline) */}
         <div
           role="tablist"
           aria-label="Pengaturan Akun"
           onKeyDown={handleSettingsTabKeyDown}
-          className="grid grid-cols-2 sm:inline-grid sm:grid-cols-4 w-full sm:w-auto p-1.5 fb-finance-surface border border-slate-200/80 rounded-3xl sm:rounded-full gap-1"
+          className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto p-1.5 fb-finance-surface border border-slate-200/80 rounded-3xl sm:rounded-full gap-1"
         >
-          {settingsTabs.map((tab) => {
+          {settingsTabs.map((tab, idx) => {
             const Icon = tab.icon;
             const isActive = settingsTab === tab.id;
+            const spanLastMobile = idx === settingsTabs.length - 1 ? 'col-span-2 sm:col-span-1' : '';
             return (
               <button
                 key={tab.id}
@@ -1889,7 +2195,7 @@ export function AccountPage() {
                 aria-selected={isActive}
                 aria-controls={`account-panel-${tab.id}`}
                 onClick={() => setSettingsTab(tab.id)}
-                className={`inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 min-h-11 text-xs sm:text-sm rounded-2xl sm:rounded-full transition-all duration-200 motion-reduce:transition-none cursor-pointer whitespace-nowrap shrink-0 ${
+                className={`${spanLastMobile} inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 min-h-11 text-xs sm:text-sm rounded-2xl sm:rounded-full transition-all duration-200 motion-reduce:transition-none cursor-pointer whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'bg-brand-50 text-brand-700 font-semibold shadow-xs'
                     : 'text-slate-600 hover:text-slate-900 font-medium'
@@ -1898,7 +2204,7 @@ export function AccountPage() {
                 <Icon className="w-4 h-4 shrink-0" />
                 <span className="truncate">{tab.label}</span>
                 {tab.badge !== undefined && (
-                  <span className="px-1.5 py-0.5 text-[11px] font-['Inter',ui-sans-serif,system-ui,sans-serif] font-bold text-brand-700 bg-brand-100 border border-brand-200 rounded-full tabular-nums">
+                  <span className="px-1.5 py-0.5 text-xs font-mono font-bold text-brand-700 bg-brand-100 rounded-full tabular-nums">
                     {tab.badge}
                   </span>
                 )}
@@ -1972,6 +2278,18 @@ export function AccountPage() {
           visibilityFeedback={visibilityFeedback}
           onChangeVisibility={handleChangeVisibility}
           onMakeAllPrivate={handleMakeAllPrivate}
+          entitlement={entitlement}
+          onEntitlementUpdated={(next) => {
+            applyEntitlementUpdate(next);
+            showSuccessToast('Pengaturan watermark PDF berhasil disimpan.');
+          }}
+          onOpenCustomWatermarkUpgrade={() =>
+            openUpgradeModal(
+              'Fitur Custom Logo & Watermark PDF tersedia mulai Pro, Business, atau Ketengan Custom Logo PDF.',
+              'creator',
+              { tab: 'payg', paygItem: 'custom_pdf_logo_30d' },
+            )
+          }
         />
       )}
 
@@ -2024,6 +2342,12 @@ export function AccountPage() {
           onLinkGoogle={handleLinkGoogle}
           editingPassword={editingPassword}
           savingPassword={savingPassword}
+          passwordResetMode={passwordResetMode}
+          passwordOtpSent={passwordOtpSent}
+          passwordOtpMaskedEmail={passwordOtpMaskedEmail}
+          passwordOtpCooldown={passwordOtpCooldown}
+          sendingPasswordOtp={sendingPasswordOtp}
+          passwordOtpInput={passwordOtpInput}
           currentPasswordInput={currentPasswordInput}
           newPasswordInput={newPasswordInput}
           confirmPasswordInput={confirmPasswordInput}
@@ -2036,6 +2360,16 @@ export function AccountPage() {
               setPasswordFieldErrors((prev) => ({
                 ...prev,
                 currentPassword: undefined,
+              }));
+            }
+            if (passwordFeedback) setPasswordFeedback(null);
+          }}
+          onPasswordOtpChange={(val) => {
+            setPasswordOtpInput(val);
+            if (passwordFieldErrors.otp) {
+              setPasswordFieldErrors((prev) => ({
+                ...prev,
+                otp: undefined,
               }));
             }
             if (passwordFeedback) setPasswordFeedback(null);
@@ -2061,6 +2395,12 @@ export function AccountPage() {
             if (passwordFeedback) setPasswordFeedback(null);
           }}
           onToggleShowPasswords={() => setShowAccountPasswords((prev) => !prev)}
+          onTogglePasswordResetMode={(enabled) => {
+            setPasswordResetMode(enabled);
+            setPasswordFieldErrors({});
+            setPasswordFeedback(null);
+          }}
+          onSendPasswordOtp={handleSendAccountPasswordOtp}
           onOpenEditPassword={openEditPassword}
           onCancelEditPassword={cancelEditPassword}
           onSavePassword={handleSavePassword}
@@ -2139,14 +2479,30 @@ export function AccountPage() {
           onOpenUpgradeModal={openUpgradeModal}
         />
       )}
+      {/* 9. TAB TAGIHAN */}
+      {settingsTab === 'tagihan' && (
+        <AccountBillingTab
+          entitlement={entitlement}
+          onResumeTransaction={openResumeTransactionModal}
+          onRefreshEntitlement={() => refreshEntitlement()}
+        />
+      )}
+      </div>
+    </div>
 
       <UpgradePassModal
         open={upgradeModalOpen}
         reason={upgradeReason}
         initialTier={upgradeInitialTier}
+        initialTab={upgradeInitialTab}
+        initialPaygItem={upgradeInitialPaygItem}
+        initialTransaction={resumeTransaction}
         onClose={() => {
           setUpgradeModalOpen(false);
           setUpgradeReason(null);
+          setUpgradeInitialTab('pass');
+          setUpgradeInitialPaygItem(undefined);
+          setResumeTransaction(null);
         }}
       />
 
@@ -2157,7 +2513,10 @@ export function AccountPage() {
         loadingInspectedProfile={loadingInspectedProfile}
         memberPayments={memberPayments}
         pendingPartnerInviteByUid={pendingPartnerInviteByUid}
-        isCreator={isCreator}
+        canManagePartners={
+          entitlement.limits.maxPartners === null ||
+          entitlement.limits.maxPartners > 0
+        }
         activeTab={activeTab}
         modalError={modalError}
         busyActionId={busyActionId}
@@ -2180,7 +2539,6 @@ export function AccountPage() {
         toast={successToast}
         onDismiss={() => setSuccessToast(null)}
       />
-      </div>
-    </div>
+    </>
   );
 }

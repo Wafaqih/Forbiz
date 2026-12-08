@@ -29,7 +29,6 @@ import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import { ShareFormModal } from '@/src/features/forms/ShareFormModal';
 import { PerformanceSummaryCard } from '@/src/features/dashboard/PerformanceSummaryCard';
 import { formatRupiah } from '@/src/features/finance/financePaymentShared';
-import { checkAndIncrementFormQuotaOnServer } from '@/src/services/billingService';
 import {
   subscribeDashboardPerformanceSummary,
   subscribeUserForms,
@@ -61,6 +60,7 @@ import type {
 } from '@/src/types/dashboard';
 import type { EarningsLedgerItem } from '@/src/types/recap';
 import type { TeamConnection, UserProfile } from '@/src/types/user';
+import { ApiError } from '@/src/utils/apiClient';
 import {
   setDashboardEarningsWidgetEnabled,
   subscribeDashboardEarningsWidgetEnabled,
@@ -553,15 +553,6 @@ export function DashboardPage() {
     setActionError(null);
     setCreating(true);
     try {
-      const check = await checkAndIncrementFormQuotaOnServer(userForms.length);
-      if (!check.allowed) {
-        setUpgradeReason(
-          check.message || 'Kuota pembuatan formulir Anda telah tercapai.',
-        );
-        setUpgradeModalOpen(true);
-        return;
-      }
-
       const activeEntitlement =
         profile?.uid === creator.uid
           ? entitlement
@@ -574,6 +565,16 @@ export function DashboardPage() {
       void refreshEntitlement();
       navigate(`/forms/${formId}/edit`);
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.code === 'QUOTA_EXCEEDED' || error.status === 403)
+      ) {
+        setUpgradeReason(
+          error.message || 'Kuota pembuatan formulir Anda telah tercapai.',
+        );
+        setUpgradeModalOpen(true);
+        return;
+      }
       setActionError(
         error instanceof Error
           ? error.message
@@ -737,6 +738,15 @@ export function DashboardPage() {
                   </p>
                 </div>
               </div>
+              <div className="pt-1">
+                <Link
+                  to="/about"
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-600 hover:text-brand-700 transition-colors"
+                >
+                  <span>Pelajari tentang Forbuz &amp; komitmen kami</span>
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+              </div>
             </div>
 
             <div className="lg:col-span-5">
@@ -749,6 +759,7 @@ export function DashboardPage() {
   }
 
   return (
+    <>
     <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
       {/* Ambient soft-blue decorative curves behind content */}
       <svg
@@ -984,7 +995,7 @@ export function DashboardPage() {
                       Upgrade Tier Akun
                     </p>
                     <p className="text-xs sm:text-sm text-purple-700 leading-relaxed">
-                      Nikmati kuota tak terbatas dan fitur premium dengan Upgrade Pass.
+                      Nikmati kuota tak terbatas dan fitur premium dengan Upgrade Paket.
                     </p>
                   </div>
                 </div>
@@ -996,7 +1007,7 @@ export function DashboardPage() {
                   }}
                   className="inline-flex items-center justify-center gap-1.5 min-h-10 px-4 py-2 text-xs font-semibold text-purple-900 bg-white hover:bg-slate-50 border border-purple-200 rounded-full shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start sm:self-auto"
                 >
-                  <span>Lihat Pilihan Pass</span>
+                  <span>Lihat Pilihan Paket</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1612,27 +1623,28 @@ export function DashboardPage() {
             </div>
           )}
         </section>
-
-        {forwardShareTarget && profile && (
-          <ShareFormModal
-            formId={forwardShareTarget.formId}
-            formTitle={forwardShareTarget.formTitle}
-            ownerId={profile.uid}
-            ownerName={profile.name}
-            onClose={() => setForwardShareTarget(null)}
-          />
-        )}
-
-        <UpgradePassModal
-          open={upgradeModalOpen}
-          reason={upgradeReason}
-          initialTier={getNextUpgradeTier(entitlement.effectiveTier)}
-          onClose={() => {
-            setUpgradeModalOpen(false);
-            setUpgradeReason(null);
-          }}
-        />
       </div>
     </div>
+
+      {forwardShareTarget && profile && (
+        <ShareFormModal
+          formId={forwardShareTarget.formId}
+          formTitle={forwardShareTarget.formTitle}
+          ownerId={profile.uid}
+          ownerName={profile.name}
+          onClose={() => setForwardShareTarget(null)}
+        />
+      )}
+
+      <UpgradePassModal
+        open={upgradeModalOpen}
+        reason={upgradeReason}
+        initialTier={getNextUpgradeTier(entitlement.effectiveTier)}
+        onClose={() => {
+          setUpgradeModalOpen(false);
+          setUpgradeReason(null);
+        }}
+      />
+    </>
   );
 }

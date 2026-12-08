@@ -23,6 +23,7 @@ import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@/src/utils/validation
 
 export interface PasswordFieldErrors {
   currentPassword?: string;
+  otp?: string;
   newPassword?: string;
   confirmPassword?: string;
 }
@@ -37,6 +38,12 @@ interface AccountSecurityTabProps {
   onLinkGoogle: () => Promise<void>;
   editingPassword: boolean;
   savingPassword: boolean;
+  passwordResetMode: boolean;
+  passwordOtpSent: boolean;
+  passwordOtpMaskedEmail: string;
+  passwordOtpCooldown: number;
+  sendingPasswordOtp: boolean;
+  passwordOtpInput: string;
   currentPasswordInput: string;
   newPasswordInput: string;
   confirmPasswordInput: string;
@@ -44,9 +51,12 @@ interface AccountSecurityTabProps {
   passwordFieldErrors: PasswordFieldErrors;
   passwordFeedback: { type: 'error'; message: string } | null;
   onCurrentPasswordChange: (val: string) => void;
+  onPasswordOtpChange: (val: string) => void;
   onNewPasswordChange: (val: string) => void;
   onConfirmPasswordChange: (val: string) => void;
   onToggleShowPasswords: () => void;
+  onTogglePasswordResetMode: (enabled: boolean) => void;
+  onSendPasswordOtp: () => Promise<void>;
   onOpenEditPassword: () => void;
   onCancelEditPassword: () => void;
   onSavePassword: (e: FormEvent) => Promise<void>;
@@ -75,6 +85,12 @@ export function AccountSecurityTab({
   onLinkGoogle,
   editingPassword,
   savingPassword,
+  passwordResetMode,
+  passwordOtpSent,
+  passwordOtpMaskedEmail,
+  passwordOtpCooldown,
+  sendingPasswordOtp,
+  passwordOtpInput,
   currentPasswordInput,
   newPasswordInput,
   confirmPasswordInput,
@@ -82,9 +98,12 @@ export function AccountSecurityTab({
   passwordFieldErrors,
   passwordFeedback,
   onCurrentPasswordChange,
+  onPasswordOtpChange,
   onNewPasswordChange,
   onConfirmPasswordChange,
   onToggleShowPasswords,
+  onTogglePasswordResetMode,
+  onSendPasswordOtp,
   onOpenEditPassword,
   onCancelEditPassword,
   onSavePassword,
@@ -262,14 +281,26 @@ export function AccountSecurityTab({
                     profile.hasPassword ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
                   }`}
                 >
-                  {profile.hasPassword && (
+                  {profile.hasPassword && !passwordResetMode && (
                     <div>
-                      <label
-                        htmlFor="account-current-password"
-                        className="block text-xs font-medium text-slate-700 mb-1.5"
-                      >
-                        Password Saat Ini
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label
+                          htmlFor="account-current-password"
+                          className="block text-xs font-medium text-slate-700"
+                        >
+                          Password Saat Ini
+                        </label>
+                        {profile.email && (
+                          <button
+                            type="button"
+                            disabled={savingPassword}
+                            onClick={() => onTogglePasswordResetMode(true)}
+                            className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                          >
+                            Lupa password?
+                          </button>
+                        )}
+                      </div>
                       <input
                         id="account-current-password"
                         type={showAccountPasswords ? 'text' : 'password'}
@@ -296,6 +327,77 @@ export function AccountSecurityTab({
                           className="mt-1 text-xs text-red-600"
                         >
                           {passwordFieldErrors.currentPassword}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {profile.hasPassword && passwordResetMode && (
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <label
+                          htmlFor="account-reset-otp"
+                          className="block text-xs font-medium text-slate-700"
+                        >
+                          Kode OTP Email
+                        </label>
+                        <button
+                          type="button"
+                          disabled={savingPassword || sendingPasswordOtp}
+                          onClick={() => onTogglePasswordResetMode(false)}
+                          className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap disabled:opacity-50"
+                        >
+                          Pakai password lama
+                        </button>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="account-reset-otp"
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="one-time-code"
+                          maxLength={6}
+                          required
+                          aria-invalid={Boolean(passwordFieldErrors.otp)}
+                          aria-describedby={
+                            passwordFieldErrors.otp ? 'account-reset-otp-error' : undefined
+                          }
+                          value={passwordOtpInput}
+                          onChange={(e) =>
+                            onPasswordOtpChange(e.target.value.replace(/\D/g, '').slice(0, 6))
+                          }
+                          placeholder="6 digit OTP"
+                          className={`min-w-0 flex-1 px-3.5 py-2.5 text-sm font-mono tracking-widest text-slate-900 bg-white border rounded-2xl focus:outline-none focus:ring-2 ${
+                            passwordFieldErrors.otp
+                              ? 'border-red-300 focus:ring-red-500'
+                              : 'border-slate-200 focus:ring-brand-500'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            savingPassword || sendingPasswordOtp || passwordOtpCooldown > 0
+                          }
+                          onClick={() => void onSendPasswordOtp()}
+                          className="shrink-0 min-h-10 px-3 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                        >
+                          {sendingPasswordOtp
+                            ? 'Mengirim...'
+                            : passwordOtpCooldown > 0
+                              ? `${passwordOtpCooldown}d`
+                              : passwordOtpSent
+                                ? 'Kirim Ulang'
+                                : 'Kirim OTP'}
+                        </button>
+                      </div>
+                      {passwordOtpSent && (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Kode dikirim ke {passwordOtpMaskedEmail || profile.email} (berlaku 10 menit).
+                        </p>
+                      )}
+                      {passwordFieldErrors.otp && (
+                        <p id="account-reset-otp-error" className="mt-1 text-xs text-red-600">
+                          {passwordFieldErrors.otp}
                         </p>
                       )}
                     </div>

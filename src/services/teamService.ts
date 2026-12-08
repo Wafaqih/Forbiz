@@ -381,7 +381,7 @@ export async function acceptTeamInvite(
   const recipientAccountType: AccountType = profile.accountType ?? 'standard';
   if (invite.relationType === 'member' && recipientAccountType === 'creator') {
     throw new Error(
-      'Undangan Anggota hanya ditujukan untuk pengguna non-Kreator.',
+      'Undangan Anggota hanya ditujukan untuk pengguna Starter/Standar.',
     );
   }
 

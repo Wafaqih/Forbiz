@@ -19,7 +19,31 @@ export type QuestionType =
   | 'social_media'
   | 'read_only_text'
   | 'content_block'
-  | 'separator';
+  | 'image'
+  | 'copy_snippet'
+  | 'file_attachment'
+  | 'video_embed'
+  | 'link_card'
+  | 'section'
+  | 'separator'
+  | 'page_break';
+
+export const NON_INPUT_QUESTION_TYPES: ReadonlySet<QuestionType> = new Set<QuestionType>([
+  'read_only_text',
+  'content_block',
+  'image',
+  'copy_snippet',
+  'file_attachment',
+  'video_embed',
+  'link_card',
+  'section',
+  'separator',
+  'page_break',
+]);
+
+export function isNonInputQuestionType(type: string): boolean {
+  return NON_INPUT_QUESTION_TYPES.has(type as QuestionType);
+}
 
 export type UploadFileCategory =
   | 'any'
@@ -58,6 +82,85 @@ export interface ContentBlockSettings {
   imageUrl?: string;
   stepsEnabled: boolean;
   steps: ContentBlockStep[];
+}
+
+export type ImageDisplaySize = 'sm' | 'md' | 'full';
+export type ImageAlignment = 'left' | 'center' | 'right';
+
+export interface ImageContentSettings {
+  imageUrl: string;
+  caption?: string;
+  altText?: string;
+  size: ImageDisplaySize;
+  alignment: ImageAlignment;
+  allowZoom?: boolean;
+}
+
+export interface CopySnippetSettings {
+  title?: string;
+  content: string;
+  buttonLabel?: string;
+  helperText?: string;
+  monospace?: boolean;
+}
+
+export interface FileAttachmentSettings {
+  title?: string;
+  description?: string;
+  fileName: string;
+  fileUrl: string;
+  fileSize?: number;
+  contentType?: string;
+  buttonLabel?: string;
+}
+
+export type VideoAspectRatio = '16:9' | '9:16' | '4:3';
+
+export interface VideoEmbedSettings {
+  title?: string;
+  caption?: string;
+  videoUrl: string;
+  aspectRatio: VideoAspectRatio;
+}
+
+export type LinkCardIconKind =
+  | 'link'
+  | 'whatsapp'
+  | 'drive'
+  | 'document'
+  | 'video'
+  | 'globe';
+
+export interface LinkCardSettings {
+  title: string;
+  description?: string;
+  url: string;
+  buttonLabel?: string;
+  iconKind?: LinkCardIconKind;
+}
+
+export interface SectionSettings {
+  collapsible: boolean;
+  defaultOpen: boolean;
+  showDivider?: boolean;
+}
+
+export type PageBreakMode = 'pagination' | 'stage';
+export type StageGateCondition = 'none' | 'submitted' | 'approved';
+
+export interface PageBreakSettings {
+  mode: PageBreakMode;
+  stageId?: string;
+  gateCondition?: StageGateCondition;
+  approvementEnabled?: boolean;
+  approvementRoles?: ApprovementRole[];
+  openAt?: string | null;
+  closeAt?: string | null;
+  nextButtonLabel?: string;
+  takeItemListId?: string | null;
+  takeItemListTitle?: string | null;
+  allowEditAnswers?: boolean;
+  bannerUrl?: string;
 }
 
 export interface ChoiceSettings {
@@ -140,6 +243,13 @@ export interface FormQuestion {
   socialMediaSettings?: SocialMediaQuestionSettings;
   readOnlyTextSettings?: ReadOnlyTextSettings;
   contentBlockSettings?: ContentBlockSettings;
+  imageSettings?: ImageContentSettings;
+  copySnippetSettings?: CopySnippetSettings;
+  fileAttachmentSettings?: FileAttachmentSettings;
+  videoEmbedSettings?: VideoEmbedSettings;
+  linkCardSettings?: LinkCardSettings;
+  sectionSettings?: SectionSettings;
+  pageBreakSettings?: PageBreakSettings;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -185,6 +295,8 @@ export interface FormSummary {
   sensitiveVaultUpdatedAt?: Timestamp | null;
   allowEditAnswers?: boolean;
   bannerUrl?: string;
+  stageCount?: number;
+  hasStageApprovement?: boolean;
 }
 
 export type SubmissionTargetDeadlineMode = 'respondent' | 'owner';
@@ -292,6 +404,23 @@ export interface QuestionSnapshot {
   order: number;
 }
 
+export interface SubmissionStageState {
+  stageId: string;
+  stageIndex: number;
+  stageTitle: string;
+  status: 'submitted';
+  submittedAt: string;
+  questionSnapshots?: QuestionSnapshot[];
+  approvementEnabled?: boolean;
+  approvalStatus: ApprovalStatus;
+  approvalNote?: string;
+  approvalByRole?: ApprovementRole | null;
+  approvalByUid?: string | null;
+  approvalByName?: string | null;
+  approvalUpdatedAt?: string | null;
+  revisionSubmittedAt?: string | null;
+}
+
 export interface SubmissionSummary {
   id: string;
   formId: string;
@@ -311,6 +440,7 @@ export interface SubmissionSummary {
   approvalUpdatedAt?: Timestamp | null;
   revisionSubmittedAt?: Timestamp | null;
   submissionTargetId?: string | null;
+  stageStates?: Record<string, SubmissionStageState>;
 }
 
 export type TakeItemStatus = 'available' | 'reserved' | 'claimed';
@@ -321,9 +451,17 @@ export interface TakeItemList {
   description: string;
   ownerId: string;
   ownerName: string;
+  listMode: 'exclusive' | 'multi_claim';
   reservationDurationMinutes: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface TakeItemClaim {
+  userId: string;
+  userName: string;
+  quantity: number;
+  claimedAt: string;
 }
 
 export interface TakeItem {
@@ -336,6 +474,9 @@ export interface TakeItem {
   takenUntil: Timestamp | null;
   submissionId: string | null;
   claimedAt: Timestamp | null;
+  totalStock: number | null;
+  maxPerUser: number | null;
+  claims?: TakeItemClaim[];
   order: number;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -373,6 +514,13 @@ export interface FormTemplateQuestionSnapshot {
   socialMediaSettings?: SocialMediaQuestionSettings;
   readOnlyTextSettings?: ReadOnlyTextSettings;
   contentBlockSettings?: ContentBlockSettings;
+  imageSettings?: ImageContentSettings;
+  copySnippetSettings?: CopySnippetSettings;
+  fileAttachmentSettings?: FileAttachmentSettings;
+  videoEmbedSettings?: VideoEmbedSettings;
+  linkCardSettings?: LinkCardSettings;
+  sectionSettings?: SectionSettings;
+  pageBreakSettings?: PageBreakSettings;
 }
 
 export interface FormTemplateSettingsSnapshot {

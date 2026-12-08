@@ -12,6 +12,7 @@ import {
   users,
 } from '../db/schema.ts';
 import { sanitizeExternalUrl } from '../db/errors.ts';
+import { isNonInputQuestionType } from '../types/form.ts';
 
 export type SharePreviewType =
   | 'take'
@@ -33,9 +34,9 @@ export interface SharePageMetadata {
   imageAlt: string;
 }
 
-const DEFAULT_TITLE = 'Forbuz – Work Smarter, Manage Better';
+const DEFAULT_TITLE = 'Forbuz – Work & Campaign Operations Platform';
 const DEFAULT_DESCRIPTION =
-  'Solusi digital untuk menyederhanakan pengelolaan pekerjaan, koordinasi tim, pengumpulan data, dan pelaporan.';
+  'Platform pengelolaan pekerjaan dan kampanye kolaboratif: pengumpulan data, alokasi pekerjaan, Live Sheet real-time, Review & Approval, hingga rekapitulasi.';
 const DEFAULT_OG_IMAGE_PATH = '/assets/logo/Forbuz-og-card.png';
 
 export function escapeHtml(str: string): string {
@@ -146,7 +147,7 @@ function buildFormDescription(
   },
   questions: Array<{ type: string; title: string; required: boolean }>,
 ): string {
-  const inputQuestions = questions.filter((q) => q.type !== 'separator');
+  const inputQuestions = questions.filter((q) => !isNonInputQuestionType(q.type));
   const questionPreview = formatNumberedPreviewList(
     inputQuestions.map((q) => ({ label: q.title, required: q.required })),
     'pertanyaan',
@@ -396,7 +397,7 @@ export async function resolveSharePageMetadata(
 
       columnsPreview = formatNumberedPreviewList(
         questions
-          .filter((q) => q.type !== 'separator')
+          .filter((q) => !isNonInputQuestionType(q.type))
           .map((q) => ({ label: q.title })),
         'kolom',
         5,
@@ -495,9 +496,9 @@ export async function resolveSharePageMetadata(
 
     const roleLabel =
       user.accountType === 'creator'
-        ? 'Creator'
+        ? 'Pro'
         : user.accountType === 'pic'
-          ? 'PIC'
+          ? 'Plus'
           : user.accountType === 'team'
             ? 'Tim'
             : 'Pengguna Forbuz';

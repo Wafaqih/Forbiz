@@ -12,20 +12,32 @@ import {
   Upload,
 } from 'lucide-react';
 import { ContentBlockDisplay } from '@/src/components/ContentBlockDisplay';
+import {
+  CopySnippetDisplay,
+  FileAttachmentDisplay,
+  ImageContentDisplay,
+  LinkCardDisplay,
+  VideoEmbedDisplay,
+} from '@/src/components/ContentComponentsDisplay';
 import { LinkifiedText } from '@/src/components/LinkifiedText';
 import { ReadOnlyTextDisplay } from '@/src/components/ReadOnlyTextDisplay';
+import {
+  PageStepNavigator,
+  type PageStepMeta,
+} from '@/src/components/PageBreakComponents';
+import { SectionGroupDisplay } from '@/src/components/SectionComponents';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import { getSystemFormPresetByKey } from '@/src/config/formPresets';
 import { getNextUpgradeTier, type PaidPlanTier } from '@/src/config/plans';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
-import { checkAndIncrementFormQuotaOnServer } from '@/src/services/billingService';
 import {
   createFormFromSystemPreset,
   createFormFromTemplate,
   getFormTemplate,
 } from '@/src/services/formBuilderService';
 import { formatCurrencyIDR, parseNumericValue } from '@/src/utils/formFieldUtils';
+import { groupItemsByPage, groupItemsBySection } from '@/src/utils/sectionGrouping';
 import type {
   FormTemplateQuestionSnapshot,
   FormTemplateSettingsSnapshot,
@@ -80,6 +92,7 @@ export function TemplatePreviewPage({ mode }: TemplatePreviewPageProps) {
   const [previewOtherTeams, setPreviewOtherTeams] = useState<
     Record<string, string>
   >({});
+  const [currentPageIndex, setCurrentPageIndex] = useState(0);
 
   const profileUid = profile?.uid ?? null;
 
@@ -156,15 +169,6 @@ export function TemplatePreviewPage({ mode }: TemplatePreviewPageProps) {
       }
 
       if (!customTemplate) return;
-      const check = await checkAndIncrementFormQuotaOnServer();
-      if (!check.allowed) {
-        setUpgradeInitialTier(getNextUpgradeTier(entitlement.effectiveTier));
-        setUpgradeReason(
-          check.message || 'Kuota pembuatan formulir Anda telah tercapai.',
-        );
-        setUpgradeModalOpen(true);
-        return;
-      }
 
       const activeEntitlement =
         profile?.uid === creator.uid
@@ -387,8 +391,11 @@ export function TemplatePreviewPage({ mode }: TemplatePreviewPageProps) {
             Template ini belum memiliki pertanyaan.
           </div>
         ) : (
-          templateQuestions.map((q, idx) => {
-            const qKey = `tpl-q-${idx}`;
+          (() => {
+            const renderTemplateItem = (
+              q: FormTemplateQuestionSnapshot,
+              qKey: string,
+            ) => {
 
             if (q.type === 'read_only_text') {
               return (
@@ -407,6 +414,56 @@ export function TemplatePreviewPage({ mode }: TemplatePreviewPageProps) {
                   key={qKey}
                   title={q.title}
                   settings={q.contentBlockSettings}
+                />
+              );
+            }
+
+            if (q.type === 'image') {
+              return (
+                <ImageContentDisplay
+                  key={qKey}
+                  title={q.title}
+                  settings={q.imageSettings}
+                />
+              );
+            }
+
+            if (q.type === 'copy_snippet') {
+              return (
+                <CopySnippetDisplay
+                  key={qKey}
+                  title={q.title}
+                  settings={q.copySnippetSettings}
+                />
+              );
+            }
+
+            if (q.type === 'file_attachment') {
+              return (
+                <FileAttachmentDisplay
+                  key={qKey}
+                  title={q.title}
+                  settings={q.fileAttachmentSettings}
+                />
+              );
+            }
+
+            if (q.type === 'video_embed') {
+              return (
+                <VideoEmbedDisplay
+                  key={qKey}
+                  title={q.title}
+                  settings={q.videoEmbedSettings}
+                />
+              );
+            }
+
+            if (q.type === 'link_card') {
+              return (
+                <LinkCardDisplay
+                  key={qKey}
+                  title={q.title}
+                  settings={q.linkCardSettings}
                 />
               );
             }
@@ -871,50 +928,181 @@ export function TemplatePreviewPage({ mode }: TemplatePreviewPageProps) {
                 )}
               </div>
             );
-          })
+            };
+
+            const keyedQuestions = templateQuestions.map((q, idx) => ({
+              ...q,
+              _qKey: `tpl-q-${idx}`,
+            }));
+            const pages = groupItemsByPage(keyedQuestions, 'tpl');
+            const safePageIndex = Math.min(currentPageIndex, Math.max(0, pages.length - 1));
+            const activePage = pages[safePageIndex] ?? pages[0];
+            const hasStageBreak = pages.some(
+              (p) => p.breakItem?.pageBreakSettings?.mode === 'stage',
+            );
+            const pageMetas: PageStepMeta[] = pages.map((p, idx) => ({
+              pageIndex: idx,
+              title: p.breakItem?.title?.trim() || `Halaman ${idx + 1}`,
+              description: p.breakItem?.description ?? '',
+              mode: p.breakItem?.pageBreakSettings?.mode ?? 'pagination',
+              gateCondition: p.breakItem?.pageBreakSettings?.gateCondition,
+              bannerUrl:
+                p.breakItem?.pageBreakSettings?.mode === 'stage'
+                  ? p.breakItem.pageBreakSettings.bannerUrl
+                  : undefined,
+            }));
+
+            const { leadingItems, sections } = groupItemsBySection(
+              activePage.items,
+              `tpl-p${safePageIndex}`,
+            );
+
+            return (
+              <>
+                {pages.length > 1 && (
+                  <PageStepNavigator
+                    pages={pageMetas}
+                    currentPageIndex={safePageIndex}
+                    allowStepClick
+                    onSelectPage={(idx) => {
+                      setCurrentPageIndex(idx);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+                )}
+                {activePage.items.length === 0 ? (
+                  <div className="bg-white border border-dashed border-slate-200 rounded-xl p-6 text-xs text-slate-500 text-center">
+                    Belum ada komponen pada halaman ini.
+                  </div>
+                ) : (
+                  <>
+                    {leadingItems.map((item) =>
+                      renderTemplateItem(item, item._qKey),
+                    )}
+                    {sections.map((group) => (
+                      <SectionGroupDisplay
+                        key={group.sectionKey}
+                        title={group.section.title}
+                        description={group.section.description}
+                        settings={group.section.sectionSettings}
+                        itemCount={group.items.length}
+                        requiredCount={
+                          group.items.filter((item) => item.required).length
+                        }
+                      >
+                        {group.items.map((item) =>
+                          renderTemplateItem(item, item._qKey),
+                        )}
+                      </SectionGroupDisplay>
+                    ))}
+                  </>
+                )}
+              </>
+            );
+          })()
         )}
 
-        {templateSettings.takeItemListId && (
-          <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-brand-600">
-                <Layers className="w-3.5 h-3.5" />
-                <span>Item</span>
+        {(() => {
+          const previewPages = groupItemsByPage(templateQuestions, 'tpl');
+          const safeIdx = Math.min(currentPageIndex, Math.max(0, previewPages.length - 1));
+          const isEndOfCurrentStage =
+            safeIdx === previewPages.length - 1 ||
+            previewPages[safeIdx + 1]?.breakItem?.pageBreakSettings?.mode === 'stage';
+          if (!isEndOfCurrentStage) return null;
+
+          let stageTakeItemId: string | null = templateSettings.takeItemListId ?? null;
+          let stageTakeItemTitle: string | null = templateSettings.takeItemListTitle ?? null;
+          for (let i = safeIdx; i >= 1; i -= 1) {
+            const pb = previewPages[i]?.breakItem?.pageBreakSettings;
+            if (pb?.mode === 'stage') {
+              stageTakeItemId = pb.takeItemListId ?? null;
+              stageTakeItemTitle = pb.takeItemListTitle ?? null;
+              break;
+            }
+          }
+          if (!stageTakeItemId) return null;
+
+          return (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-brand-600">
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Item</span>
+                </div>
+                <p className="text-sm font-semibold text-slate-900">
+                  {stageTakeItemTitle || 'Daftar Item'}
+                </p>
               </div>
-              <p className="text-sm font-semibold text-slate-900">
-                {templateSettings.takeItemListTitle || 'Daftar Item'}
-              </p>
+              <span className="px-3 py-1.5 text-xs font-medium text-slate-400 bg-slate-50 border border-slate-200 rounded-lg shrink-0 self-start sm:self-auto">
+                Buka Item (Preview)
+              </span>
             </div>
-            <span className="px-3 py-1.5 text-xs font-medium text-slate-400 bg-slate-50 border border-slate-200 rounded-lg shrink-0 self-start sm:self-auto">
-              Buka Item (Preview)
-            </span>
+          );
+        })()}
+      </div>
+
+      {(() => {
+        const previewPages = groupItemsByPage(templateQuestions, 'tpl');
+        const safeIdx = Math.min(currentPageIndex, Math.max(0, previewPages.length - 1));
+        const isFirst = safeIdx === 0;
+        const isLast = safeIdx >= previewPages.length - 1;
+        const nextLabel =
+          previewPages[safeIdx]?.breakItem?.pageBreakSettings?.nextButtonLabel?.trim() ||
+          'Berikutnya';
+
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              disabled={using}
+              onClick={handleUseTemplate}
+              className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer shadow-xs"
+            >
+              {using ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4" />
+              )}
+              <span>{using ? 'Membuat Formulir...' : 'Gunakan Template'}</span>
+            </button>
+
+            <div className="flex items-center gap-2">
+              {!isFirst && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentPageIndex(Math.max(0, safeIdx - 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                >
+                  Sebelumnya
+                </button>
+              )}
+              {!isLast ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentPageIndex(Math.min(previewPages.length - 1, safeIdx + 1));
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer"
+                >
+                  {nextLabel}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  className="px-5 py-2.5 text-sm font-medium text-white bg-brand-600 opacity-50 rounded-lg cursor-not-allowed"
+                >
+                  Kirim Formulir (Mode Preview)
+                </button>
+              )}
+            </div>
           </div>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <button
-          type="button"
-          disabled={using}
-          onClick={handleUseTemplate}
-          className="inline-flex items-center gap-1.5 px-5 py-2.5 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer shadow-xs"
-        >
-          {using ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <Sparkles className="w-4 h-4" />
-          )}
-          <span>{using ? 'Membuat Formulir...' : 'Gunakan Template'}</span>
-        </button>
-
-        <button
-          type="button"
-          disabled
-          className="px-5 py-2.5 text-sm font-medium text-white bg-brand-600 opacity-50 rounded-lg cursor-not-allowed"
-        >
-          Kirim Formulir (Mode Preview)
-        </button>
-      </div>
+        );
+      })()}
 
       <UpgradePassModal
         open={upgradeModalOpen}

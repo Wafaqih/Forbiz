@@ -152,6 +152,7 @@ export async function createTakeItemList(
   ownerId: string,
   ownerName: string,
   initialTitle?: string,
+  listMode: 'exclusive' | 'multi_claim' = 'exclusive',
 ): Promise<string> {
   const cleanTitle = (initialTitle?.trim() || 'Daftar Item').slice(
     0,
@@ -164,6 +165,7 @@ export async function createTakeItemList(
     body: {
       ownerName: cleanOwnerName,
       initialTitle: cleanTitle,
+      listMode,
     },
   });
 
@@ -176,6 +178,7 @@ export async function updateTakeItemList(
   input: {
     title: string;
     description: string;
+    listMode?: 'exclusive' | 'multi_claim';
   },
 ): Promise<void> {
   const cleanTitle = (input.title.trim() || 'Daftar Item').slice(
@@ -189,11 +192,64 @@ export async function updateTakeItemList(
     body: {
       title: cleanTitle,
       description: cleanDescription,
+      listMode: input.listMode ?? 'exclusive',
       reservationDurationMinutes: 0,
     },
   });
 
   notifyTopic(`take-item:${listId}`, 'take-items:mine');
+}
+
+export async function updateTakeItemConfig(
+  listId: string,
+  itemId: string,
+  input: {
+    totalStock?: number | null;
+    maxPerUser?: number | null;
+  },
+): Promise<void> {
+  await apiFetch<{ ok: true }>(
+    `/api/take-items/${encodeURIComponent(listId)}/items/${encodeURIComponent(itemId)}/config`,
+    {
+      method: 'PUT',
+      body: input,
+    },
+  );
+  notifyTopic(`take-item:${listId}:items`, 'take-item:items');
+}
+
+export async function claimMultiTakeItem(input: {
+  listId: string;
+  itemId: string;
+  userId: string;
+  userName: string;
+  quantity: number;
+}): Promise<void> {
+  const cleanUserName = (input.userName.trim() || 'Pengguna').slice(0, 80);
+  await apiFetch<{ ok: true }>(
+    `/api/take-items/${encodeURIComponent(input.listId)}/items/${encodeURIComponent(input.itemId)}/claim-multi`,
+    {
+      method: 'POST',
+      body: {
+        userName: cleanUserName,
+        quantity: input.quantity,
+      },
+    },
+  );
+  notifyTopic(`take-item:${input.listId}:items`, 'take-item:items');
+}
+
+export async function releaseMultiTakeItem(input: {
+  listId: string;
+  itemId: string;
+}): Promise<void> {
+  await apiFetch<{ ok: true }>(
+    `/api/take-items/${encodeURIComponent(input.listId)}/items/${encodeURIComponent(input.itemId)}/release-multi`,
+    {
+      method: 'POST',
+    },
+  );
+  notifyTopic(`take-item:${input.listId}:items`, 'take-item:items');
 }
 
 export async function deleteTakeItemListWithItems(listId: string): Promise<void> {
@@ -207,6 +263,7 @@ export async function addTakeItems(
   listId: string,
   labels: string[],
   startOrder: number,
+  options?: { isImport?: boolean },
 ): Promise<void> {
   const cleanLabels = labels
     .map((label) => label.trim().slice(0, TAKE_ITEM_LABEL_MAX_LENGTH))
@@ -218,7 +275,11 @@ export async function addTakeItems(
     `/api/take-items/${encodeURIComponent(listId)}/items`,
     {
       method: 'POST',
-      body: { labels: cleanLabels, startOrder },
+      body: {
+        labels: cleanLabels,
+        startOrder,
+        ...(options?.isImport ? { isImport: true } : {}),
+      },
     },
   );
 

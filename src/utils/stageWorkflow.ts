@@ -1,0 +1,744 @@
+import {
+  isNonInputQuestionType,
+  type ApprovalStatus,
+  type ApprovementRole,
+  type PageBreakSettings,
+  type QuestionSnapshot,
+  type StageGateCondition,
+  type SubmissionStageState,
+} from '../types/form.ts';
+
+function normalizeStageApprovalStatus(raw?: string | null): ApprovalStatus {
+  if (raw === 'approved' || raw === 'revision' || raw === 'rejected') {
+    return raw;
+  }
+  return 'pending';
+}
+
+function formatStageDateTime(ms: number): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(ms));
+}
+
+export interface StageSourceForm {
+  title?: string | null;
+  approvementEnabled?: boolean | null;
+  approvementRoles?: unknown;
+  submissionOpenAt?: unknown;
+  submissionCloseAt?: unknown;
+  allowEditAnswers?: boolean | null;
+  takeItemListId?: string | null;
+  takeItemListTitle?: string | null;
+  bannerUrl?: string | null;
+}
+
+export interface StageSourceQuestion {
+  id: string;
+  type: string;
+  title: string;
+  description?: string | null;
+  order: number;
+  pageBreakSettings?: PageBreakSettings | Record<string, unknown> | null | unknown;
+}
+
+export interface FormStageDefinition<Q extends StageSourceQuestion = StageSourceQuestion> {
+  stageId: string;
+  stageIndex: number;
+  title: string;
+  description: string;
+  gateCondition: StageGateCondition;
+  approvementEnabled: boolean;
+  approvementRoles: ApprovementRole[];
+  openAtMs: number | null;
+  closeAtMs: number | null;
+  nextButtonLabel: string;
+  takeItemListId: string | null;
+  takeItemListTitle: string | null;
+  allowEditAnswers: boolean;
+  bannerUrl: string;
+  breakQuestion: Q | null;
+  questions: Q[];
+  inputQuestions: Q[];
+}
+
+export type StageAccessReason =
+  | 'ready'
+  | 'already_submitted'
+  | 'revision_requested'
+  | 'editable'
+  | 'rejected_self'
+  | 'rejected_previous'
+  | 'requires_stage_1'
+  | 'waiting_prev_submitted'
+  | 'waiting_prev_approved'
+  | 'before_open'
+  | 'after_close';
+
+export interface StageAccessResult {
+  isSubmitted: boolean;
+  isLocked: boolean;
+  canSubmit: boolean;
+  canRevise: boolean;
+  isReadOnly: boolean;
+  approvalStatus: ApprovalStatus | null;
+  reason: StageAccessReason;
+  message: string;
+}
+
+export interface StageProgressSummary {
+  totalStages: number;
+  submittedCount: number;
+  approvedCount: number;
+  pendingReviewCount: number;
+  revisionStageIds: string[];
+  rejectedStageIds: string[];
+  isFullyCompleted: boolean;
+  recommendedStageIndex: number;
+}
+
+const VALID_ROLES = new Set<ApprovementRole>(['owner', 'partner', 'client']);
+
+function normalizeRoles(raw: unknown): ApprovementRole[] {
+  if (!Array.isArray(raw)) return ['owner'];
+  const cleaned = raw.filter(
+    (r): r is ApprovementRole => typeof r === 'string' && VALID_ROLES.has(r as ApprovementRole),
+  );
+  return cleaned.length > 0 ? Array.from(new Set(cleaned)) : ['owner'];
+}
+
+export function toStageTimestampMillis(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isNaN(ms) ? null : ms;
+  }
+  if (typeof value === 'object') {
+    const rec = value as { toMillis?: () => number; toDate?: () => Date };
+    if (typeof rec.toMillis === 'function') {
+      const ms = rec.toMillis();
+      return Number.isFinite(ms) ? ms : null;
+    }
+    if (typeof rec.toDate === 'function') {
+      const d = rec.toDate();
+      return d instanceof Date && !Number.isNaN(d.getTime()) ? d.getTime() : null;
+    }
+  }
+  if (typeof value === 'string') {
+    const ms = Date.parse(value);
+    return Number.isNaN(ms) ? null : ms;
+  }
+  return null;
+}
+
+export function isStageBreakQuestion(q: Pick<StageSourceQuestion, 'type' | 'pageBreakSettings'>): boolean {
+  if (q.type !== 'page_break') return false;
+  const settings = q.pageBreakSettings as PageBreakSettings | null | undefined;
+  return settings?.mode === 'stage';
+}
+
+export function extractFormStages<Q extends StageSourceQuestion>(
+  form: StageSourceForm | null | undefined,
+  questions: Q[],
+): FormStageDefinition<Q>[] {
+  const sorted = [...questions].sort((a, b) => a.order - b.order);
+
+  const stage1Questions: Q[] = [];
+  const stages: FormStageDefinition<Q>[] = [
+    {
+      stageId: 'stage_1',
+      stageIndex: 0,
+      title: 'Halaman 1',
+      description: '',
+      gateCondition: 'none',
+      approvementEnabled: Boolean(form?.approvementEnabled),
+      approvementRoles: normalizeRoles(form?.approvementRoles),
+      openAtMs: toStageTimestampMillis(form?.submissionOpenAt),
+      closeAtMs: toStageTimestampMillis(form?.submissionCloseAt),
+      nextButtonLabel: 'Kirim Halaman 1',
+      takeItemListId:
+        typeof form?.takeItemListId === 'string' && form.takeItemListId.trim()
+          ? form.takeItemListId.trim()
+          : null,
+      takeItemListTitle:
+        typeof form?.takeItemListTitle === 'string' && form.takeItemListTitle.trim()
+          ? form.takeItemListTitle.trim()
+          : null,
+      allowEditAnswers: Boolean(form?.allowEditAnswers),
+      bannerUrl: typeof form?.bannerUrl === 'string' ? form.bannerUrl : '',
+      breakQuestion: null,
+      questions: stage1Questions,
+      inputQuestions: [],
+    },
+  ];
+
+  for (const q of sorted) {
+    if (isStageBreakQuestion(q)) {
+      const settings = (q.pageBreakSettings ?? {}) as PageBreakSettings;
+      const nextIndex = stages.length;
+      const stageId =
+        typeof settings.stageId === 'string' && settings.stageId.trim()
+          ? settings.stageId.trim()
+          : q.id || `stage_${nextIndex + 1}`;
+      const gateCondition: StageGateCondition =
+        settings.gateCondition === 'none' ||
+        settings.gateCondition === 'submitted' ||
+        settings.gateCondition === 'approved'
+          ? settings.gateCondition
+          : 'approved';
+      const takeItemListId =
+        typeof settings.takeItemListId === 'string' && settings.takeItemListId.trim()
+          ? settings.takeItemListId.trim()
+          : null;
+      const takeItemListTitle =
+        takeItemListId &&
+        typeof settings.takeItemListTitle === 'string' &&
+        settings.takeItemListTitle.trim()
+          ? settings.takeItemListTitle.trim()
+          : null;
+
+      stages.push({
+        stageId,
+        stageIndex: nextIndex,
+        title: q.title?.trim() || `Halaman ${nextIndex + 1}`,
+        description: typeof q.description === 'string' ? q.description : '',
+        gateCondition,
+        approvementEnabled: Boolean(settings.approvementEnabled),
+        approvementRoles: normalizeRoles(settings.approvementRoles),
+        openAtMs: toStageTimestampMillis(settings.openAt),
+        closeAtMs: toStageTimestampMillis(settings.closeAt),
+        nextButtonLabel:
+          typeof settings.nextButtonLabel === 'string' && settings.nextButtonLabel.trim()
+            ? settings.nextButtonLabel.trim()
+            : `Kirim Halaman ${nextIndex + 1}`,
+        takeItemListId,
+        takeItemListTitle,
+        allowEditAnswers: Boolean(settings.allowEditAnswers),
+        bannerUrl: typeof settings.bannerUrl === 'string' ? settings.bannerUrl : '',
+        breakQuestion: q,
+        questions: [],
+        inputQuestions: [],
+      });
+      continue;
+    }
+
+    stages[stages.length - 1].questions.push(q);
+  }
+
+  for (const stage of stages) {
+    stage.inputQuestions = stage.questions.filter((q) => !isNonInputQuestionType(q.type));
+  }
+
+  if (stages.length === 1) {
+    stages[0].nextButtonLabel = 'Kirim Formulir';
+  }
+
+  return stages;
+}
+
+export function sanitizeStageStatesRecord(
+  raw: unknown,
+): Record<string, SubmissionStageState> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const result: Record<string, SubmissionStageState> = {};
+
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!key || !val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const rec = val as Record<string, unknown>;
+    const stageId =
+      typeof rec.stageId === 'string' && rec.stageId.trim()
+        ? rec.stageId.trim().slice(0, 64)
+        : key.slice(0, 64);
+    const stageIndex =
+      typeof rec.stageIndex === 'number' && Number.isFinite(rec.stageIndex)
+        ? Math.max(0, Math.floor(rec.stageIndex))
+        : 0;
+    const stageTitle =
+      typeof rec.stageTitle === 'string' && rec.stageTitle.trim()
+        ? rec.stageTitle.trim().slice(0, 150)
+        : `Halaman ${stageIndex + 1}`;
+    const approvalStatus = normalizeStageApprovalStatus(
+      typeof rec.approvalStatus === 'string' ? rec.approvalStatus : 'pending',
+    );
+    const approvalRoleRaw = rec.approvalByRole;
+    const approvalByRole: ApprovementRole | null =
+      approvalRoleRaw === 'owner' ||
+      approvalRoleRaw === 'partner' ||
+      approvalRoleRaw === 'client'
+        ? approvalRoleRaw
+        : null;
+
+    const snapshots: QuestionSnapshot[] | undefined = Array.isArray(rec.questionSnapshots)
+      ? rec.questionSnapshots
+          .filter(
+            (s): s is QuestionSnapshot =>
+              Boolean(s) &&
+              typeof s === 'object' &&
+              typeof (s as QuestionSnapshot).id === 'string' &&
+              typeof (s as QuestionSnapshot).title === 'string',
+          )
+          .slice(0, 100)
+      : undefined;
+
+    result[stageId] = {
+      stageId,
+      stageIndex,
+      stageTitle,
+      status: 'submitted',
+      submittedAt:
+        typeof rec.submittedAt === 'string' && rec.submittedAt
+          ? rec.submittedAt
+          : new Date(0).toISOString(),
+      ...(snapshots ? { questionSnapshots: snapshots } : {}),
+      approvementEnabled: Boolean(rec.approvementEnabled),
+      approvalStatus,
+      approvalNote: typeof rec.approvalNote === 'string' ? rec.approvalNote : '',
+      approvalByRole,
+      approvalByUid: typeof rec.approvalByUid === 'string' ? rec.approvalByUid : null,
+      approvalByName: typeof rec.approvalByName === 'string' ? rec.approvalByName : null,
+      approvalUpdatedAt:
+        typeof rec.approvalUpdatedAt === 'string' ? rec.approvalUpdatedAt : null,
+      revisionSubmittedAt:
+        typeof rec.revisionSubmittedAt === 'string' ? rec.revisionSubmittedAt : null,
+    };
+  }
+
+  return result;
+}
+
+export function evaluateStageAccess<Q extends StageSourceQuestion>(
+  stages: FormStageDefinition<Q>[],
+  stageIndex: number,
+  stageStates: Record<string, SubmissionStageState> | null | undefined,
+  nowMs: number = Date.now(),
+  options?: { allowEditAnswers?: boolean },
+): StageAccessResult {
+  const stage = stages[stageIndex];
+  if (!stage) {
+    return {
+      isSubmitted: false,
+      isLocked: true,
+      canSubmit: false,
+      canRevise: false,
+      isReadOnly: true,
+      approvalStatus: null,
+      reason: 'requires_stage_1',
+      message: 'Halaman tidak ditemukan.',
+    };
+  }
+
+  const states = stageStates ?? {};
+  const currentState = states[stage.stageId];
+
+  if (currentState?.status === 'submitted') {
+    const approvalStatus = normalizeStageApprovalStatus(currentState.approvalStatus);
+    if (approvalStatus === 'revision') {
+      return {
+        isSubmitted: true,
+        isLocked: false,
+        canSubmit: false,
+        canRevise: true,
+        isReadOnly: false,
+        approvalStatus,
+        reason: 'revision_requested',
+        message: 'Halaman ini perlu direvisi sesuai catatan peninjau.',
+      };
+    }
+    if (approvalStatus === 'rejected') {
+      return {
+        isSubmitted: true,
+        isLocked: false,
+        canSubmit: false,
+        canRevise: false,
+        isReadOnly: true,
+        approvalStatus,
+        reason: 'rejected_self',
+        message: 'Pengajuan pada halaman ini ditolak.',
+      };
+    }
+    const stageAllowsEdit = Boolean(stage.allowEditAnswers || (stageIndex === 0 && options?.allowEditAnswers));
+    if (stageAllowsEdit && !stage.approvementEnabled) {
+      return {
+        isSubmitted: true,
+        isLocked: false,
+        canSubmit: false,
+        canRevise: true,
+        isReadOnly: false,
+        approvalStatus,
+        reason: 'editable',
+        message: 'Jawaban pada halaman ini dapat diperbarui.',
+      };
+    }
+    return {
+      isSubmitted: true,
+      isLocked: false,
+      canSubmit: false,
+      canRevise: false,
+      isReadOnly: true,
+      approvalStatus,
+      reason: 'already_submitted',
+      message:
+        approvalStatus === 'approved'
+          ? 'Halaman ini sudah disetujui.'
+          : stage.approvementEnabled
+            ? 'Halaman ini sudah dikirim dan sedang menunggu review.'
+            : 'Halaman ini sudah dikirim.',
+    };
+  }
+
+  if (stageIndex > 0) {
+    const hasRejectedEarlier = stages
+      .slice(0, stageIndex)
+      .some((prev) => states[prev.stageId]?.approvalStatus === 'rejected');
+    if (hasRejectedEarlier) {
+      return {
+        isSubmitted: false,
+        isLocked: true,
+        canSubmit: false,
+        canRevise: false,
+        isReadOnly: true,
+        approvalStatus: null,
+        reason: 'rejected_previous',
+        message: 'Halaman sebelumnya ditolak sehingga halaman berikutnya tidak dapat dilanjutkan.',
+      };
+    }
+
+    const stage1 = stages[0];
+    if (!states[stage1.stageId]) {
+      return {
+        isSubmitted: false,
+        isLocked: true,
+        canSubmit: false,
+        canRevise: false,
+        isReadOnly: true,
+        approvalStatus: null,
+        reason: 'requires_stage_1',
+        message: `Selesaikan dan kirim "${stage1.title}" terlebih dahulu untuk memulai pengisian.`,
+      };
+    }
+
+    const prevStage = stages[stageIndex - 1];
+    const prevState = states[prevStage.stageId];
+
+    if (stage.gateCondition === 'approved') {
+      if (!prevState || prevState.status !== 'submitted') {
+        return {
+          isSubmitted: false,
+          isLocked: true,
+          canSubmit: false,
+          canRevise: false,
+          isReadOnly: true,
+          approvalStatus: null,
+          reason: 'waiting_prev_approved',
+          message: `Halaman ini terkunci hingga "${prevStage.title}" dikirim dan disetujui.`,
+        };
+      }
+      if (prevState.approvalStatus !== 'approved') {
+        return {
+          isSubmitted: false,
+          isLocked: true,
+          canSubmit: false,
+          canRevise: false,
+          isReadOnly: true,
+          approvalStatus: null,
+          reason: 'waiting_prev_approved',
+          message:
+            prevState.approvalStatus === 'revision'
+              ? `"${prevStage.title}" sedang berstatus Perlu Revisi. Kirim ulang revisi dan tunggu persetujuan untuk membuka halaman ini.`
+              : `Menunggu "${prevStage.title}" disetujui untuk membuka halaman ini.`,
+        };
+      }
+    } else if (stage.gateCondition === 'submitted') {
+      if (!prevState || prevState.status !== 'submitted') {
+        return {
+          isSubmitted: false,
+          isLocked: true,
+          canSubmit: false,
+          canRevise: false,
+          isReadOnly: true,
+          approvalStatus: null,
+          reason: 'waiting_prev_submitted',
+          message: `Kirim "${prevStage.title}" terlebih dahulu untuk membuka halaman ini.`,
+        };
+      }
+    }
+  }
+
+  if (stage.openAtMs !== null && nowMs < stage.openAtMs) {
+    return {
+      isSubmitted: false,
+      isLocked: true,
+      canSubmit: false,
+      canRevise: false,
+      isReadOnly: true,
+      approvalStatus: null,
+      reason: 'before_open',
+      message: `Halaman ini dibuka pada ${formatStageDateTime(stage.openAtMs)}.`,
+    };
+  }
+
+  if (stage.closeAtMs !== null && nowMs > stage.closeAtMs) {
+    return {
+      isSubmitted: false,
+      isLocked: true,
+      canSubmit: false,
+      canRevise: false,
+      isReadOnly: true,
+      approvalStatus: null,
+      reason: 'after_close',
+      message: `Waktu pengisian halaman ini telah berakhir pada ${formatStageDateTime(stage.closeAtMs)}.`,
+    };
+  }
+
+  return {
+    isSubmitted: false,
+    isLocked: false,
+    canSubmit: true,
+    canRevise: false,
+    isReadOnly: false,
+    approvalStatus: null,
+    reason: 'ready',
+    message: '',
+  };
+}
+
+export function computeAggregateStageApproval<Q extends StageSourceQuestion>(
+  stages: FormStageDefinition<Q>[],
+  stageStates: Record<string, SubmissionStageState>,
+): ApprovalStatus {
+  if (stages.length === 0) return 'pending';
+
+  for (const stage of stages) {
+    const st = stageStates[stage.stageId];
+    if (st?.approvalStatus === 'rejected') return 'rejected';
+  }
+
+  for (const stage of stages) {
+    const st = stageStates[stage.stageId];
+    if (st?.approvalStatus === 'revision') return 'revision';
+  }
+
+  const allSubmitted = stages.every((s) => stageStates[s.stageId]?.status === 'submitted');
+  if (!allSubmitted) {
+    return 'pending';
+  }
+
+  const approvementStages = stages.filter((s) => s.approvementEnabled);
+  if (approvementStages.length === 0) {
+    return 'approved';
+  }
+
+  const allApproved = approvementStages.every(
+    (s) => stageStates[s.stageId]?.approvalStatus === 'approved',
+  );
+  return allApproved ? 'approved' : 'pending';
+}
+
+export function computeStageProgressSummary<Q extends StageSourceQuestion>(
+  stages: FormStageDefinition<Q>[],
+  stageStates: Record<string, SubmissionStageState> | null | undefined,
+  nowMs: number = Date.now(),
+  options?: { allowEditAnswers?: boolean },
+): StageProgressSummary {
+  const states = stageStates ?? {};
+  let submittedCount = 0;
+  let approvedCount = 0;
+  let pendingReviewCount = 0;
+  const revisionStageIds: string[] = [];
+  const rejectedStageIds: string[] = [];
+
+  let firstRevisionIdx = -1;
+  let firstReadyIdx = -1;
+  let lastSubmittedIdx = -1;
+
+  stages.forEach((stage, idx) => {
+    const st = states[stage.stageId];
+    if (st?.status === 'submitted') {
+      submittedCount += 1;
+      lastSubmittedIdx = idx;
+      const status = normalizeStageApprovalStatus(st.approvalStatus);
+      if (status === 'approved' || (!stage.approvementEnabled && status === 'pending')) {
+        approvedCount += 1;
+      } else if (status === 'revision') {
+        revisionStageIds.push(stage.stageId);
+        if (firstRevisionIdx === -1) firstRevisionIdx = idx;
+      } else if (status === 'rejected') {
+        rejectedStageIds.push(stage.stageId);
+      } else {
+        pendingReviewCount += 1;
+      }
+    } else if (firstReadyIdx === -1) {
+      const access = evaluateStageAccess(stages, idx, states, nowMs, options);
+      if (access.canSubmit) {
+        firstReadyIdx = idx;
+      }
+    }
+  });
+
+  const recommendedStageIndex =
+    firstRevisionIdx >= 0
+      ? firstRevisionIdx
+      : firstReadyIdx >= 0
+        ? firstReadyIdx
+        : Math.max(0, lastSubmittedIdx);
+
+  return {
+    totalStages: stages.length,
+    submittedCount,
+    approvedCount,
+    pendingReviewCount,
+    revisionStageIds,
+    rejectedStageIds,
+    isFullyCompleted:
+      stages.length > 0 &&
+      submittedCount === stages.length &&
+      revisionStageIds.length === 0 &&
+      rejectedStageIds.length === 0 &&
+      pendingReviewCount === 0,
+    recommendedStageIndex,
+  };
+}
+
+export function mergeQuestionSnapshots(
+  existing: unknown,
+  incoming: QuestionSnapshot[],
+): QuestionSnapshot[] {
+  const map = new Map<string, QuestionSnapshot>();
+  if (Array.isArray(existing)) {
+    for (const item of existing) {
+      if (
+        item &&
+        typeof item === 'object' &&
+        typeof (item as QuestionSnapshot).id === 'string'
+      ) {
+        const snap = item as QuestionSnapshot;
+        map.set(snap.id, snap);
+      }
+    }
+  }
+  for (const snap of incoming) {
+    if (snap && typeof snap.id === 'string') {
+      map.set(snap.id, snap);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.order - b.order);
+}
+
+function toStageIsoString(value: Date | string | null | undefined): string | null {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  }
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+export function hydrateStageStatesWithFallback<Q extends StageSourceQuestion>(
+  sub: {
+    stageStates?: unknown;
+    approvalStatus?: string | null;
+    approvalNote?: string | null;
+    approvalByRole?: string | null;
+    approvalByUid?: string | null;
+    approvalByName?: string | null;
+    approvalUpdatedAt?: Date | string | null;
+    revisionSubmittedAt?: Date | string | null;
+    submittedAt?: Date | string | null;
+  },
+  stages: FormStageDefinition<Q>[],
+): Record<string, SubmissionStageState> {
+  const existing = sanitizeStageStatesRecord(sub.stageStates);
+  const stage1 = stages[0];
+  if (stage1 && !existing[stage1.stageId]) {
+    const stage1Status = normalizeStageApprovalStatus(sub.approvalStatus);
+    const stage1Role: ApprovementRole | null =
+      sub.approvalByRole === 'owner' ||
+      sub.approvalByRole === 'partner' ||
+      sub.approvalByRole === 'client'
+        ? sub.approvalByRole
+        : null;
+    existing[stage1.stageId] = {
+      stageId: stage1.stageId,
+      stageIndex: 0,
+      stageTitle: stage1.title,
+      status: 'submitted',
+      submittedAt: toStageIsoString(sub.submittedAt) ?? '',
+      approvementEnabled: stage1.approvementEnabled,
+      approvalStatus: stage1Status,
+      approvalNote: sub.approvalNote ?? '',
+      approvalByRole: stage1Role,
+      approvalByUid: sub.approvalByUid ?? null,
+      approvalByName: sub.approvalByName ?? null,
+      approvalUpdatedAt: toStageIsoString(sub.approvalUpdatedAt),
+      revisionSubmittedAt: toStageIsoString(sub.revisionSubmittedAt),
+    };
+  }
+  return existing;
+}
+
+export function buildRecapStageProgress<Q extends StageSourceQuestion>(
+  stages: FormStageDefinition<Q>[],
+  stageStates: Record<string, SubmissionStageState>,
+): {
+  totalStages: number;
+  submittedCount: number;
+  approvedCount: number;
+  isFullySubmitted: boolean;
+  isFullyApproved: boolean;
+  stages: Array<{
+    stageId: string;
+    stageIndex: number;
+    stageTitle: string;
+    submitted: boolean;
+    approvalStatus: ApprovalStatus;
+  }>;
+} {
+  let submittedCount = 0;
+  let approvedCount = 0;
+  let hasAnyApprovement = false;
+
+  const items = stages.map((stage, idx) => {
+    if (stage.approvementEnabled) hasAnyApprovement = true;
+    const st = stageStates[stage.stageId];
+    const submitted = st?.status === 'submitted';
+    const approvalStatus = submitted
+      ? normalizeStageApprovalStatus(st?.approvalStatus)
+      : 'pending';
+    if (submitted) {
+      submittedCount += 1;
+      if (approvalStatus === 'approved' || !stage.approvementEnabled) {
+        approvedCount += 1;
+      }
+    }
+    return {
+      stageId: stage.stageId,
+      stageIndex: idx,
+      stageTitle: stage.title,
+      submitted,
+      approvalStatus,
+    };
+  });
+
+  const isFullySubmitted = stages.length > 0 && submittedCount === stages.length;
+  const isFullyApproved =
+    isFullySubmitted &&
+    (!hasAnyApprovement ||
+      items.every(
+        (item, idx) =>
+          !stages[idx]?.approvementEnabled || item.approvalStatus === 'approved',
+      ));
+
+  return {
+    totalStages: stages.length,
+    submittedCount,
+    approvedCount,
+    isFullySubmitted,
+    isFullyApproved,
+    stages: items,
+  };
+}
+

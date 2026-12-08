@@ -1,4 +1,4 @@
-import type { FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -10,9 +10,13 @@ import {
   Lock,
   MessageCircle,
   Pencil,
+  QrCode,
   Send,
   Users,
 } from 'lucide-react';
+import { CustomWatermarkEditor } from '@/src/components/CustomWatermarkEditor';
+import { QrCodeModal } from '@/src/components/QrCodeModal';
+import type { UserEntitlement } from '@/src/services/billingService';
 import type { UserProfile, VisibilityScope } from '@/src/types/user';
 import { buildShareUrl } from '@/src/utils/shareUrl';
 import {
@@ -73,6 +77,9 @@ interface AccountProfileTabProps {
     scope: VisibilityScope,
   ) => Promise<void>;
   onMakeAllPrivate: () => Promise<void>;
+  entitlement: UserEntitlement;
+  onEntitlementUpdated: (next: UserEntitlement) => void;
+  onOpenCustomWatermarkUpgrade: () => void;
 }
 
 export function AccountProfileTab({
@@ -108,10 +115,14 @@ export function AccountProfileTab({
   visibilityFeedback,
   onChangeVisibility,
   onMakeAllPrivate,
+  entitlement,
+  onEntitlementUpdated,
+  onOpenCustomWatermarkUpgrade,
 }: AccountProfileTabProps) {
   const waUrl = profile.whatsapp ? buildWhatsappUrl(profile.whatsapp) : '';
   const tgUrl = profile.telegram ? buildTelegramUrl(profile.telegram) : '';
   const profileShareUrl = buildShareUrl(`/u/${profile.username}`);
+  const [profileQrOpen, setProfileQrOpen] = useState(false);
 
   return (
     <div
@@ -207,6 +218,15 @@ export function AccountProfileTab({
                       Salin
                     </>
                   )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProfileQrOpen(true)}
+                  aria-label="QR Code tautan profil"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 min-h-11 sm:min-h-9 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-200 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  QR Code
                 </button>
                 <Link
                   to={`/u/${profile.username}`}
@@ -770,6 +790,40 @@ export function AccountProfileTab({
           </div>
         </div>
       </section>
+
+      {/* Watermark & Logo PDF */}
+      <section className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">
+            Watermark &amp; Logo PDF
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Tambahkan logo dan teks watermark Anda sendiri pada hasil ekspor PDF rekap dan pembayaran.
+          </p>
+        </div>
+
+        <CustomWatermarkEditor
+          allowCustomPdfWatermark={entitlement.limits.allowCustomPdfWatermark}
+          config={entitlement.pdfWatermarkConfig}
+          onSaved={onEntitlementUpdated}
+          onRequestUpgrade={onOpenCustomWatermarkUpgrade}
+        />
+      </section>
+
+      <QrCodeModal
+        target={
+          profileQrOpen
+            ? {
+                url: profileShareUrl,
+                title: profile.name,
+                category: 'Profil Publik Forbuz',
+                subtitle: `@${profile.username}`,
+                fileName: `profil-${profile.username}`,
+              }
+            : null
+        }
+        onClose={() => setProfileQrOpen(false)}
+      />
     </div>
   );
 }

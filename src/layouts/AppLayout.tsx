@@ -5,17 +5,30 @@ import {
   ClipboardCheck,
   ClipboardList,
   FileText,
+  Info,
   Layers,
   LayoutDashboard,
   Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Sun,
+  Table2,
   UserCircle,
   Wallet,
   X,
 } from 'lucide-react';
 import { NotificationBell } from '@/src/components/NotificationBell';
+import { TierBadgeIcon } from '@/src/components/TierBadgeIcon';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
+import { APP_VERSION } from '@/src/config/appInfo';
+import {
+  formatIdrCurrency,
+  getNextUpgradeTier,
+  getPlanDurationPrice,
+  PLAN_DEFINITIONS,
+  type PaidPlanTier,
+} from '@/src/config/plans';
 import { useTheme } from '@/src/contexts/ThemeContext';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import {
@@ -40,20 +53,50 @@ const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/forms', label: 'Formulir Saya', icon: FileText, end: false },
   { to: '/take-items', label: 'Item', icon: Layers, end: false },
+  { to: '/sheets', label: 'Sheet', icon: Table2, end: false },
   { to: '/submitted', label: 'Formulir Diisi', icon: ClipboardCheck, end: false },
   { to: '/recap', label: 'Rekapitulasi', icon: ClipboardList, end: false },
   { to: '/finance', label: 'Keuangan', icon: Wallet, end: false },
   { to: '/account', label: 'Akun', icon: UserCircle, end: false },
+  { to: '/about', label: 'Tentang Forbuz', icon: Info, end: true },
 ] as const;
 
 export function AppLayout({ children }: AppLayoutProps) {
   const { profile, entitlement } = useAuth();
   const { theme, setTheme, savingTheme } = useTheme();
   const location = useLocation();
+  const remainingPassDays =
+    entitlement.isActivePass &&
+    !entitlement.isPermanent &&
+    entitlement.planExpiresAtMs
+      ? Math.max(
+          0,
+          Math.ceil(
+            (entitlement.planExpiresAtMs - Date.now()) / (24 * 60 * 60 * 1000),
+          ),
+        )
+      : null;
+  const isExpiringSoon = Boolean(remainingPassDays !== null && remainingPassDays <= 5);
   const showSidebarUpgradeCard = Boolean(
-    profile && !entitlement.isActivePass && location.pathname !== '/account',
+    profile &&
+      location.pathname !== '/account' &&
+      (!entitlement.isActivePass || isExpiringSoon),
   );
+  const recommendedTier: PaidPlanTier =
+    isExpiringSoon && entitlement.effectiveTier !== 'starter'
+      ? entitlement.effectiveTier
+      : getNextUpgradeTier(entitlement.effectiveTier);
+  const recommendedPlan = PLAN_DEFINITIONS[recommendedTier];
+  const availableCreditIdr = Math.max(0, entitlement.availableCreditIdr ?? 0);
+  const reservedCreditIdr = Math.max(0, entitlement.reservedCreditIdr ?? 0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('forbuz_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [pendingRecapCount, setPendingRecapCount] = useState(0);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -150,6 +193,22 @@ export function AppLayout({ children }: AppLayoutProps) {
     void setTheme(next);
   };
 
+  const handleToggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('forbuz_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const isWideSheetRoute =
+    /^\/forms\/[^/]+\/sheet$/.test(location.pathname) ||
+    /^\/take-items\/[^/]+\/sheet$/.test(location.pathname);
+
   const handleMarkNotificationRead = (notificationId: string) => {
     setNotifications((prev) =>
       prev.map((n) => (n.id === notificationId ? { ...n, isRead: true } : n)),
@@ -164,7 +223,7 @@ export function AppLayout({ children }: AppLayoutProps) {
     void markAllNotificationsRead().catch(() => {});
   };
 
-  const renderNavLinks = (onNavigate?: () => void) => (
+  const renderNavLinks = (onNavigate?: () => void, collapsed = false) => (
     <nav aria-label="Navigasi utama" className="space-y-1">
       {NAV_ITEMS.map((item) => {
         const Icon = item.icon;
@@ -180,8 +239,12 @@ export function AppLayout({ children }: AppLayoutProps) {
             to={item.to}
             end={item.end}
             onClick={onNavigate}
+            title={collapsed ? label : undefined}
+            aria-label={collapsed ? label : undefined}
             className={({ isActive }) =>
-              `flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
+              `relative flex items-center text-sm font-medium rounded-xl transition-colors whitespace-nowrap ${
+                collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3 py-2.5'
+              } ${
                 isActive
                   ? 'bg-brand-50 text-brand-700'
                   : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
@@ -189,7 +252,13 @@ export function AppLayout({ children }: AppLayoutProps) {
             }
           >
             <Icon className="w-4 h-4 shrink-0" />
-            <span>{label}</span>
+            {!collapsed && <span>{label}</span>}
+            {collapsed && item.to === '/recap' && pendingRecapCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1.5 right-2 w-2 h-2 rounded-full bg-brand-600"
+              />
+            )}
           </NavLink>
         );
       })}
@@ -199,24 +268,97 @@ export function AppLayout({ children }: AppLayoutProps) {
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:flex md:flex-col md:w-60 md:shrink-0 bg-white border-r border-slate-200 px-4 py-6 justify-between">
+      <aside
+        className={`hidden md:flex md:flex-col md:shrink-0 bg-white border-r border-slate-200 py-6 justify-between transition-[width] duration-200 ease-out motion-reduce:transition-none ${
+          sidebarCollapsed ? 'md:w-[72px] px-2.5' : 'md:w-60 px-4'
+        }`}
+      >
         <div>
-          <div className="px-2 mb-8 flex items-center justify-between gap-2">
-            <Link to="/" className="flex items-center">
-              <img
-                src="/assets/logo/Forbuz-logo-new.png"
-                alt="Forbuz"
-                className="h-8 w-auto object-contain"
-              />
-            </Link>
-            <div className="flex items-center gap-1">
+          {sidebarCollapsed ? (
+            <div className="mb-6 flex flex-col items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleSidebarCollapsed}
+                title="Perluas sidebar"
+                aria-label="Perluas sidebar"
+                aria-expanded={false}
+                className="min-w-10 min-h-10 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            <div className="px-2 mb-8 flex items-center justify-between gap-2">
+              <Link to="/" className="flex items-center min-w-0">
+                <img
+                  src="/assets/logo/Forbuz-logo-new.png"
+                  alt="Forbuz"
+                  className="h-8 w-auto object-contain"
+                />
+              </Link>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleToggleTheme}
+                  disabled={savingTheme}
+                  title={theme === 'dark' ? 'Mode terang (aktif: gelap)' : 'Mode gelap (aktif: terang)'}
+                  aria-label="Ganti tema tampilan"
+                  className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="w-4 h-4 text-amber-500" />
+                  ) : (
+                    <Moon className="w-4 h-4 text-slate-600" />
+                  )}
+                </button>
+                {profile && (
+                  <NotificationBell
+                    notifications={notifications}
+                    unreadCount={unreadCount}
+                    soundEnabled={soundEnabled}
+                    onToggleSound={handleToggleNotificationSound}
+                    onMarkRead={handleMarkNotificationRead}
+                    onMarkAllRead={handleMarkAllNotificationsRead}
+                    align="left"
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={handleToggleSidebarCollapsed}
+                  title="Ciutkan sidebar"
+                  aria-label="Ciutkan sidebar"
+                  aria-expanded={true}
+                  className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+                >
+                  <PanelLeftClose className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+          {renderNavLinks(undefined, sidebarCollapsed)}
+        </div>
+
+        <div className="mt-6 space-y-4">
+          {sidebarCollapsed ? (
+            <div className="flex flex-col items-center gap-1.5 pt-3 border-t border-slate-100">
+              {showSidebarUpgradeCard && (
+                <button
+                  type="button"
+                  onClick={() => setUpgradeModalOpen(true)}
+                  title={isExpiringSoon ? 'Perpanjang Paket' : `Aktifkan ${recommendedPlan.name}`}
+                  aria-label={isExpiringSoon ? 'Perpanjang Paket' : `Aktifkan ${recommendedPlan.name}`}
+                  className="min-w-10 min-h-10 inline-flex items-center justify-center rounded-xl bg-blue-50/80 border border-blue-100 hover:bg-blue-100/70 transition-colors cursor-pointer"
+                >
+                  <TierBadgeIcon tier={recommendedTier} className="w-5 h-5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleToggleTheme}
                 disabled={savingTheme}
                 title={theme === 'dark' ? 'Mode terang (aktif: gelap)' : 'Mode gelap (aktif: terang)'}
                 aria-label="Ganti tema tampilan"
-                className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                className="min-w-10 min-h-10 inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 {theme === 'dark' ? (
                   <Sun className="w-4 h-4 text-amber-500" />
@@ -235,34 +377,73 @@ export function AppLayout({ children }: AppLayoutProps) {
                   align="left"
                 />
               )}
+              <div
+                className="pt-1 text-[11px] text-slate-400 font-mono tabular-nums"
+                title={`Forbuz - Versi ${APP_VERSION}`}
+              >
+                v{APP_VERSION}
+              </div>
             </div>
-          </div>
-          {renderNavLinks()}
+          ) : (
+            <>
+              {showSidebarUpgradeCard && (
+                <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-100 flex flex-col gap-2.5">
+                <div className="flex items-center gap-2">
+                  <TierBadgeIcon tier={recommendedTier} className="w-5 h-5 shrink-0" />
+                  <span className="text-xs font-bold text-slate-900">
+                    {isExpiringSoon
+                      ? remainingPassDays === 0
+                        ? 'Paket Berakhir Hari Ini'
+                        : `Paket Berakhir ${remainingPassDays} Hari Lagi`
+                      : entitlement.isExpired
+                        ? 'Paket Anda Berakhir'
+                        : `Mulai ${recommendedPlan.name}`}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed tabular-nums">
+                  {isExpiringSoon
+                    ? `${PLAN_DEFINITIONS[entitlement.effectiveTier].name} segera berakhir. Perpanjang agar fitur tetap aktif.`
+                    : entitlement.limits.maxFormsTotal !== null
+                      ? entitlement.effectiveTier === 'starter'
+                        ? `Kuota formulir bulan ini ${entitlement.formsCreatedThisMonth ?? 0}/${entitlement.limits.maxFormsTotal} · Mulai ${formatIdrCurrency(getPlanDurationPrice(recommendedTier, 30, Boolean(entitlement.isFirstTimeBuyer)))}/30 hr`
+                        : `Kuota formulir ${entitlement.formsCreatedTotal}/${entitlement.limits.maxFormsTotal} · Mulai ${formatIdrCurrency(getPlanDurationPrice(recommendedTier, 30, Boolean(entitlement.isFirstTimeBuyer)))}/30 hr`
+                      : `Mulai ${formatIdrCurrency(getPlanDurationPrice(recommendedTier, 30, Boolean(entitlement.isFirstTimeBuyer)))} untuk 30 hari.`}
+                </p>
+                {!entitlement.isPermanent && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-blue-200/70 text-xs">
+                    <span className="text-slate-600">Kredit Saldo</span>
+                    <span className="text-right font-mono tabular-nums">
+                      <span
+                        className={`font-bold ${
+                          availableCreditIdr > 0 ? 'text-brand-700' : 'text-slate-900'
+                        }`}
+                      >
+                        {formatIdrCurrency(availableCreditIdr)}
+                      </span>
+                      {reservedCreditIdr > 0 && (
+                        <span className="block text-[11px] font-normal text-amber-700">
+                          {formatIdrCurrency(reservedCreditIdr)} pending
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setUpgradeModalOpen(true)}
+                  className="mt-0.5 w-full min-h-9 py-2 px-3 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                >
+                  <span>{isExpiringSoon ? 'Perpanjang Paket' : 'Aktifkan Paket'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              )}
+              <div className="px-3 pt-3 border-t border-slate-100 text-xs text-slate-500 tabular-nums">
+                Forbuz - Versi {APP_VERSION}
+              </div>
+            </>
+          )}
         </div>
-
-        {showSidebarUpgradeCard && (
-          <div className="mt-6 p-4 rounded-2xl bg-blue-50/70 border border-blue-100 flex flex-col gap-2">
-            <div className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-amber-100 flex items-center justify-center text-amber-600 text-xs">
-                ★
-              </span>
-              <span className="text-xs font-bold text-slate-900">
-                Upgrade ke Kreator Pass
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-600 leading-snug">
-              Unlock lebih banyak fitur untuk produktivitas tim.
-            </p>
-            <button
-              type="button"
-              onClick={() => setUpgradeModalOpen(true)}
-              className="mt-1 w-full min-h-9 py-2 px-3 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-            >
-              <span>Upgrade Sekarang</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
       </aside>
 
       {/* Mobile Top Bar */}
@@ -326,42 +507,54 @@ export function AppLayout({ children }: AppLayoutProps) {
           aria-hidden="true"
         />
         <div
-          className={`relative z-50 w-64 max-w-[80vw] bg-white h-full border-r border-slate-200 px-4 py-5 flex flex-col transform transition-transform duration-300 ease-in-out motion-reduce:transition-none ${
+          className={`relative z-50 w-64 max-w-[80vw] bg-white h-full border-r border-slate-200 px-4 py-5 flex flex-col justify-between overflow-y-auto transform transition-transform duration-300 ease-in-out motion-reduce:transition-none ${
             mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
           }`}
         >
-          <div className="flex items-center justify-between px-2 mb-6">
-            <Link
-              to="/"
-              onClick={() => setMobileMenuOpen(false)}
-              className="flex items-center"
-            >
-              <img
-                src="/assets/logo/Forbuz-logo-new.png"
-                alt="Forbuz"
-                className="h-7 w-auto object-contain"
-              />
-            </Link>
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(false)}
-              aria-label="Tutup menu navigasi"
-              className="min-w-11 min-h-11 inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
-            >
-              <X className="w-5 h-5" />
-            </button>
+          <div>
+            <div className="flex items-center justify-between px-2 mb-6">
+              <Link
+                to="/"
+                onClick={() => setMobileMenuOpen(false)}
+                className="flex items-center"
+              >
+                <img
+                  src="/assets/logo/Forbuz-logo-new.png"
+                  alt="Forbuz"
+                  className="h-7 w-auto object-contain"
+                />
+              </Link>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Tutup menu navigasi"
+                className="min-w-11 min-h-11 inline-flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {renderNavLinks(() => setMobileMenuOpen(false))}
           </div>
-          {renderNavLinks(() => setMobileMenuOpen(false))}
+          <div className="mt-6 px-3 pt-3 border-t border-slate-100 text-xs text-slate-500 tabular-nums">
+            Forbuz - Versi {APP_VERSION}
+          </div>
         </div>
       </div>
 
       {/* Main Content */}
       <main className="flex-1 min-w-0">
-        <div className="max-w-5xl mx-auto px-4 sm:px-8 py-8">{children}</div>
+        <div
+          className={`mx-auto px-4 sm:px-6 lg:px-8 py-8 ${
+            isWideSheetRoute ? 'max-w-screen-2xl' : 'max-w-5xl'
+          }`}
+        >
+          {children}
+        </div>
       </main>
 
       <UpgradePassModal
         open={upgradeModalOpen}
+        initialTier={recommendedTier}
         onClose={() => setUpgradeModalOpen(false)}
       />
     </div>

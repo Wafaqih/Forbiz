@@ -34,10 +34,10 @@ export function AccountRoleBadge({
 
   const label =
     resolvedTier === 'agency'
-      ? 'Agensi'
+      ? 'Business'
       : resolvedTier === 'creator'
-        ? 'Kreator'
-        : 'PIC';
+        ? 'Pro'
+        : 'Plus';
   const badgeClasses =
     resolvedTier === 'agency'
       ? 'text-amber-50 bg-slate-900 border-slate-800'

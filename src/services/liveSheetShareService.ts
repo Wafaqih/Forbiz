@@ -291,6 +291,7 @@ export async function updateSharedSubmissionApproval(
   input: {
     decision: 'approved' | 'revision' | 'rejected';
     note?: string;
+    stageId?: string;
   },
 ): Promise<SubmissionRecord> {
   const res = await apiFetch<{ submission: SubmissionRecord }>(
@@ -301,6 +302,7 @@ export async function updateSharedSubmissionApproval(
       body: {
         decision: input.decision,
         note: (input.note ?? '').trim().slice(0, 500),
+        ...(input.stageId ? { stageId: input.stageId } : {}),
       },
     },
   );

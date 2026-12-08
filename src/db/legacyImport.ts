@@ -6,6 +6,7 @@ import {
   sanitizeExternalUrl,
 } from './errors.ts';
 import { db } from './index.ts';
+import { isNonInputQuestionType } from '../types/form.ts';
 import {
   batchGroups,
   formQuestions,
@@ -741,10 +742,7 @@ export async function importLegacyFirestoreDataDb(
                 typeof q.type === 'string' && q.type.trim()
                   ? q.type.trim()
                   : 'short_text';
-              const isNonInput =
-                qType === 'read_only_text' ||
-                qType === 'content_block' ||
-                qType === 'separator';
+              const isNonInput = isNonInputQuestionType(qType);
               await tx
                 .insert(formQuestions)
                 .values({
@@ -783,6 +781,34 @@ export async function importLegacyFirestoreDataDb(
                   contentBlockSettings:
                     q.contentBlockSettings && typeof q.contentBlockSettings === 'object'
                       ? q.contentBlockSettings
+                      : null,
+                  imageSettings:
+                    'imageSettings' in q && q.imageSettings && typeof q.imageSettings === 'object'
+                      ? q.imageSettings
+                      : null,
+                  copySnippetSettings:
+                    'copySnippetSettings' in q && q.copySnippetSettings && typeof q.copySnippetSettings === 'object'
+                      ? q.copySnippetSettings
+                      : null,
+                  fileAttachmentSettings:
+                    'fileAttachmentSettings' in q && q.fileAttachmentSettings && typeof q.fileAttachmentSettings === 'object'
+                      ? q.fileAttachmentSettings
+                      : null,
+                  videoEmbedSettings:
+                    'videoEmbedSettings' in q && q.videoEmbedSettings && typeof q.videoEmbedSettings === 'object'
+                      ? q.videoEmbedSettings
+                      : null,
+                  linkCardSettings:
+                    'linkCardSettings' in q && q.linkCardSettings && typeof q.linkCardSettings === 'object'
+                      ? q.linkCardSettings
+                      : null,
+                  sectionSettings:
+                    'sectionSettings' in q && q.sectionSettings && typeof q.sectionSettings === 'object'
+                      ? q.sectionSettings
+                      : null,
+                  pageBreakSettings:
+                    'pageBreakSettings' in q && q.pageBreakSettings && typeof q.pageBreakSettings === 'object'
+                      ? q.pageBreakSettings
                       : null,
                   createdAt: parseDate(q.createdAt, now),
                   updatedAt: parseDate(q.updatedAt, now),

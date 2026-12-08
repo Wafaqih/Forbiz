@@ -41,17 +41,25 @@ import {
   subscribeUserTakeItemLists,
 } from '@/src/services/takeItemService';
 import { subscribeMyTeamConnections } from '@/src/services/teamService';
-import type {
-  ApprovementRole,
-  ContentBlockVariant,
-  FormQuestion,
-  FormTemplateQuestionSnapshot,
-  FormTemplateSettingsSnapshot,
-  QuestionType,
-  TakeItemList,
-  TextDisplaySize,
-  TextDisplayStyle,
-  UploadSettings,
+import {
+  isNonInputQuestionType,
+  type ApprovementRole,
+  type ContentBlockVariant,
+  type FormQuestion,
+  type FormTemplateQuestionSnapshot,
+  type FormTemplateSettingsSnapshot,
+  type ImageAlignment,
+  type ImageDisplaySize,
+  type LinkCardIconKind,
+  type PageBreakMode,
+  type PageBreakSettings,
+  type QuestionType,
+  type SectionSettings,
+  type TakeItemList,
+  type TextDisplaySize,
+  type TextDisplayStyle,
+  type UploadSettings,
+  type VideoAspectRatio,
 } from '@/src/types/form';
 import type { SocialPlatform } from '@/src/types/socialMedia';
 import type { TeamConnection } from '@/src/types/user';
@@ -231,17 +239,88 @@ function buildDefaultTemplateQuestion(
           steps: [],
         },
       };
+    case 'image':
+      return {
+        ...base,
+        title: 'Gambar',
+        imageSettings: {
+          imageUrl: '',
+          caption: '',
+          altText: '',
+          size: 'md' as ImageDisplaySize,
+          alignment: 'center' as ImageAlignment,
+          allowZoom: true,
+        },
+      };
+    case 'copy_snippet':
+      return {
+        ...base,
+        title: 'Teks Salin Cepat',
+        copySnippetSettings: {
+          title: 'Teks untuk Disalin',
+          content: '',
+          buttonLabel: 'Salin Teks',
+          helperText: '',
+          monospace: false,
+        },
+      };
+    case 'file_attachment':
+      return {
+        ...base,
+        title: 'File Unduhan',
+        fileAttachmentSettings: {
+          title: 'Materi / Template Unduhan',
+          description: '',
+          fileName: '',
+          fileUrl: '',
+          buttonLabel: 'Unduh File',
+        },
+      };
+    case 'video_embed':
+      return {
+        ...base,
+        title: 'Video Panduan',
+        videoEmbedSettings: {
+          title: 'Video Panduan',
+          caption: '',
+          videoUrl: '',
+          aspectRatio: '16:9' as VideoAspectRatio,
+        },
+      };
+    case 'link_card':
+      return {
+        ...base,
+        title: 'Kartu Tautan',
+        linkCardSettings: {
+          title: 'Tautan Referensi',
+          description: '',
+          url: '',
+          buttonLabel: 'Buka Tautan',
+          iconKind: 'link' as LinkCardIconKind,
+        },
+      };
+    case 'section':
+      return {
+        ...base,
+        title: 'Bagian Baru',
+        sectionSettings: {
+          collapsible: false,
+          defaultOpen: true,
+          showDivider: true,
+        } satisfies SectionSettings,
+      };
     case 'separator':
       return { ...base, title: 'Separator' };
+    case 'page_break':
+      return {
+        ...base,
+        title: 'Halaman Baru',
+        pageBreakSettings: {
+          mode: 'pagination' as PageBreakMode,
+          nextButtonLabel: 'Berikutnya',
+        } satisfies PageBreakSettings,
+      };
   }
-}
-
-function isNonInputType(type: QuestionType): boolean {
-  return (
-    type === 'read_only_text' ||
-    type === 'content_block' ||
-    type === 'separator'
-  );
 }
 
 function toTemplateSnapshots(
@@ -249,11 +328,11 @@ function toTemplateSnapshots(
 ): FormTemplateQuestionSnapshot[] {
   return items.map((q, idx) => ({
     type: q.type,
-    title: isNonInputType(q.type)
+    title: isNonInputQuestionType(q.type)
       ? (q.title || '').trim()
       : (q.title || '').trim() || 'Pertanyaan Tanpa Judul',
     description: q.description || '',
-    required: isNonInputType(q.type) ? false : Boolean(q.required),
+    required: isNonInputQuestionType(q.type) ? false : Boolean(q.required),
     order: idx,
     ...(q.choiceSettings ? { choiceSettings: q.choiceSettings } : {}),
     ...(q.uploadSettings ? { uploadSettings: q.uploadSettings } : {}),
@@ -261,6 +340,13 @@ function toTemplateSnapshots(
     ...(q.socialMediaSettings ? { socialMediaSettings: q.socialMediaSettings } : {}),
     ...(q.readOnlyTextSettings ? { readOnlyTextSettings: q.readOnlyTextSettings } : {}),
     ...(q.contentBlockSettings ? { contentBlockSettings: q.contentBlockSettings } : {}),
+    ...(q.imageSettings ? { imageSettings: q.imageSettings } : {}),
+    ...(q.copySnippetSettings ? { copySnippetSettings: q.copySnippetSettings } : {}),
+    ...(q.fileAttachmentSettings ? { fileAttachmentSettings: q.fileAttachmentSettings } : {}),
+    ...(q.videoEmbedSettings ? { videoEmbedSettings: q.videoEmbedSettings } : {}),
+    ...(q.linkCardSettings ? { linkCardSettings: q.linkCardSettings } : {}),
+    ...(q.sectionSettings ? { sectionSettings: q.sectionSettings } : {}),
+    ...(q.pageBreakSettings ? { pageBreakSettings: q.pageBreakSettings } : {}),
     ...(q.numberSettings ? { numberSettings: q.numberSettings } : {}),
     ...(q.dateSettings ? { dateSettings: q.dateSettings } : {}),
     ...(q.metricsSettings ? { metricsSettings: q.metricsSettings } : {}),
@@ -285,6 +371,13 @@ function fromTemplateSnapshots(
     ...(q.socialMediaSettings ? { socialMediaSettings: q.socialMediaSettings } : {}),
     ...(q.readOnlyTextSettings ? { readOnlyTextSettings: q.readOnlyTextSettings } : {}),
     ...(q.contentBlockSettings ? { contentBlockSettings: q.contentBlockSettings } : {}),
+    ...(q.imageSettings ? { imageSettings: q.imageSettings } : {}),
+    ...(q.copySnippetSettings ? { copySnippetSettings: q.copySnippetSettings } : {}),
+    ...(q.fileAttachmentSettings ? { fileAttachmentSettings: q.fileAttachmentSettings } : {}),
+    ...(q.videoEmbedSettings ? { videoEmbedSettings: q.videoEmbedSettings } : {}),
+    ...(q.linkCardSettings ? { linkCardSettings: q.linkCardSettings } : {}),
+    ...(q.sectionSettings ? { sectionSettings: q.sectionSettings } : {}),
+    ...(q.pageBreakSettings ? { pageBreakSettings: q.pageBreakSettings } : {}),
     ...(q.numberSettings ? { numberSettings: q.numberSettings } : {}),
     ...(q.dateSettings ? { dateSettings: q.dateSettings } : {}),
     ...(q.metricsSettings ? { metricsSettings: q.metricsSettings } : {}),
@@ -381,7 +474,8 @@ export function TemplateBuilderPage() {
     FORM_RESPONSE_LIMIT_MAX,
     entitlement.limits.maxResponsesPerForm,
   );
-  const allowUnlimitedResponses = entitlement.effectiveTier !== 'starter';
+  const allowUnlimitedResponses =
+    entitlement.limits.maxResponsesPerForm >= FORM_RESPONSE_LIMIT_MAX;
 
   useEffect(() => {
     const el = descriptionTextAreaRef.current;
@@ -505,7 +599,7 @@ export function TemplateBuilderPage() {
 
   const handleDuplicateQuestion = (question: FormQuestion, index: number) => {
     const clonedSettings = structuredClone(question);
-    const nonInput = isNonInputType(question.type);
+    const nonInput = isNonInputQuestionType(question.type);
     const clonedTitle = nonInput
       ? question.title
         ? `${question.title} (Salinan)`
@@ -548,9 +642,9 @@ export function TemplateBuilderPage() {
   const handleLimitModeChange = (enabled: boolean) => {
     if (!enabled && !allowUnlimitedResponses) {
       setActiveSettingModal(null);
-      setUpgradeInitialTier('pic');
+      setUpgradeInitialTier('agency');
       setUpgradeReason(
-        'Paket Starter mendukung maksimal 100 respons per formulir. Aktifkan PIC Pass atau lebih tinggi untuk kuota lebih tinggi.',
+        `Paket ${PLAN_DEFINITIONS[entitlement.effectiveTier].name} mendukung maksimal ${maxAllowedResponses.toLocaleString('id-ID')} respons per formulir. Aktifkan paket Business untuk mode tanpa batas.`,
       );
       setUpgradeModalOpen(true);
       return;
@@ -646,6 +740,31 @@ export function TemplateBuilderPage() {
     } finally {
       setActionBusy(false);
     }
+  };
+
+  const handleCreateStageTakeItem = async (
+    stageTitle: string,
+  ): Promise<{ listId: string; listTitle: string } | null> => {
+    if (!profile || saving) return null;
+    const maxLists = entitlement.limits.maxTakeItemLists;
+    if (maxLists !== null && takeItemLists.length >= maxLists) {
+      const nextTier = getNextUpgradeTier(entitlement.effectiveTier);
+      setUpgradeInitialTier(nextTier);
+      setUpgradeReason(
+        `Paket Anda mendukung maksimal ${maxLists} daftar item. Aktifkan ${PLAN_DEFINITIONS[nextTier].name} untuk menambah daftar item.`,
+      );
+      setUpgradeModalOpen(true);
+      return null;
+    }
+
+    const baseTitle = stageTitle.trim() || name.trim() || 'Halaman';
+    const defaultTitle = `${baseTitle.slice(0, 170)} - Item`;
+    const newListId = await createTakeItemList(
+      profile.uid,
+      profile.name,
+      defaultTitle,
+    );
+    return { listId: newListId, listTitle: defaultTitle };
   };
 
   // Schedule handlers
@@ -1250,6 +1369,8 @@ export function TemplateBuilderPage() {
               partnerTeams={partnerTeams}
               maxUploadSizeMB={entitlement.limits.maxUploadSizeMB}
               hasVaultPassword={false}
+              takeItemLists={takeItemLists}
+              onCreateTakeItemList={handleCreateStageTakeItem}
               canMoveUp={index > 0}
               canMoveDown={index < questions.length - 1}
               onChange={handleQuestionChange}
@@ -1300,13 +1421,13 @@ export function TemplateBuilderPage() {
       )}
 
       {activeSettingModal === 'item' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
           <div
             className="fixed inset-0"
             onClick={() => setActiveSettingModal(null)}
             aria-hidden="true"
           />
-          <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4">
+          <div className="relative z-10 bg-white rounded-t-[20px] sm:rounded-2xl shadow-xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel">
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-base font-bold text-slate-900">Item</h2>
               <button
@@ -1378,7 +1499,7 @@ export function TemplateBuilderPage() {
       )}
 
       {activeSettingModal === 'schedule' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
           <div
             className="fixed inset-0"
             onClick={() => setActiveSettingModal(null)}
@@ -1386,7 +1507,7 @@ export function TemplateBuilderPage() {
           />
           <form
             onSubmit={handleSaveSchedule}
-            className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4"
+            className="relative z-10 bg-white rounded-t-[20px] sm:rounded-2xl shadow-xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel"
           >
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-base font-bold text-slate-900">Jadwal Pengisian</h2>
@@ -1480,7 +1601,7 @@ export function TemplateBuilderPage() {
       )}
 
       {activeSettingModal === 'approvement' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
           <div
             className="fixed inset-0"
             onClick={() => setActiveSettingModal(null)}
@@ -1488,7 +1609,7 @@ export function TemplateBuilderPage() {
           />
           <form
             onSubmit={handleSaveApprovement}
-            className="relative z-10 bg-white rounded-2xl shadow-xl max-w-sm w-full p-6 border border-slate-200 space-y-4"
+            className="relative z-10 bg-white rounded-t-[20px] sm:rounded-2xl shadow-xl max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel"
           >
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-base font-bold text-slate-900">Review &amp; Approval</h2>
@@ -1577,7 +1698,7 @@ export function TemplateBuilderPage() {
       )}
 
       {activeSettingModal === 'target' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
           <div
             className="fixed inset-0"
             onClick={() => setActiveSettingModal(null)}
@@ -1585,7 +1706,7 @@ export function TemplateBuilderPage() {
           />
           <form
             onSubmit={handleSaveTargetConfig}
-            className="relative z-10 bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200 space-y-4"
+            className="relative z-10 bg-white rounded-t-[20px] sm:rounded-2xl shadow-xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel"
           >
             <div className="flex items-center justify-between gap-3">
               <h2 className="text-base font-bold text-slate-900">Submission Target</h2>

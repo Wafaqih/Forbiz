@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -7,16 +7,39 @@ import {
   Clock,
   Copy,
   CreditCard,
+  Download,
+  Eye,
+  FileImage,
+  FileText,
   Loader2,
+  Lock,
+  Paperclip,
+  Plus,
   RefreshCw,
+  Share2,
+  Sparkles,
+  Trash2,
   XCircle,
 } from 'lucide-react';
+import { PaymentProofPreviewModal } from '@/src/features/finance/PaymentProofPreviewModal';
+import {
+  PAYMENT_PROOF_ACCEPT_ATTR,
+  deletePaymentProof,
+  fetchPaymentProofFileBlob,
+  formatProofFileSize,
+  updatePaymentProof,
+  uploadPaymentProof,
+  validateProofFileClient,
+} from '@/src/services/paymentProofService';
 import { getPaymentInfo } from '@/src/services/teamService';
 import type {
+  PaymentProofRecord,
+  PaymentProofSourceType,
   RecapPaymentStatus,
   RecapPaymentStatusEntry,
 } from '@/src/types/recap';
 import { maskAccountHolder, type PaymentInfo } from '@/src/types/user';
+import { ApiError } from '@/src/utils/apiClient';
 import { useModalFocusTrap } from '@/src/utils/useModalFocusTrap';
 
 export const PAYMENT_STATUS_META: Record<
@@ -78,6 +101,23 @@ export function formatRupiah(amount: number): string {
   }).format(amount);
 }
 
+export interface PaymentProofRowContext {
+  sourceType: PaymentProofSourceType;
+  sourceId: string;
+  rowKey: string;
+  groupBy?: string;
+  rowLabel: string;
+  targetUid?: string | null;
+  proofs: PaymentProofRecord[];
+  allowUpload: boolean;
+  maxRowProofs: number | null;
+  maxUploadSizeMB: number;
+  maintenanceLocked?: boolean;
+  onProofsChanged: () => void;
+  onRequestUpgrade?: () => void;
+  onSuccessToast?: (message: string) => void;
+}
+
 export interface PaymentActionCellProps {
   userId: string | null;
   rowLabel: string;
@@ -86,6 +126,7 @@ export interface PaymentActionCellProps {
   emptyInfoHint?: string;
   disabled?: boolean;
   onUpdateStatus: (status: RecapPaymentStatus, note?: string) => void;
+  proofContext?: PaymentProofRowContext;
 }
 
 export function PaymentActionCell({
@@ -96,6 +137,7 @@ export function PaymentActionCell({
   emptyInfoHint,
   disabled = false,
   onUpdateStatus,
+  proofContext,
 }: PaymentActionCellProps) {
   const [paymentInfo, setPaymentInfo] = useState<PaymentInfo | null | undefined>(
     undefined,
@@ -106,13 +148,36 @@ export function PaymentActionCell({
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const [noteInput, setNoteInput] = useState('');
+
+  // Row-level proof states
+  const [proofCaption, setProofCaption] = useState('');
+  const [proofShared, setProofShared] = useState(true);
+  const [proofUploading, setProofUploading] = useState(false);
+  const [proofError, setProofError] = useState<string | null>(null);
+  const [togglingProofId, setTogglingProofId] = useState<string | null>(null);
+  const [deletingProofId, setDeletingProofId] = useState<string | null>(null);
+  const [confirmDeleteProofId, setConfirmDeleteProofId] = useState<string | null>(
+    null,
+  );
+  const [downloadingProofId, setDownloadingProofId] = useState<string | null>(
+    null,
+  );
+  const [previewProof, setPreviewProof] = useState<PaymentProofRecord | null>(
+    null,
+  );
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const modalRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
 
-  useModalFocusTrap(showModal, modalRef, () => setShowModal(false));
+  useModalFocusTrap(showModal && !previewProof, modalRef, () =>
+    setShowModal(false),
+  );
 
   const currentStatus: RecapPaymentStatus = statusEntry?.status ?? 'unpaid';
   const meta = PAYMENT_STATUS_META[currentStatus];
+  const rowProofs = proofContext?.proofs ?? [];
+  const rowProofCount = rowProofs.length;
 
   const loadPaymentInfo = async (forceRefresh = false) => {
     if (!userId) return;
@@ -132,6 +197,8 @@ export function PaymentActionCell({
   const handleOpenModal = async () => {
     if (disabled) return;
     setNoteInput(statusEntry?.note ?? '');
+    setProofError(null);
+    setConfirmDeleteProofId(null);
     if (!userId || (paymentInfo !== undefined && !fetchError)) {
       setShowModal(true);
       return;
@@ -158,9 +225,156 @@ export function PaymentActionCell({
     setShowModal(false);
   };
 
-  const buttonTitle = statusEntry?.note
-    ? `${meta.label} (${statusEntry.note})`
-    : meta.label;
+  const handleRowProofUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (!proofContext || files.length === 0 || proofContext.maintenanceLocked) {
+      return;
+    }
+
+    if (!proofContext.allowUpload) {
+      setShowModal(false);
+      proofContext.onRequestUpgrade?.();
+      return;
+    }
+
+    setProofError(null);
+    if (
+      proofContext.maxRowProofs !== null &&
+      rowProofs.length + files.length > proofContext.maxRowProofs
+    ) {
+      const remaining = Math.max(0, proofContext.maxRowProofs - rowProofs.length);
+      setProofError(
+        remaining === 0
+          ? `Batas ${proofContext.maxRowProofs} bukti per individu/baris sudah tercapai.`
+          : `Anda hanya dapat menambahkan ${remaining} bukti lagi pada baris ini.`,
+      );
+      return;
+    }
+
+    for (const file of files) {
+      const err = validateProofFileClient(file, proofContext.maxUploadSizeMB);
+      if (err) {
+        setProofError(`${file.name}: ${err}`);
+        return;
+      }
+    }
+
+    setProofUploading(true);
+    let uploaded = 0;
+    try {
+      for (const file of files) {
+        await uploadPaymentProof({
+          file,
+          sourceType: proofContext.sourceType,
+          sourceId: proofContext.sourceId,
+          scope: 'row',
+          rowKey: proofContext.rowKey,
+          groupBy: proofContext.groupBy,
+          rowLabel: proofContext.rowLabel,
+          targetUid: proofContext.targetUid,
+          sharedWithRecipient: proofShared,
+          caption: proofCaption.trim(),
+        });
+        uploaded += 1;
+      }
+      setProofCaption('');
+      proofContext.onProofsChanged();
+      proofContext.onSuccessToast?.(
+        uploaded > 1
+          ? `${uploaded} bukti pembayaran dilampirkan.`
+          : 'Bukti pembayaran berhasil dilampirkan.',
+      );
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'PAYMENT_PROOF_LOCKED') {
+        setShowModal(false);
+        proofContext.onRequestUpgrade?.();
+        return;
+      }
+      setProofError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal mengunggah bukti pembayaran.',
+      );
+      if (uploaded > 0) {
+        proofContext.onProofsChanged();
+      }
+    } finally {
+      setProofUploading(false);
+    }
+  };
+
+  const handleToggleRowProofShare = async (proof: PaymentProofRecord) => {
+    if (!proofContext || togglingProofId || proofContext.maintenanceLocked) return;
+    setProofError(null);
+    setTogglingProofId(proof.id);
+    try {
+      await updatePaymentProof(proof.id, {
+        sharedWithRecipient: !proof.sharedWithRecipient,
+      });
+      proofContext.onProofsChanged();
+    } catch (error) {
+      setProofError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal mengubah visibilitas bukti.',
+      );
+    } finally {
+      setTogglingProofId(null);
+    }
+  };
+
+  const handleDeleteRowProof = async (proofId: string) => {
+    if (!proofContext || deletingProofId || proofContext.maintenanceLocked) return;
+    setProofError(null);
+    setDeletingProofId(proofId);
+    try {
+      await deletePaymentProof(proofId);
+      setConfirmDeleteProofId(null);
+      proofContext.onProofsChanged();
+      proofContext.onSuccessToast?.('Bukti pembayaran dihapus.');
+    } catch (error) {
+      setProofError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal menghapus bukti pembayaran.',
+      );
+    } finally {
+      setDeletingProofId(null);
+    }
+  };
+
+  const handleDownloadRowProof = async (proof: PaymentProofRecord) => {
+    if (downloadingProofId) return;
+    setProofError(null);
+    setDownloadingProofId(proof.id);
+    try {
+      const { objectUrl } = await fetchPaymentProofFileBlob(proof.id);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = proof.fileName;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+    } catch (error) {
+      setProofError(
+        error instanceof Error ? error.message : 'Gagal mengunduh file bukti.',
+      );
+    } finally {
+      setDownloadingProofId(null);
+    }
+  };
+
+  const buttonTitleParts = [meta.label];
+  if (statusEntry?.note) buttonTitleParts.push(`(${statusEntry.note})`);
+  if (rowProofCount > 0) buttonTitleParts.push(`· ${rowProofCount} bukti`);
+  const buttonTitle = buttonTitleParts.join(' ');
+
+  const rowLimitReached =
+    Boolean(proofContext) &&
+    proofContext!.maxRowProofs !== null &&
+    rowProofCount >= proofContext!.maxRowProofs;
 
   return (
     <>
@@ -172,13 +386,21 @@ export function PaymentActionCell({
           void handleOpenModal();
         }}
         title={buttonTitle}
-        aria-label={`Pembayaran ${rowLabel}: ${meta.label}`}
-        className={`inline-flex items-center justify-center min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 rounded-full transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${meta.buttonClass}`}
+        aria-label={`Pembayaran ${rowLabel}: ${meta.label}${rowProofCount > 0 ? `, ${rowProofCount} bukti` : ''}`}
+        className={`inline-flex items-center justify-center gap-1 min-w-11 min-h-11 sm:min-w-9 sm:min-h-9 ${
+          rowProofCount > 0 ? 'px-2' : ''
+        } rounded-full transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${meta.buttonClass}`}
       >
         {loading ? (
           <Loader2 className="w-4 h-4 animate-spin" />
         ) : (
           renderPaymentStatusIcon(currentStatus)
+        )}
+        {rowProofCount > 0 && (
+          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold rounded-full bg-brand-50 text-brand-700 border border-brand-200 tabular-nums">
+            <Paperclip className="w-2.5 h-2.5" />
+            {rowProofCount}
+          </span>
         )}
       </button>
 
@@ -195,7 +417,9 @@ export function PaymentActionCell({
             aria-modal="true"
             aria-labelledby={titleId}
             tabIndex={-1}
-            className="relative z-10 bg-white rounded-3xl shadow-xl max-w-sm w-full p-6 border border-slate-200/80 space-y-4 outline-none fb-modal-panel"
+            className={`relative z-10 bg-white rounded-3xl shadow-xl ${
+              proofContext ? 'max-w-md' : 'max-w-sm'
+            } w-full max-h-[90vh] overflow-y-auto p-6 border border-slate-200/80 space-y-4 outline-none fb-modal-panel`}
           >
             <div className="flex items-start gap-3">
               <span className="w-10 h-10 rounded-2xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
@@ -383,6 +607,256 @@ export function PaymentActionCell({
               </div>
             </div>
 
+            {proofContext && (
+              <div className="pt-3 border-t border-slate-100 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Paperclip className="w-3.5 h-3.5 text-brand-600" />
+                    <span className="text-xs font-semibold text-slate-900">
+                      Bukti Pembayaran (Opsional)
+                    </span>
+                  </div>
+                  {proofContext.allowUpload && (
+                    <span className="text-[11px] font-medium text-slate-500 tabular-nums">
+                      {proofContext.maxRowProofs === null
+                        ? `${rowProofCount} file`
+                        : `${rowProofCount}/${proofContext.maxRowProofs} file`}
+                    </span>
+                  )}
+                </div>
+
+                {!proofContext.allowUpload ? (
+                  <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2.5">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0 mt-0.5" />
+                      <p className="text-[11px] text-slate-600 leading-relaxed">
+                        Tersedia mulai paket Plus untuk melampirkan bukti per individu/baris.
+                      </p>
+                    </div>
+                    {proofContext.onRequestUpgrade && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowModal(false);
+                          proofContext.onRequestUpgrade?.();
+                        }}
+                        className="inline-flex items-center gap-1 min-h-8 px-3 py-1 text-[11px] font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-full shrink-0 cursor-pointer"
+                      >
+                        <Sparkles className="w-3 h-3" />
+                        <span>Plus</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-3 rounded-2xl bg-slate-50/90 border border-slate-200/80 space-y-2.5">
+                    <input
+                      type="text"
+                      maxLength={200}
+                      disabled={proofUploading || proofContext.maintenanceLocked || rowLimitReached}
+                      value={proofCaption}
+                      onChange={(e) => setProofCaption(e.target.value)}
+                      placeholder="Keterangan bukti (opsional)"
+                      aria-label="Keterangan bukti pembayaran"
+                      className="w-full min-h-9 px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:opacity-60"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={proofShared}
+                          disabled={proofUploading || rowLimitReached}
+                          onChange={(e) => setProofShared(e.target.checked)}
+                          className="rounded border-slate-300 text-brand-600 focus:ring-brand-500 cursor-pointer"
+                        />
+                        <span>Bagikan ke penerima</span>
+                      </label>
+                      <div>
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          multiple
+                          accept={PAYMENT_PROOF_ACCEPT_ATTR}
+                          className="hidden"
+                          onChange={(e) => void handleRowProofUpload(e)}
+                        />
+                        <button
+                          type="button"
+                          disabled={
+                            proofUploading ||
+                            proofContext.maintenanceLocked ||
+                            rowLimitReached
+                          }
+                          onClick={() => fileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1 min-h-9 px-3 py-1.5 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 disabled:opacity-50 rounded-full cursor-pointer"
+                        >
+                          {proofUploading ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Plus className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {proofUploading
+                              ? 'Mengunggah...'
+                              : rowLimitReached
+                                ? 'Batas Tercapai'
+                                : 'Lampirkan Bukti'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {proofError && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-[11px] text-red-700"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{proofError}</span>
+                  </div>
+                )}
+
+                {rowProofs.length > 0 && (
+                  <ul className="space-y-2">
+                    {rowProofs.map((proof) => {
+                      const isPdf = proof.contentType === 'application/pdf';
+                      const isConfirming = confirmDeleteProofId === proof.id;
+                      return (
+                        <li
+                          key={proof.id}
+                          className="p-2.5 rounded-2xl border border-slate-200 bg-white space-y-2"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-start gap-2 min-w-0">
+                              <span className="w-7 h-7 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+                                {isPdf ? (
+                                  <FileText className="w-3.5 h-3.5" />
+                                ) : (
+                                  <FileImage className="w-3.5 h-3.5" />
+                                )}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-slate-900 truncate">
+                                  {proof.fileName}
+                                </p>
+                                <p className="text-[11px] text-slate-500 tabular-nums">
+                                  {formatProofFileSize(proof.fileSize)}
+                                  {proof.caption ? ` · ${proof.caption}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          {isConfirming ? (
+                            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-[11px]">
+                              <span className="text-red-700 font-medium">
+                                Hapus bukti?
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={deletingProofId === proof.id}
+                                  onClick={() => setConfirmDeleteProofId(null)}
+                                  className="px-2.5 py-1 text-slate-600 hover:bg-slate-100 rounded-full cursor-pointer"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    deletingProofId === proof.id ||
+                                    proofContext.maintenanceLocked
+                                  }
+                                  onClick={() =>
+                                    void handleDeleteRowProof(proof.id)
+                                  }
+                                  className="px-2.5 py-1 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full cursor-pointer disabled:opacity-50"
+                                >
+                                  {deletingProofId === proof.id ? '...' : 'Hapus'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                              <button
+                                type="button"
+                                disabled={
+                                  togglingProofId === proof.id ||
+                                  proofContext.maintenanceLocked
+                                }
+                                onClick={() =>
+                                  void handleToggleRowProofShare(proof)
+                                }
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold rounded-full border cursor-pointer disabled:opacity-50 ${
+                                  proof.sharedWithRecipient
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                    : 'bg-slate-100 border-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {togglingProofId === proof.id ? (
+                                  <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                                ) : proof.sharedWithRecipient ? (
+                                  <Share2 className="w-2.5 h-2.5" />
+                                ) : (
+                                  <Lock className="w-2.5 h-2.5" />
+                                )}
+                                <span>
+                                  {proof.sharedWithRecipient
+                                    ? 'Dibagikan'
+                                    : 'Privat'}
+                                </span>
+                              </button>
+
+                              <div className="flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewProof(proof)}
+                                  aria-label={`Lihat ${proof.fileName}`}
+                                  title="Lihat"
+                                  className="inline-flex items-center justify-center min-w-8 min-h-8 text-slate-500 hover:text-brand-700 hover:bg-brand-50 rounded-full cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={downloadingProofId === proof.id}
+                                  onClick={() =>
+                                    void handleDownloadRowProof(proof)
+                                  }
+                                  aria-label={`Unduh ${proof.fileName}`}
+                                  title="Unduh"
+                                  className="inline-flex items-center justify-center min-w-8 min-h-8 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-full cursor-pointer disabled:opacity-50"
+                                >
+                                  {downloadingProofId === proof.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Download className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={proofContext.maintenanceLocked}
+                                  onClick={() =>
+                                    setConfirmDeleteProofId(proof.id)
+                                  }
+                                  aria-label={`Hapus ${proof.fileName}`}
+                                  title="Hapus"
+                                  className="inline-flex items-center justify-center min-w-8 min-h-8 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-full cursor-pointer disabled:opacity-50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
             <div className="pt-1 flex justify-end">
               <button
                 type="button"
@@ -395,6 +869,11 @@ export function PaymentActionCell({
           </div>
         </div>
       )}
+
+      <PaymentProofPreviewModal
+        proof={previewProof}
+        onClose={() => setPreviewProof(null)}
+      />
     </>
   );
 }

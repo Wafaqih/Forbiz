@@ -36,7 +36,8 @@ export function SubmittedFormsPage() {
   const showStatusColumn = submissions.some(
     (item) =>
       Boolean(item.approvementEnabled) ||
-      (Boolean(item.approvalStatus) && item.approvalStatus !== 'pending'),
+      (Boolean(item.approvalStatus) && item.approvalStatus !== 'pending') ||
+      Boolean(item.stageStates && Object.keys(item.stageStates).length > 0),
   );
 
   const summaryStats = useMemo(() => {
@@ -47,9 +48,13 @@ export function SubmittedFormsPage() {
 
     for (const item of submissions) {
       if (item.formId) uniqueForms.add(item.formId);
+      const hasStageStates = Boolean(
+        item.stageStates && Object.keys(item.stageStates).length > 0,
+      );
       const hasApprovement =
         Boolean(item.approvementEnabled) ||
-        (Boolean(item.approvalStatus) && item.approvalStatus !== 'pending');
+        (Boolean(item.approvalStatus) && item.approvalStatus !== 'pending') ||
+        hasStageStates;
       if (hasApprovement) {
         const normalized = normalizeApprovalStatus(item.approvalStatus);
         if (normalized === 'approved') approvedCount += 1;
@@ -65,6 +70,25 @@ export function SubmittedFormsPage() {
       pendingCount,
     };
   }, [submissions]);
+
+  const getItemStageMeta = (item: SubmissionSummary) => {
+    const stageList = Object.values(item.stageStates ?? {}).sort(
+      (a, b) => a.stageIndex - b.stageIndex,
+    );
+    const hasStages = stageList.length > 1 || (stageList.length === 1 && item.stageStates !== undefined);
+    const approvedStages = stageList.filter(
+      (st) => st.approvalStatus === 'approved' || (!st.approvementEnabled && st.approvalStatus === 'pending'),
+    ).length;
+    const revisionStage = stageList.find((st) => st.approvalStatus === 'revision') ?? null;
+    const rejectedStage = stageList.find((st) => st.approvalStatus === 'rejected') ?? null;
+    return {
+      stageList,
+      hasStages,
+      approvedStages,
+      revisionStage,
+      rejectedStage,
+    };
+  };
 
   return (
     <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
@@ -197,13 +221,19 @@ export function SubmittedFormsPage() {
               {/* Mobile Cards View (< md) */}
               <div className="md:hidden divide-y divide-slate-100">
                 {submissions.map((item) => {
+                  const stageMeta = getItemStageMeta(item);
                   const hasApprovement =
                     Boolean(item.approvementEnabled) ||
                     (Boolean(item.approvalStatus) &&
-                      item.approvalStatus !== 'pending');
+                      item.approvalStatus !== 'pending') ||
+                    stageMeta.hasStages;
                   const status = normalizeApprovalStatus(item.approvalStatus);
                   const statusMeta = APPROVAL_STATUS_META[status];
-                  const isRevision = status === 'revision';
+                  const isRevision = status === 'revision' || Boolean(stageMeta.revisionStage);
+                  const reviseHref = stageMeta.revisionStage
+                    ? `/f/${item.formId}?stage=${encodeURIComponent(stageMeta.revisionStage.stageId)}&revise=${item.id}`
+                    : `/f/${item.formId}?revise=${item.id}`;
+                  const canContinueStages = stageMeta.hasStages && !stageMeta.rejectedStage;
 
                   return (
                     <div key={item.id} className="p-4 space-y-3">
@@ -216,6 +246,17 @@ export function SubmittedFormsPage() {
                             {item.formOwnerName} ·{' '}
                             {formatIndonesianDateTime(item.submittedAt)}
                           </p>
+                          {stageMeta.hasStages && (
+                            <p className="text-xs text-slate-600 mt-1 tabular-nums">
+                              {stageMeta.stageList.length} halaman dikirim
+                              {stageMeta.approvedStages > 0
+                                ? ` · ${stageMeta.approvedStages} disetujui`
+                                : ''}
+                              {stageMeta.revisionStage
+                                ? ` · Revisi: ${stageMeta.revisionStage.stageTitle}`
+                                : ''}
+                            </p>
+                          )}
                         </div>
                         {showStatusColumn && hasApprovement && (
                           <span
@@ -226,24 +267,34 @@ export function SubmittedFormsPage() {
                         )}
                       </div>
 
-                      <div className="flex items-center justify-end">
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         {isRevision ? (
                           <Link
-                            to={`/f/${item.formId}?revise=${item.id}`}
+                            to={reviseHref}
                             className="inline-flex items-center gap-1.5 min-h-10 px-4 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-full transition-colors"
                           >
                             <Pencil className="w-3.5 h-3.5" />
-                            <span>Edit Revisi</span>
+                            <span>
+                              {stageMeta.revisionStage
+                                ? `Revisi ${stageMeta.revisionStage.stageTitle}`
+                                : 'Edit Revisi'}
+                            </span>
                           </Link>
-                        ) : (
+                        ) : canContinueStages ? (
                           <Link
-                            to={`/submitted/${item.id}`}
-                            className="inline-flex items-center gap-1.5 min-h-10 px-4 py-1.5 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-100 hover:bg-brand-100 rounded-full transition-colors"
+                            to={`/f/${item.formId}`}
+                            className="inline-flex items-center gap-1.5 min-h-10 px-4 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full transition-colors"
                           >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Lihat Jawaban</span>
+                            <span>Buka Halaman</span>
                           </Link>
-                        )}
+                        ) : null}
+                        <Link
+                          to={`/submitted/${item.id}`}
+                          className="inline-flex items-center gap-1.5 min-h-10 px-4 py-1.5 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-100 hover:bg-brand-100 rounded-full transition-colors"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Lihat Jawaban</span>
+                        </Link>
                       </div>
                     </div>
                   );
@@ -264,21 +315,40 @@ export function SubmittedFormsPage() {
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
                     {submissions.map((item) => {
+                      const stageMeta = getItemStageMeta(item);
                       const hasApprovement =
                         Boolean(item.approvementEnabled) ||
                         (Boolean(item.approvalStatus) &&
-                          item.approvalStatus !== 'pending');
+                          item.approvalStatus !== 'pending') ||
+                        stageMeta.hasStages;
                       const status = normalizeApprovalStatus(item.approvalStatus);
                       const statusMeta = APPROVAL_STATUS_META[status];
-                      const isRevision = status === 'revision';
+                      const isRevision = status === 'revision' || Boolean(stageMeta.revisionStage);
+                      const reviseHref = stageMeta.revisionStage
+                        ? `/f/${item.formId}?stage=${encodeURIComponent(stageMeta.revisionStage.stageId)}&revise=${item.id}`
+                        : `/f/${item.formId}?revise=${item.id}`;
+                      const canContinueStages = stageMeta.hasStages && !stageMeta.rejectedStage;
 
                       return (
                         <tr
                           key={item.id}
                           className="hover:bg-slate-50/70 transition-colors"
                         >
-                          <td className="py-3.5 px-5 font-medium text-slate-900">
-                            {item.formTitle}
+                          <td className="py-3.5 px-5">
+                            <p className="font-medium text-slate-900">
+                              {item.formTitle}
+                            </p>
+                            {stageMeta.hasStages && (
+                              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                                {stageMeta.stageList.length} halaman dikirim
+                                {stageMeta.approvedStages > 0
+                                  ? ` · ${stageMeta.approvedStages} disetujui`
+                                  : ''}
+                                {stageMeta.revisionStage
+                                  ? ` · Revisi: ${stageMeta.revisionStage.stageTitle}`
+                                  : ''}
+                              </p>
+                            )}
                           </td>
                           <td className="py-3.5 px-4 text-slate-600">
                             {item.formOwnerName}
@@ -300,15 +370,23 @@ export function SubmittedFormsPage() {
                             {formatIndonesianDateTime(item.submittedAt)}
                           </td>
                           <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                            {isRevision ? (
-                              <Link
-                                to={`/f/${item.formId}?revise=${item.id}`}
-                                className="inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-full transition-colors"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                                <span>Edit Revisi</span>
-                              </Link>
-                            ) : (
+                            <div className="inline-flex items-center justify-end gap-2">
+                              {isRevision ? (
+                                <Link
+                                  to={reviseHref}
+                                  className="inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-full transition-colors"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                  <span>Edit Revisi</span>
+                                </Link>
+                              ) : canContinueStages ? (
+                                <Link
+                                  to={`/f/${item.formId}`}
+                                  className="inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full transition-colors"
+                                >
+                                  <span>Buka Halaman</span>
+                                </Link>
+                              ) : null}
                               <Link
                                 to={`/submitted/${item.id}`}
                                 className="inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-semibold text-brand-700 bg-brand-50 border border-brand-100 hover:bg-brand-100 rounded-full transition-colors"
@@ -316,7 +394,7 @@ export function SubmittedFormsPage() {
                                 <Eye className="w-3.5 h-3.5" />
                                 <span>Lihat Jawaban</span>
                               </Link>
-                            )}
+                            </div>
                           </td>
                         </tr>
                       );

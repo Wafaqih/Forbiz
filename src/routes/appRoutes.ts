@@ -81,6 +81,7 @@ import {
   getSubmissionSensitiveFileForOwnerDb,
   getUserFormSubmissionCountDb,
   getUserRevisionSubmissionForFormDb,
+  getUserStageProgressForFormDb,
   listFormQuestionsDb,
   listFormSubmissionsDb,
   listSensitiveFileAccessLogsDb,
@@ -90,7 +91,6 @@ import {
   publishFormDb,
   recordSensitiveFileAccessLogDb,
   reorderFormQuestionsDb,
-  resetFormSensitiveVaultPasswordDb,
   resubmitRevisionDb,
   saveFormQuestionDb,
   setBatchGroupArchivedDb,
@@ -114,6 +114,12 @@ import {
   listFormDistributionsDb,
   deleteFormDistributionDb,
 } from '../db/formsAndSubmissions.ts';
+import {
+  confirmAccountPasswordResetOtpDb,
+  confirmVaultPasswordResetOtpDb,
+  requestAccountPasswordResetOtpDb,
+  requestVaultPasswordResetOtpDb,
+} from '../db/passwordReset.ts';
 import {
   addTakeItemsDb,
   authorizeRealtimeTopicsDb,
@@ -164,6 +170,9 @@ import {
   updateSharedSubmissionApprovalDb,
   updateTakeItemLabelDb,
   updateTakeItemListDb,
+  updateTakeItemConfigDb,
+  claimMultiTakeItemDb,
+  releaseMultiTakeItemDb,
 } from '../db/takeItemsAndRecaps.ts';
 import {
   createPersonalPaymentDb,
@@ -173,6 +182,13 @@ import {
   updatePersonalPaymentDb,
   updatePersonalPaymentRecipientsDb,
 } from '../db/personalPayments.ts';
+import {
+  deletePaymentProofDb,
+  getPaymentProofFileForViewerDb,
+  listPaymentProofsForSourceDb,
+  listSharedPaymentProofsForUserDb,
+  updatePaymentProofDb,
+} from '../db/paymentProofs.ts';
 import {
   listUserNotificationsDb,
   markAllNotificationsReadDb,
@@ -349,6 +365,52 @@ export function createAppRoutes(): Router {
     clearSessionCookie(res, req);
     res.json({ ok: true });
   });
+
+  router.post(
+    '/auth/forgot-password/request',
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const requestIp =
+          req.ip ||
+          req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() ||
+          '';
+        const result = await requestAccountPasswordResetOtpDb({
+          email: String(req.body?.email ?? ''),
+          requestIp,
+        });
+        res.json(result);
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mengirim kode OTP pemulihan akun.');
+      }
+    },
+  );
+
+  router.post(
+    '/auth/forgot-password/confirm',
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const requestIp =
+          req.ip ||
+          req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() ||
+          '';
+        const result = await confirmAccountPasswordResetOtpDb({
+          email: String(req.body?.email ?? ''),
+          otp: String(req.body?.otp ?? ''),
+          newPassword: String(req.body?.newPassword ?? ''),
+          requestIp,
+        });
+        const sessionToken = setSessionCookie(
+          res,
+          req,
+          result.profile.uid,
+          result.tokenVersion,
+        );
+        res.json({ ok: true, profile: result.profile, sessionToken });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mereset password akun.');
+      }
+    },
+  );
 
   // ==========================================================================
   // Users
@@ -1125,6 +1187,7 @@ export function createAppRoutes(): Router {
         req.user!.uid,
         String(req.body?.ownerName ?? req.user!.name ?? 'Pengguna'),
         limit,
+        req.user!.email ?? '',
       );
       broadcastTopics(
         `forms:mine:${req.user!.uid}`,
@@ -1215,6 +1278,7 @@ export function createAppRoutes(): Router {
           req.user!.uid,
           responseLimit,
           perUserResponseLimit,
+          req.user!.email ?? '',
         );
         broadcastTopics(`form:${formId}`, `forms:mine:${req.user!.uid}`);
         res.json({ ok: true });
@@ -1381,7 +1445,11 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const formId = String(req.params.formId || '');
-        const batchGroupId = await publishFormDb(formId, req.user!.uid);
+        const batchGroupId = await publishFormDb(
+          formId,
+          req.user!.uid,
+          req.user!.email ?? '',
+        );
         const topics = [
           `form:${formId}`,
           `forms:mine:${req.user!.uid}`,
@@ -1509,6 +1577,29 @@ export function createAppRoutes(): Router {
   );
 
   router.post(
+    '/forms/:formId/sensitive-vault/reset/request-otp',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const requestIp =
+          req.ip ||
+          req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() ||
+          '';
+        const result = await requestVaultPasswordResetOtpDb({
+          formId,
+          ownerId: req.user!.uid,
+          callerEmail: req.user!.email ?? '',
+          requestIp,
+        });
+        res.json(result);
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mengirim kode OTP reset brankas.');
+      }
+    },
+  );
+
+  router.post(
     '/forms/:formId/sensitive-vault/reset',
     requireAuth,
     async (req: AuthRequest, res: Response) => {
@@ -1517,14 +1608,15 @@ export function createAppRoutes(): Router {
         const ipAddress =
           req.ip || req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() || '';
         const userAgent = req.headers['user-agent']?.toString() || '';
-        const result = await resetFormSensitiveVaultPasswordDb(
+        const result = await confirmVaultPasswordResetOtpDb({
           formId,
-          req.user!.uid,
-          String(req.body?.newPassword ?? ''),
-          String(req.body?.confirmEmail ?? ''),
-          req.user!.email ?? '',
-          { ipAddress, userAgent },
-        );
+          ownerId: req.user!.uid,
+          otp: String(req.body?.otp ?? ''),
+          newPassword: String(req.body?.newPassword ?? ''),
+          callerEmail: req.user!.email ?? '',
+          ipAddress,
+          userAgent,
+        });
         clearUnlockRateLimit(req.user!.uid, formId);
         const topics = [`form:${formId}`, `forms:mine:${req.user!.uid}`];
         if (result.batchGroupId) {
@@ -1706,7 +1798,7 @@ export function createAppRoutes(): Router {
           sourceFormId,
           req.user!.uid,
           String(req.body?.ownerName ?? req.user!.name ?? 'Pengguna'),
-          Number(req.body?.maxBatchesPerGroup) || undefined,
+          req.user!.email ?? '',
         );
         broadcastTopics(
           `batch-group:${result.groupId}`,
@@ -1877,6 +1969,7 @@ export function createAppRoutes(): Router {
           req.user!.uid,
           String(req.body?.ownerName ?? req.user!.name ?? 'Pengguna'),
           limit,
+          req.user!.email ?? '',
         );
         broadcastTopics(
           `forms:mine:${req.user!.uid}`,
@@ -1973,6 +2066,7 @@ export function createAppRoutes(): Router {
           req.body?.type,
           Number(req.body?.order) || 0,
           Number(req.body?.uploadMaxSizeMB) || 5,
+          req.user!.email ?? '',
         );
         broadcastTopics(`form:${formId}:questions`);
         res.json({ id });
@@ -2011,6 +2105,7 @@ export function createAppRoutes(): Router {
           req.user!.uid,
           String(req.params.questionId || ''),
           req.body ?? {},
+          req.user!.email ?? '',
         );
         broadcastTopics(`form:${formId}:questions`);
         res.json({ ok: true });
@@ -2031,6 +2126,7 @@ export function createAppRoutes(): Router {
           req.user!.uid,
           req.body?.source ?? {},
           Number(req.body?.newOrder) || 0,
+          req.user!.email ?? '',
         );
         broadcastTopics(`form:${formId}:questions`);
         res.json({ id });
@@ -2119,6 +2215,7 @@ export function createAppRoutes(): Router {
         userName: String(req.body?.userName ?? req.user!.name ?? 'Pengguna'),
         answers: req.body?.answers,
         questionSnapshots: req.body?.questionSnapshots,
+        stageId: req.body?.stageId,
       });
       broadcastTopics(
         `submissions:form:${result.formId}`,
@@ -2187,6 +2284,22 @@ export function createAppRoutes(): Router {
   );
 
   router.get(
+    '/forms/:formId/my-stage-progress',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const progress = await getUserStageProgressForFormDb(
+          String(req.params.formId || ''),
+          req.user!.uid,
+        );
+        res.json(progress);
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memeriksa progres pengisian halaman.');
+      }
+    },
+  );
+
+  router.get(
     '/forms/:formId/my-submission-count',
     requireAuth,
     async (req: AuthRequest, res: Response) => {
@@ -2213,6 +2326,7 @@ export function createAppRoutes(): Router {
           userName: String(req.body?.userName ?? req.user!.name ?? 'Pengguna'),
           answers: req.body?.answers,
           questionSnapshots: req.body?.questionSnapshots,
+          stageId: req.body?.stageId,
         });
         broadcastTopics(
           `submissions:form:${result.formId}`,
@@ -2240,6 +2354,7 @@ export function createAppRoutes(): Router {
           submissionId: String(req.params.submissionId || ''),
           decision: req.body?.decision,
           note: req.body?.note,
+          stageId: req.body?.stageId,
           actorRole: 'owner',
           actorUid: req.user!.uid,
           actorName: req.user!.name,
@@ -2260,6 +2375,7 @@ export function createAppRoutes(): Router {
                 `my-submission-target:${result.formId}:${result.respondentUid}`,
               ]
             : []),
+          ...(result.releasedListIds ?? []).map((listId) => `take-item:${listId}:items`),
         );
         res.json({ submission: result.submission });
       } catch (error) {
@@ -2467,6 +2583,8 @@ export function createAppRoutes(): Router {
         typeof req.body?.initialTitle === 'string'
           ? req.body.initialTitle
           : undefined,
+        req.user!.email ?? '',
+        req.body?.listMode,
       );
       broadcastTopics(`take-items:mine:${req.user!.uid}`);
       res.json({ id });
@@ -2545,6 +2663,8 @@ export function createAppRoutes(): Router {
           req.user!.uid,
           labels,
           Number(req.body?.startOrder) || 0,
+          req.user!.email ?? '',
+          Boolean(req.body?.isImport),
         );
         broadcastTopics(`take-item:${listId}:items`);
         res.json({ ok: true });
@@ -2706,6 +2826,70 @@ export function createAppRoutes(): Router {
     },
   );
 
+  router.put(
+    '/take-items/:listId/items/:itemId/config',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const listId = String(req.params.listId || '');
+        await updateTakeItemConfigDb(
+          listId,
+          req.user!.uid,
+          String(req.params.itemId || ''),
+          req.body ?? {},
+        );
+        broadcastTopics(`take-item:${listId}:items`);
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui konfigurasi item.');
+      }
+    },
+  );
+
+  router.post(
+    '/take-items/:listId/items/:itemId/claim-multi',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const listId = String(req.params.listId || '');
+        const rawQty = Number(req.body?.quantity);
+        const quantity = Number.isFinite(rawQty)
+          ? Math.max(0, Math.floor(rawQty))
+          : 1;
+        await claimMultiTakeItemDb({
+          listId,
+          itemId: String(req.params.itemId || ''),
+          userId: req.user!.uid,
+          userName: String(req.body?.userName ?? req.user!.name ?? 'Pengguna'),
+          quantity,
+        });
+        broadcastTopics(`take-item:${listId}:items`);
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal mengambil item.');
+      }
+    },
+  );
+
+  router.post(
+    '/take-items/:listId/items/:itemId/release-multi',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const listId = String(req.params.listId || '');
+        await releaseMultiTakeItemDb({
+          listId,
+          itemId: String(req.params.itemId || ''),
+          userId: req.user!.uid,
+        });
+        broadcastTopics(`take-item:${listId}:items`);
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal melepas item.');
+      }
+    },
+  );
+
   // ==========================================================================
   // Live Sheet Shares (Owner Management + Public/Authenticated Viewer Endpoints)
   // ==========================================================================
@@ -2741,6 +2925,7 @@ export function createAppRoutes(): Router {
         const shareToken = await enableLiveSheetShareDb({
           formId,
           ownerId: req.user!.uid,
+          ownerEmail: req.user!.email ?? '',
           formTitle: String(req.body?.formTitle ?? 'Formulir Tanpa Judul'),
           target,
         });
@@ -2811,6 +2996,7 @@ export function createAppRoutes(): Router {
         const shareToken = await regenerateLiveSheetShareDb({
           formId,
           ownerId: req.user!.uid,
+          ownerEmail: req.user!.email ?? '',
           formTitle: String(req.body?.formTitle ?? 'Formulir Tanpa Judul'),
           target,
         });
@@ -2926,6 +3112,7 @@ export function createAppRoutes(): Router {
           submissionId: String(req.params.submissionId || ''),
           decision: req.body?.decision,
           note: req.body?.note,
+          stageId: req.body?.stageId,
           actorUid: viewer?.uid,
           actorName: viewer?.name,
         });
@@ -2945,6 +3132,7 @@ export function createAppRoutes(): Router {
                 `my-submission-target:${result.formId}:${result.respondentUid}`,
               ]
             : []),
+          ...(result.releasedListIds ?? []).map((listId) => `take-item:${listId}:items`),
         );
         res.json({ submission: result.submission });
       } catch (error) {
@@ -3030,6 +3218,7 @@ export function createAppRoutes(): Router {
     try {
       const id = await createRecapDb({
         ownerId: req.user!.uid,
+        ownerEmail: req.user!.email ?? '',
         ownerName:
           typeof req.body?.ownerName === 'string'
             ? req.body.ownerName
@@ -3465,6 +3654,115 @@ export function createAppRoutes(): Router {
         res.json({ ok: true });
       } catch (error) {
         handleRouteError(res, error, 'Gagal menghapus pembayaran personal.');
+      }
+    },
+  );
+
+  // ==========================================================================
+  // Payment Proofs (Bukti Pembayaran)
+  // ==========================================================================
+  router.get(
+    '/payment-proofs',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const result = await listPaymentProofsForSourceDb(
+          req.user!.uid,
+          req.query.sourceType,
+          req.query.sourceId,
+        );
+        res.json(result);
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat daftar bukti pembayaran.');
+      }
+    },
+  );
+
+  router.get(
+    '/payment-proofs/received',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const rawRole = typeof req.query.role === 'string' ? req.query.role : '';
+        const role =
+          rawRole === 'owner' || rawRole === 'partner' || rawRole === 'personal'
+            ? rawRole
+            : undefined;
+        const sourceId =
+          typeof req.query.sourceId === 'string' ? req.query.sourceId : undefined;
+        const ledgerId =
+          typeof req.query.ledgerId === 'string' ? req.query.ledgerId : undefined;
+
+        const proofs = await listSharedPaymentProofsForUserDb(req.user!.uid, {
+          role,
+          sourceId,
+          ledgerId,
+        });
+        res.json({ proofs });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memuat bukti pembayaran yang dibagikan.');
+      }
+    },
+  );
+
+  router.patch(
+    '/payment-proofs/:proofId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const proof = await updatePaymentProofDb(
+          String(req.params.proofId || ''),
+          req.user!.uid,
+          {
+            sharedWithRecipient: req.body?.sharedWithRecipient,
+            caption: req.body?.caption,
+          },
+        );
+        res.json({ proof });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui bukti pembayaran.');
+      }
+    },
+  );
+
+  router.delete(
+    '/payment-proofs/:proofId',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        await deletePaymentProofDb(
+          String(req.params.proofId || ''),
+          req.user!.uid,
+        );
+        res.json({ ok: true });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menghapus bukti pembayaran.');
+      }
+    },
+  );
+
+  router.get(
+    '/payment-proofs/:proofId/file',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const file = await getPaymentProofFileForViewerDb(
+          String(req.params.proofId || ''),
+          req.user!.uid,
+        );
+        const safeDispositionName = file.fileName
+          .replace(/[\r\n"\\]/g, '_')
+          .slice(0, 180);
+        res.setHeader('Content-Type', file.contentType);
+        res.setHeader(
+          'Content-Disposition',
+          `inline; filename="${safeDispositionName}"`,
+        );
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.send(file.buffer);
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal membuka file bukti pembayaran.');
       }
     },
   );

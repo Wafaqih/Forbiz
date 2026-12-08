@@ -17,8 +17,21 @@ import {
 } from 'lucide-react';
 import { LinkifiedText } from '@/src/components/LinkifiedText';
 import { ContentBlockDisplay } from '@/src/components/ContentBlockDisplay';
+import {
+  CopySnippetDisplay,
+  FileAttachmentDisplay,
+  ImageContentDisplay,
+  LinkCardDisplay,
+  VideoEmbedDisplay,
+} from '@/src/components/ContentComponentsDisplay';
 import { ReadOnlyTextDisplay } from '@/src/components/ReadOnlyTextDisplay';
+import {
+  PageStepNavigator,
+  type PageStepMeta,
+} from '@/src/components/PageBreakComponents';
+import { SectionGroupDisplay } from '@/src/components/SectionComponents';
 import { useAuth } from '@/src/features/auth/AuthContext';
+import { groupItemsByPage, groupItemsBySection } from '@/src/utils/sectionGrouping';
 import { subscribeForm } from '@/src/services/formBuilderService';
 import {
   isSensitiveFileAnswer,
@@ -32,6 +45,7 @@ import {
   getFormQuestionsForSubmission,
   getFormScheduleState,
   getMyRevisionSubmission,
+  getMyStageProgress,
   getSubmissionById,
   isFormQuotaFull,
   submitFormResponse,
@@ -41,6 +55,11 @@ import {
 } from '@/src/services/submissionService';
 import { formatApprovalActionLabel } from '@/src/utils/approvement';
 import { formatIndonesianDateTime } from '@/src/utils/date';
+import {
+  computeStageProgressSummary,
+  evaluateStageAccess,
+  extractFormStages,
+} from '@/src/utils/stageWorkflow';
 import {
   isTakeItemAvailableAt,
   isTakeItemTakenByUser,
@@ -65,19 +84,20 @@ import {
   normalizeWhatsAppNumber,
   parseNumericValue,
 } from '@/src/utils/formFieldUtils';
-import type {
-  ConsentAnswer,
-  FormQuestion,
-  FormSummary,
-  MetricsRowAnswer,
-  QuestionAnswerValue,
-  SubmissionRecord,
-  SubmissionTargetRecord,
-  SubmissionTargetStatus,
-  TakeItem,
-  TakeItemList,
-  UploadFileCategory,
-  UploadedFileAnswer,
+import {
+  isNonInputQuestionType,
+  type ConsentAnswer,
+  type FormQuestion,
+  type FormSummary,
+  type MetricsRowAnswer,
+  type QuestionAnswerValue,
+  type SubmissionRecord,
+  type SubmissionTargetRecord,
+  type SubmissionTargetStatus,
+  type TakeItem,
+  type TakeItemList,
+  type UploadFileCategory,
+  type UploadedFileAnswer,
 } from '@/src/types/form';
 import {
   SOCIAL_URL_MAX_LENGTH,
@@ -166,6 +186,8 @@ export function FormFillPage() {
     Record<string, UploadedFileAnswer[]>
   >({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [errorTriggerCount, setErrorTriggerCount] = useState(0);
+  const [currentPageIndex, setCurrentPageIndex] = useState(0);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
@@ -173,6 +195,17 @@ export function FormFillPage() {
   const [revisionTarget, setRevisionTarget] = useState<SubmissionRecord | null>(null);
   const [revisionChecking, setRevisionChecking] = useState(false);
   const hydratedRevisionIdRef = useRef<string | null>(null);
+  const requestedStageParam = searchParams.get('stage');
+  const [stageProgressSubmission, setStageProgressSubmission] =
+    useState<SubmissionRecord | null>(null);
+  const [rejectedStage1Submission, setRejectedStage1Submission] =
+    useState<SubmissionRecord | null>(null);
+  const [stageProgressLoaded, setStageProgressLoaded] = useState(false);
+  const [activeStageIndex, setActiveStageIndex] = useState(0);
+  const [reapplyingAfterReject, setReapplyingAfterReject] = useState(false);
+  const [submittedStageTitle, setSubmittedStageTitle] = useState<string | null>(null);
+  const initializedStageIndexRef = useRef<string | null>(null);
+  const hydratedStageSubmissionKeyRef = useRef<string | null>(null);
   const [mySocialAccounts, setMySocialAccounts] = useState<SocialAccount[]>([]);
   const [mySubmissionCount, setMySubmissionCount] = useState<number | null>(null);
   const [mySubmissionCountLoaded, setMySubmissionCountLoaded] = useState(false);
@@ -249,54 +282,6 @@ export function FormFillPage() {
       if (unsubForm) unsubForm();
     };
   }, [formId]);
-
-  useEffect(() => {
-    const listId = form?.status === 'Published' ? form.takeItemListId : null;
-    if (!listId) {
-      setTakeItemList(null);
-      setTakeItems([]);
-      return;
-    }
-
-    const unsubList = subscribeTakeItemList(
-      listId,
-      setTakeItemList,
-      undefined,
-      undefined,
-      true,
-    );
-    const unsubItems = subscribeTakeItems(
-      listId,
-      setTakeItems,
-      undefined,
-      undefined,
-      true,
-    );
-
-    return () => {
-      unsubList();
-      unsubItems();
-    };
-  }, [form?.status, form?.takeItemListId]);
-
-  useEffect(() => {
-    if (submittedId) return;
-    const hasTimed =
-      Boolean(form?.takeItemListId) &&
-      takeItems.some((item) => item.status === 'reserved' && item.takenUntil !== null);
-    const hasSchedule = Boolean(form?.submissionOpenAt || form?.submissionCloseAt);
-    if (!hasTimed && !hasSchedule) return;
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [
-    form?.takeItemListId,
-    form?.submissionOpenAt,
-    form?.submissionCloseAt,
-    submittedId,
-    takeItems,
-  ]);
 
   const profileUid = profile?.uid ?? null;
 
@@ -404,11 +389,96 @@ export function FormFillPage() {
     submittedId,
   ]);
 
-  useEffect(() => {
-    if (!revisionTarget || questions.length === 0) return;
-    if (hydratedRevisionIdRef.current === revisionTarget.id) return;
-    hydratedRevisionIdRef.current = revisionTarget.id;
+  const stages = extractFormStages(form, questions);
+  const isStagedForm = stages.length > 1;
+  const safeStageIndex = isStagedForm
+    ? Math.min(activeStageIndex, Math.max(0, stages.length - 1))
+    : 0;
+  const activeStage = stages[safeStageIndex] ?? stages[0];
+  const stageAccess = isStagedForm
+    ? evaluateStageAccess(stages, safeStageIndex, stageProgressSubmission?.stageStates, nowMs, {
+        allowEditAnswers: Boolean(form?.allowEditAnswers),
+      })
+    : null;
+  const activeStageState =
+    isStagedForm && activeStage
+      ? stageProgressSubmission?.stageStates?.[activeStage.stageId] ?? null
+      : null;
+  const stageProgressSummary = isStagedForm
+    ? computeStageProgressSummary(stages, stageProgressSubmission?.stageStates, nowMs, {
+        allowEditAnswers: Boolean(form?.allowEditAnswers),
+      })
+    : null;
 
+  const activeStageTakeItemListId =
+    isStagedForm && activeStage
+      ? activeStage.takeItemListId ?? null
+      : form?.takeItemListId ?? null;
+  const activeStageTakeItemListTitle =
+    isStagedForm && activeStage
+      ? activeStage.takeItemListTitle ?? null
+      : form?.takeItemListTitle ?? null;
+
+  useEffect(() => {
+    const listId = form?.status === 'Published' ? activeStageTakeItemListId : null;
+    if (!listId) {
+      setTakeItemList(null);
+      setTakeItems([]);
+      return;
+    }
+
+    const unsubList = subscribeTakeItemList(
+      listId,
+      setTakeItemList,
+      undefined,
+      undefined,
+      true,
+    );
+    const unsubItems = subscribeTakeItems(
+      listId,
+      setTakeItems,
+      undefined,
+      undefined,
+      true,
+    );
+
+    return () => {
+      unsubList();
+      unsubItems();
+    };
+  }, [activeStageTakeItemListId, form?.status]);
+
+  useEffect(() => {
+    if (submittedId) return;
+    const hasTimed =
+      Boolean(activeStageTakeItemListId) &&
+      takeItems.some((item) => item.status === 'reserved' && item.takenUntil !== null);
+    const hasSchedule =
+      Boolean(form?.submissionOpenAt || form?.submissionCloseAt) ||
+      questions.some(
+        (q) =>
+          q.type === 'page_break' &&
+          q.pageBreakSettings?.mode === 'stage' &&
+          Boolean(q.pageBreakSettings.openAt || q.pageBreakSettings.closeAt),
+      );
+    if (!hasTimed && !hasSchedule) return;
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [
+    activeStageTakeItemListId,
+    form?.submissionOpenAt,
+    form?.submissionCloseAt,
+    questions,
+    submittedId,
+    takeItems,
+  ]);
+
+  const hydrateFromSubmissionAnswers = (
+    sub: SubmissionRecord,
+    qList: FormQuestion[],
+  ) => {
     const nextAnswers: Record<string, QuestionAnswerValue> = {};
     const nextOtherChoices: Record<string, string> = {};
     const nextOtherTeams: Record<string, string> = {};
@@ -417,8 +487,8 @@ export function FormFillPage() {
     const nextExistingFiles: Record<string, UploadedFileAnswer> = {};
     const nextExistingMultiFiles: Record<string, UploadedFileAnswer[]> = {};
 
-    for (const q of questions) {
-      const raw = revisionTarget.answers?.[q.id];
+    for (const q of qList) {
+      const raw = sub.answers?.[q.id];
       if (raw === undefined || raw === null) continue;
 
       if (q.type === 'upload_file') {
@@ -532,7 +602,84 @@ export function FormFillPage() {
     setPendingMultiFiles({});
     setFieldErrors({});
     setSubmitError(null);
-  }, [questions, revisionTarget]);
+  };
+
+  useEffect(() => {
+    if (!form?.id || !isStagedForm || !profileUid || form.status === 'Draft' || form.isArchived) {
+      setStageProgressSubmission(null);
+      setRejectedStage1Submission(null);
+      setStageProgressLoaded(!isStagedForm || !profileUid);
+      return;
+    }
+
+    let active = true;
+    setStageProgressLoaded(false);
+    const loadStageProgress = async () => {
+      try {
+        const res = await getMyStageProgress(form.id);
+        if (!active) return;
+        setStageProgressSubmission(res.submission);
+        setRejectedStage1Submission(res.rejectedStage1Submission);
+      } catch {
+        if (!active) return;
+        setStageProgressSubmission(null);
+        setRejectedStage1Submission(null);
+      } finally {
+        if (active) setStageProgressLoaded(true);
+      }
+    };
+
+    void loadStageProgress();
+    return () => {
+      active = false;
+    };
+  }, [form?.id, form?.isArchived, form?.status, isStagedForm, profileUid]);
+
+  useEffect(() => {
+    if (!form?.id || !isStagedForm || !stageProgressLoaded || questions.length === 0) return;
+    const initKey = `${form.id}:${profileUid ?? 'guest'}:${requestedStageParam ?? ''}:${reviseSubmissionId ?? ''}`;
+    if (initializedStageIndexRef.current === initKey) return;
+    initializedStageIndexRef.current = initKey;
+
+    if (requestedStageParam) {
+      const idx = stages.findIndex((s) => s.stageId === requestedStageParam);
+      if (idx >= 0) {
+        setActiveStageIndex(idx);
+        return;
+      }
+    }
+    if (stageProgressSummary) {
+      setActiveStageIndex(stageProgressSummary.recommendedStageIndex);
+    }
+  }, [
+    form?.id,
+    isStagedForm,
+    profileUid,
+    questions.length,
+    requestedStageParam,
+    reviseSubmissionId,
+    stageProgressLoaded,
+    stageProgressSummary,
+    stages,
+  ]);
+
+  useEffect(() => {
+    if (!isStagedForm || !stageProgressSubmission || questions.length === 0) return;
+    const statesKey = Object.entries(stageProgressSubmission.stageStates ?? {})
+      .map(([k, v]) => `${k}:${v.approvalStatus}:${v.revisionSubmittedAt ?? v.submittedAt}`)
+      .join('|');
+    const hydrateKey = `${stageProgressSubmission.id}:${statesKey}`;
+    if (hydratedStageSubmissionKeyRef.current === hydrateKey) return;
+    hydratedStageSubmissionKeyRef.current = hydrateKey;
+    hydrateFromSubmissionAnswers(stageProgressSubmission, questions);
+  }, [isStagedForm, questions, stageProgressSubmission]);
+
+  useEffect(() => {
+    if (isStagedForm || !revisionTarget || questions.length === 0) return;
+    if (hydratedRevisionIdRef.current === revisionTarget.id) return;
+    hydratedRevisionIdRef.current = revisionTarget.id;
+    hydrateFromSubmissionAnswers(revisionTarget, questions);
+  }, [isStagedForm, questions, revisionTarget]);
 
   useEffect(() => {
     if (!form?.id || questions.length === 0 || reviseSubmissionId || revisionTarget) return;
@@ -862,6 +1009,7 @@ export function FormFillPage() {
       mySubmissionCount !== null &&
       mySubmissionCount >= form.perUserResponseLimit,
   );
+  const hasActiveStageJourney = Boolean(isStagedForm && stageProgressSubmission);
   const scheduleState = form ? getFormScheduleState(form, nowMs) : 'open';
   const activeTarget = targetState?.activeTarget ?? null;
   const latestCompletedTarget = targetState?.latestCompletedTarget ?? null;
@@ -871,6 +1019,7 @@ export function FormFillPage() {
       form.status === 'Published' &&
       !form.isArchived &&
       !revisionTarget &&
+      !hasActiveStageJourney &&
       scheduleState === 'open' &&
       !quotaFull &&
       !perUserQuotaFull,
@@ -1031,15 +1180,14 @@ export function FormFillPage() {
     }
   };
 
-  const validateFormFields = (includeSocialMedia: boolean) => {
+  const validateFormFields = (
+    includeSocialMedia: boolean,
+    targetQuestions: FormQuestion[] = questions,
+  ) => {
     const nextErrors: Record<string, string> = {};
 
-    for (const q of questions) {
-      if (
-        q.type === 'read_only_text' ||
-        q.type === 'content_block' ||
-        q.type === 'separator'
-      ) {
+    for (const q of targetQuestions) {
+      if (isNonInputQuestionType(q.type)) {
         continue;
       }
 
@@ -1206,6 +1354,57 @@ export function FormFillPage() {
     setSubmitting(true);
     setSubmitError(null);
     try {
+      if (isStagedForm && activeStage) {
+        const targetQs = activeStage.questions;
+        if (stageAccess?.canRevise && stageProgressSubmission) {
+          const result = await submitRevisionResponse({
+            submissionId: stageProgressSubmission.id,
+            form,
+            questions: targetQs,
+            userId: submitter.uid,
+            userName: submitter.name,
+            textAndChoiceAnswers: answers,
+            otherChoiceInputs,
+            otherTeamInputs,
+            pendingFiles,
+            existingFileAnswers,
+            pendingMultiFiles,
+            existingMultiFileAnswers,
+            stageId: activeStage.stageId,
+          });
+          setSubmittedWasRevision(true);
+          setSubmittedStageTitle(activeStage.title);
+          setRevisionTarget(null);
+          setSubmittedId(result.submissionId);
+        } else {
+          const existingId = stageProgressSubmission?.id;
+          const result = await submitFormResponse({
+            form,
+            questions: targetQs,
+            userId: submitter.uid,
+            userName: submitter.name,
+            textAndChoiceAnswers: answers,
+            otherChoiceInputs,
+            otherTeamInputs,
+            pendingFiles,
+            pendingMultiFiles,
+            stageId: activeStage.stageId,
+            ...(existingId ? { existingSubmissionId: existingId } : {}),
+          });
+          setSubmittedWasRevision(false);
+          setSubmittedStageTitle(activeStage.title);
+          if (!existingId) {
+            setMySubmissionCount((prev) => (prev ?? 0) + 1);
+          }
+          setSubmittedId(result.submissionId);
+        }
+        const refreshed = await getMyStageProgress(form.id);
+        setStageProgressSubmission(refreshed.submission);
+        setRejectedStage1Submission(refreshed.rejectedStage1Submission);
+        setReapplyingAfterReject(false);
+        return;
+      }
+
       if (revisionTarget) {
         const result = await submitRevisionResponse({
           submissionId: revisionTarget.id,
@@ -1222,6 +1421,7 @@ export function FormFillPage() {
           existingMultiFileAnswers,
         });
         setSubmittedWasRevision(true);
+        setSubmittedStageTitle(null);
         setRevisionTarget(null);
         setSubmittedId(result.submissionId);
       } else {
@@ -1237,6 +1437,7 @@ export function FormFillPage() {
           pendingMultiFiles,
         });
         setSubmittedWasRevision(false);
+        setSubmittedStageTitle(null);
         setMySubmissionCount((prev) => (prev ?? 0) + 1);
         setSubmittedId(result.submissionId);
       }
@@ -1261,11 +1462,119 @@ export function FormFillPage() {
     }
   };
 
+  const stageQuestionsSource = isStagedForm
+    ? (activeStage?.questions ?? [])
+    : questions;
+  const formPages = groupItemsByPage(
+    stageQuestionsSource,
+    isStagedForm ? `stage-${safeStageIndex}` : 'fill',
+  );
+  const safePageIndex = Math.min(currentPageIndex, Math.max(0, formPages.length - 1));
+  const activePage = formPages[safePageIndex] ?? formPages[0];
+  const isMultiPageForm = formPages.length > 1;
+  const isFirstFormPage = safePageIndex === 0;
+  const isLastFormPage = safePageIndex >= formPages.length - 1;
+  const formPageMetas: PageStepMeta[] = formPages.map((p, idx) => ({
+    pageIndex: idx,
+    title: p.breakItem?.title?.trim() || `Halaman ${idx + 1}`,
+    description: p.breakItem?.description ?? '',
+    mode: 'pagination',
+    locked: idx > safePageIndex,
+  }));
+
+  const stageStepMetas: PageStepMeta[] = isStagedForm
+    ? stages.map((st, idx) => {
+        const access = evaluateStageAccess(
+          stages,
+          idx,
+          stageProgressSubmission?.stageStates,
+          nowMs,
+          { allowEditAnswers: Boolean(form?.allowEditAnswers) },
+        );
+        const stState = stageProgressSubmission?.stageStates?.[st.stageId];
+        let statusTone: PageStepMeta['statusTone'] = 'neutral';
+        let statusLabel = 'Belum diisi';
+        if (stState?.status === 'submitted') {
+          if (stState.approvalStatus === 'approved' || !st.approvementEnabled) {
+            statusTone = 'success';
+            statusLabel = st.approvementEnabled ? 'Disetujui' : 'Terkirim';
+          } else if (stState.approvalStatus === 'revision') {
+            statusTone = 'warning';
+            statusLabel = 'Perlu Revisi';
+          } else if (stState.approvalStatus === 'rejected') {
+            statusTone = 'danger';
+            statusLabel = 'Ditolak';
+          } else {
+            statusTone = 'warning';
+            statusLabel = 'Menunggu Review';
+          }
+        } else if (access.isLocked) {
+          statusTone = 'neutral';
+          statusLabel = 'Terkunci';
+        } else {
+          statusLabel = 'Siap Diisi';
+        }
+        return {
+          pageIndex: idx,
+          title: st.title,
+          description: st.description,
+          mode: idx === 0 ? 'pagination' : 'stage',
+          gateCondition: st.gateCondition,
+          bannerUrl: idx > 0 ? st.bannerUrl : undefined,
+          locked: access.isLocked,
+          completed: statusTone === 'success',
+          statusTone,
+          statusLabel,
+        };
+      })
+    : [];
+
+  const handleNextPage = () => {
+    if (!activePage || isLastFormPage) return;
+    const pageErrors = validateFormFields(Boolean(profile), activePage.items);
+    const pageQuestionIds = new Set(activePage.items.map((item) => item.id));
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      for (const qId of pageQuestionIds) {
+        delete next[qId];
+      }
+      return { ...next, ...pageErrors };
+    });
+
+    if (Object.keys(pageErrors).length > 0) {
+      setErrorTriggerCount((prev) => prev + 1);
+      setSubmitError('Harap lengkapi semua kolom yang wajib diisi pada halaman ini.');
+      return;
+    }
+
+    setSubmitError(null);
+    setCurrentPageIndex(Math.min(formPages.length - 1, safePageIndex + 1));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePrevPage = () => {
+    if (isFirstFormPage) return;
+    setSubmitError(null);
+    setCurrentPageIndex(Math.max(0, safePageIndex - 1));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!form || submitting) return;
 
-    if (!revisionTarget) {
+    if (isStagedForm && stageAccess) {
+      if (stageAccess.isLocked) {
+        setSubmitError(stageAccess.message || 'Halaman ini belum dapat diisi saat ini.');
+        return;
+      }
+      if (stageAccess.isReadOnly) {
+        setSubmitError(stageAccess.message || 'Halaman ini sudah dikirim.');
+        return;
+      }
+    }
+
+    if (!revisionTarget && !hasActiveStageJourney) {
       if (isFormQuotaFull(form)) {
         setSubmitError('Kuota pengisian formulir sudah penuh.');
         return;
@@ -1294,7 +1603,13 @@ export function FormFillPage() {
 
     setSubmitError(null);
 
-    if (form.submissionTargetEnabled && !revisionTarget && profile && !activeTarget) {
+    if (
+      form.submissionTargetEnabled &&
+      !revisionTarget &&
+      !hasActiveStageJourney &&
+      profile &&
+      !activeTarget
+    ) {
       if (form.takeItemListId) {
         setSubmitError(
           'Ambil item pada daftar item terlebih dahulu sebelum mengirim formulir.',
@@ -1309,21 +1624,30 @@ export function FormFillPage() {
     }
 
     if (!profile) {
-      const preAuthErrors = validateFormFields(false);
+      const preAuthErrors = validateFormFields(false, stageQuestionsSource);
       if (Object.keys(preAuthErrors).length > 0) {
         setFieldErrors(preAuthErrors);
+        setErrorTriggerCount((prev) => prev + 1);
+        const errPageIdx = formPages.findIndex((p) =>
+          p.items.some((item) => Boolean(preAuthErrors[item.id])),
+        );
+        if (errPageIdx >= 0 && errPageIdx !== safePageIndex) {
+          setCurrentPageIndex(errPageIdx);
+        }
         setSubmitError('Harap lengkapi semua kolom yang wajib diisi.');
         return;
       }
 
-      const needsSocialSelection = questions.some(
+      const needsSocialSelection = stageQuestionsSource.some(
         (q) =>
           q.required &&
           q.type === 'social_media' &&
           !q.socialMediaSettings?.allowManual,
       );
       openAuthPrompt(
-        'Daftar atau masuk untuk mengirim formulir. Nama tampilan Anda akan dicatat sebagai pengirim.',
+        isStagedForm
+          ? 'Masuk atau daftar agar progres pengisian Anda tersimpan di akun Anda.'
+          : 'Daftar atau masuk untuk mengirim formulir. Nama tampilan Anda akan dicatat sebagai pengirim.',
         (freshProfile) => {
           if (!needsSocialSelection) {
             void executeSubmit(freshProfile);
@@ -1333,9 +1657,16 @@ export function FormFillPage() {
       return;
     }
 
-    const nextErrors = validateFormFields(true);
+    const nextErrors = validateFormFields(true, stageQuestionsSource);
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
+      setErrorTriggerCount((prev) => prev + 1);
+      const errPageIdx = formPages.findIndex((p) =>
+        p.items.some((item) => Boolean(nextErrors[item.id])),
+      );
+      if (errPageIdx >= 0 && errPageIdx !== safePageIndex) {
+        setCurrentPageIndex(errPageIdx);
+      }
       setSubmitError('Harap lengkapi semua kolom yang wajib diisi.');
       return;
     }
@@ -1451,6 +1782,11 @@ export function FormFillPage() {
               Masuk ke Akun
             </button>
           </div>
+        ) : (Boolean(profileUid) && isStagedForm && !stageProgressLoaded && !submittedId) ? (
+          <div className="py-16 flex flex-col items-center justify-center gap-3">
+            <Loader2 className="w-6 h-6 text-brand-600 animate-spin" />
+            <p className="text-sm text-slate-600">Memuat progres halaman Anda...</p>
+          </div>
         ) : (form.isArchived || (form.status === 'Closed' && !revisionTarget)) &&
           !submittedId ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
@@ -1464,7 +1800,7 @@ export function FormFillPage() {
               <strong>{form.title}</strong> tidak lagi menerima pengiriman jawaban baru.
             </p>
           </div>
-        ) : scheduleState === 'before_open' && !submittedId && !revisionTarget ? (
+        ) : scheduleState === 'before_open' && !submittedId && !revisionTarget && !hasActiveStageJourney ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
             <div className="w-10 h-10 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center mx-auto mb-3">
               <Clock className="w-5 h-5" />
@@ -1483,7 +1819,7 @@ export function FormFillPage() {
               .
             </p>
           </div>
-        ) : scheduleState === 'after_close' && !submittedId && !revisionTarget ? (
+        ) : scheduleState === 'after_close' && !submittedId && !revisionTarget && !hasActiveStageJourney ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
             <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center mx-auto mb-3">
               <Lock className="w-5 h-5" />
@@ -1499,7 +1835,7 @@ export function FormFillPage() {
               .
             </p>
           </div>
-        ) : quotaFull && !submittedId && !revisionTarget ? (
+        ) : quotaFull && !submittedId && !revisionTarget && !hasActiveStageJourney ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
             <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center mx-auto mb-3">
               <Lock className="w-5 h-5" />
@@ -1513,7 +1849,7 @@ export function FormFillPage() {
               pengisian.
             </p>
           </div>
-        ) : perUserQuotaFull && !submittedId && !revisionTarget ? (
+        ) : perUserQuotaFull && !submittedId && !revisionTarget && !hasActiveStageJourney ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center">
             <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center mx-auto mb-3">
               <Lock className="w-5 h-5" />
@@ -1534,6 +1870,51 @@ export function FormFillPage() {
             >
               Kembali ke Dashboard
             </Link>
+          </div>
+        ) : isStagedForm &&
+          rejectedStage1Submission &&
+          !stageProgressSubmission &&
+          !reapplyingAfterReject &&
+          !submittedId ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
+            <div className="w-10 h-10 rounded-full bg-red-50 text-red-600 flex items-center justify-center mx-auto">
+              <AlertCircle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h1 className="text-lg font-semibold text-slate-900">
+                Pengajuan Halaman 1 Ditolak
+              </h1>
+              <p className="text-sm text-slate-600">
+                Pengajuan Anda pada <strong>{form.title}</strong> ditandai ditolak pada halaman awal sehingga halaman berikutnya tidak dibuka.
+              </p>
+              {rejectedStage1Submission.approvalNote?.trim() && (
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2 max-w-md mx-auto">
+                  Catatan: {rejectedStage1Submission.approvalNote.trim()}
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+              {!quotaFull && !perUserQuotaFull && scheduleState === 'open' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleResetForNewSubmission();
+                    setReapplyingAfterReject(true);
+                    setActiveStageIndex(0);
+                    setCurrentPageIndex(0);
+                  }}
+                  className="px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg cursor-pointer"
+                >
+                  Ajukan Ulang Halaman 1
+                </button>
+              )}
+              <Link
+                to={`/submitted/${rejectedStage1Submission.id}`}
+                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+              >
+                Lihat Riwayat
+              </Link>
+            </div>
           </div>
         ) : isTargetGateApplicable && !profile && !submittedId ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
@@ -1586,7 +1967,22 @@ export function FormFillPage() {
               )}
             </div>
           </div>
-        ) : submittedId ? (
+        ) : submittedId ? (() => {
+          const nextStageIdx = isStagedForm ? safeStageIndex + 1 : -1;
+          const nextStage =
+            isStagedForm && nextStageIdx < stages.length ? stages[nextStageIdx] : null;
+          const nextStageAccess =
+            isStagedForm && nextStage
+              ? evaluateStageAccess(
+                  stages,
+                  nextStageIdx,
+                  stageProgressSubmission?.stageStates,
+                  Date.now(),
+                  { allowEditAnswers: Boolean(form.allowEditAnswers) },
+                )
+              : null;
+
+          return (
           <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-5">
             <div className="w-11 h-11 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
               <CheckCircle2 className="w-6 h-6" />
@@ -1594,8 +1990,12 @@ export function FormFillPage() {
             <div>
               <h1 className="text-xl font-bold text-slate-900">
                 {submittedWasRevision
-                  ? 'Revisi Berhasil Dikirim'
-                  : 'Formulir Berhasil Dikirim'}
+                  ? submittedStageTitle
+                    ? `Revisi ${submittedStageTitle} Berhasil Dikirim`
+                    : 'Revisi Berhasil Dikirim'
+                  : submittedStageTitle
+                    ? `${submittedStageTitle} Berhasil Dikirim`
+                    : 'Formulir Berhasil Dikirim'}
               </h1>
               <p className="mt-1.5 text-sm text-slate-600">
                 Terima kasih, <span className="font-medium text-slate-900">{profile?.name ?? 'Pengguna'}</span>.{' '}
@@ -1603,12 +2003,27 @@ export function FormFillPage() {
                   <>
                     Revisi Anda untuk <strong>{form.title}</strong> kini berstatus Menunggu Review.
                   </>
+                ) : isStagedForm && nextStage ? (
+                  nextStageAccess?.canSubmit ? (
+                    <>
+                      Anda dapat langsung melanjutkan ke <strong>{nextStage.title}</strong>.
+                    </>
+                  ) : (
+                    <>
+                      {nextStageAccess?.message || `Progres Anda pada ${form.title} telah tersimpan.`}
+                    </>
+                  )
                 ) : (
                   <>
                     Respons Anda untuk <strong>{form.title}</strong> telah tersimpan.
                   </>
                 )}
               </p>
+              {isStagedForm && stageProgressSummary && (
+                <p className="mt-2 text-xs text-slate-500 font-mono tabular-nums">
+                  Progres halaman: {stageProgressSummary.submittedCount}/{stageProgressSummary.totalStages} halaman dikirim
+                </p>
+              )}
               {form.submissionTargetEnabled &&
                 (activeTarget || latestCompletedTarget) && (() => {
                   const summaryTarget = activeTarget ?? latestCompletedTarget;
@@ -1633,29 +2048,69 @@ export function FormFillPage() {
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              {isStagedForm && nextStage && nextStageAccess?.canSubmit && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubmittedId(null);
+                    setSubmittedStageTitle(null);
+                    setActiveStageIndex(nextStageIdx);
+                    setCurrentPageIndex(0);
+                    setPendingFiles({});
+                    setPendingMultiFiles({});
+                    setFieldErrors({});
+                    setSubmitError(null);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="px-4 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer"
+                >
+                  Lanjut ke {nextStage.title}
+                </button>
+              )}
               <Link
                 to={`/submitted/${submittedId}`}
-                className="px-4 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors"
+                className={`px-4 py-2.5 text-sm font-medium rounded-lg transition-colors ${
+                  isStagedForm && nextStage && nextStageAccess?.canSubmit
+                    ? 'text-slate-700 bg-white border border-slate-200 hover:bg-slate-50'
+                    : 'text-white bg-brand-600 hover:bg-brand-700'
+                }`}
               >
                 Lihat Jawaban Saya
               </Link>
-              {!submittedWasRevision && !quotaFull && !perUserQuotaFull && (
+              {isStagedForm ? (
                 <button
                   type="button"
-                  onClick={handleResetForNewSubmission}
+                  onClick={() => {
+                    setSubmittedId(null);
+                    setSubmittedStageTitle(null);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
                   className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
                 >
-                  Kirim Jawaban Lain
+                  Lihat Ringkasan Halaman
                 </button>
+              ) : (
+                !submittedWasRevision &&
+                !quotaFull &&
+                !perUserQuotaFull && (
+                  <button
+                    type="button"
+                    onClick={handleResetForNewSubmission}
+                    className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+                  >
+                    Kirim Jawaban Lain
+                  </button>
+                )
               )}
             </div>
-            {!submittedWasRevision && perUserQuotaFull && (
+            {!submittedWasRevision && !isStagedForm && perUserQuotaFull && (
               <p className="text-xs text-slate-500">
                 Anda telah mencapai batas maksimal pengisian ({mySubmissionCount}/{form.perUserResponseLimit}) untuk formulir ini.
               </p>
             )}
           </div>
-        ) : (
+          );
+        })() : (
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Header Card */}
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1916,7 +2371,7 @@ export function FormFillPage() {
               </div>
             )}
 
-            {revisionTarget && (
+            {!isStagedForm && revisionTarget && (
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
                 <Pencil className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
                 <div className="text-sm text-amber-900 space-y-0.5">
@@ -1936,8 +2391,83 @@ export function FormFillPage() {
               </div>
             )}
 
+            {isStagedForm && (
+              <PageStepNavigator
+                pages={stageStepMetas}
+                currentPageIndex={safeStageIndex}
+                allowStepClick
+                onSelectPage={(idx) => {
+                  const targetMeta = stageStepMetas[idx];
+                  if (targetMeta && !targetMeta.locked) {
+                    setSubmitError(null);
+                    setActiveStageIndex(idx);
+                    setCurrentPageIndex(0);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }
+                }}
+              />
+            )}
+
+            {isStagedForm && stageAccess?.canRevise && activeStageState && (
+              stageAccess.reason === 'editable' ? (
+                <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-start gap-3">
+                  <Pencil className="w-4 h-4 text-sky-700 mt-0.5 shrink-0" />
+                  <p className="text-sm font-medium text-sky-900">
+                    {stageAccess.message}
+                  </p>
+                </div>
+              ) : (
+                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
+                  <Pencil className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
+                  <div className="text-sm text-amber-900 space-y-0.5">
+                    <p className="font-semibold">
+                      {formatApprovalActionLabel(
+                        activeStageState.approvalStatus,
+                        activeStageState.approvalByRole,
+                        activeStageState.approvalByName,
+                      )}
+                    </p>
+                    {activeStageState.approvalNote?.trim() && (
+                      <p className="text-xs text-amber-800">
+                        Catatan: {activeStageState.approvalNote.trim()}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )
+            )}
+
+            {isStagedForm && stageAccess?.isReadOnly && !stageAccess.isLocked && (
+              <div
+                className={`border rounded-xl p-4 flex items-start gap-3 ${
+                  stageAccess.approvalStatus === 'approved'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : stageAccess.approvalStatus === 'rejected'
+                      ? 'bg-red-50 border-red-200 text-red-900'
+                      : 'bg-slate-50 border-slate-200 text-slate-800'
+                }`}
+              >
+                {stageAccess.approvalStatus === 'approved' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 mt-0.5 shrink-0" />
+                ) : stageAccess.approvalStatus === 'rejected' ? (
+                  <AlertCircle className="w-4 h-4 text-red-600 mt-0.5 shrink-0" />
+                ) : (
+                  <Clock className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+                )}
+                <div className="text-sm space-y-0.5">
+                  <p className="font-semibold">{stageAccess.message}</p>
+                  {activeStageState?.approvalNote?.trim() && (
+                    <p className="text-xs opacity-90">
+                      Catatan: {activeStageState.approvalNote.trim()}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Question Cards */}
-            {questions.map((q) => {
+            {(() => {
+              const renderFillQuestionItem = (q: FormQuestion) => {
               if (q.type === 'read_only_text') {
                 return (
                   <ReadOnlyTextDisplay
@@ -1954,6 +2484,51 @@ export function FormFillPage() {
                     key={q.id}
                     title={q.title}
                     settings={q.contentBlockSettings}
+                  />
+                );
+              }
+              if (q.type === 'image') {
+                return (
+                  <ImageContentDisplay
+                    key={q.id}
+                    title={q.title}
+                    settings={q.imageSettings}
+                  />
+                );
+              }
+              if (q.type === 'copy_snippet') {
+                return (
+                  <CopySnippetDisplay
+                    key={q.id}
+                    title={q.title}
+                    settings={q.copySnippetSettings}
+                  />
+                );
+              }
+              if (q.type === 'file_attachment') {
+                return (
+                  <FileAttachmentDisplay
+                    key={q.id}
+                    title={q.title}
+                    settings={q.fileAttachmentSettings}
+                  />
+                );
+              }
+              if (q.type === 'video_embed') {
+                return (
+                  <VideoEmbedDisplay
+                    key={q.id}
+                    title={q.title}
+                    settings={q.videoEmbedSettings}
+                  />
+                );
+              }
+              if (q.type === 'link_card') {
+                return (
+                  <LinkCardDisplay
+                    key={q.id}
+                    title={q.title}
+                    settings={q.linkCardSettings}
                   />
                 );
               }
@@ -2973,10 +3548,100 @@ export function FormFillPage() {
                   )}
                 </div>
               );
-            })}
+              };
+
+              const { leadingItems, sections } = groupItemsBySection(
+                activePage?.items ?? stageQuestionsSource,
+                `fill-s${safeStageIndex}-p${safePageIndex}`,
+              );
+
+              if (isStagedForm && stageAccess?.isLocked) {
+                const recommendedIdx = stageProgressSummary?.recommendedStageIndex ?? 0;
+                const canJumpRecommended =
+                  recommendedIdx !== safeStageIndex &&
+                  !stageStepMetas[recommendedIdx]?.locked;
+                return (
+                  <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-3">
+                    <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center mx-auto">
+                      <Lock className="w-5 h-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <h2 className="text-base font-semibold text-slate-900">
+                        {activeStage?.title || 'Halaman Terkunci'}
+                      </h2>
+                      <p className="text-sm text-slate-600">{stageAccess.message}</p>
+                    </div>
+                    {canJumpRecommended && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveStageIndex(recommendedIdx);
+                          setCurrentPageIndex(0);
+                          setSubmitError(null);
+                        }}
+                        className="inline-flex items-center justify-center px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg cursor-pointer"
+                      >
+                        Buka {stages[recommendedIdx]?.title ?? `Halaman ${recommendedIdx + 1}`}
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              const isStageFieldsReadOnly = Boolean(isStagedForm && stageAccess?.isReadOnly);
+
+              return (
+                <>
+                  {isMultiPageForm && (
+                    <PageStepNavigator
+                      pages={formPageMetas}
+                      currentPageIndex={safePageIndex}
+                      allowStepClick
+                      onSelectPage={(idx) => {
+                        if (idx <= safePageIndex) {
+                          setSubmitError(null);
+                          setCurrentPageIndex(idx);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }
+                      }}
+                    />
+                  )}
+                  <fieldset
+                    disabled={isStageFieldsReadOnly}
+                    className={`space-y-4 ${isStageFieldsReadOnly ? 'opacity-90' : ''}`}
+                  >
+                    {leadingItems.map((q) => renderFillQuestionItem(q))}
+                    {sections.map((group) => {
+                      const requiredCount = group.items.filter(
+                        (item) => item.required,
+                      ).length;
+                      const hasError = group.items.some((item) =>
+                        Boolean(fieldErrors[item.id]),
+                      );
+                      return (
+                        <SectionGroupDisplay
+                          key={group.sectionKey}
+                          title={group.section.title}
+                          description={group.section.description}
+                          settings={group.section.sectionSettings}
+                          itemCount={group.items.length}
+                          requiredCount={requiredCount}
+                          hasError={hasError}
+                          errorTriggerCount={errorTriggerCount}
+                        >
+                          {group.items.map((item) => renderFillQuestionItem(item))}
+                        </SectionGroupDisplay>
+                      );
+                    })}
+                  </fieldset>
+                </>
+              );
+            })()}
 
             {/* Take Item Card (Standalone, Live) */}
-            {form.takeItemListId && (
+            {activeStageTakeItemListId &&
+              isLastFormPage &&
+              !(isStagedForm && stageAccess?.isLocked) && (
               <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-brand-600">
@@ -2984,7 +3649,7 @@ export function FormFillPage() {
                     <span>Item</span>
                   </div>
                   <p className="text-sm font-semibold text-slate-900">
-                    {takeItemList?.title || form.takeItemListTitle || 'Item'}
+                    {takeItemList?.title || activeStageTakeItemListTitle || 'Item'}
                   </p>
                   <p className="text-xs text-slate-500 font-mono tabular-nums">
                     {availableTakeCount}/{takeItems.length} tersedia
@@ -2993,7 +3658,11 @@ export function FormFillPage() {
                 </div>
 
                 <Link
-                  to={`/take/${form.takeItemListId}?returnTo=${encodeURIComponent(`/f/${form.id}`)}`}
+                  to={`/take/${activeStageTakeItemListId}?returnTo=${encodeURIComponent(
+                    isStagedForm && activeStage
+                      ? `/f/${form.id}?stage=${encodeURIComponent(activeStage.stageId)}`
+                      : `/f/${form.id}`,
+                  )}`}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors shrink-0 self-start sm:self-auto whitespace-nowrap"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -3012,20 +3681,71 @@ export function FormFillPage() {
               </div>
             )}
 
-            <div className="pt-2 flex justify-end">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                {submitting
-                  ? 'Mengirim...'
-                  : revisionTarget
-                    ? 'Kirim Ulang Revisi'
-                    : 'Kirim Formulir'}
-              </button>
-            </div>
+            {!(isStagedForm && stageAccess?.isLocked) && (
+              <div className="pt-2 flex items-center justify-between gap-3">
+                {!isFirstFormPage ? (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handlePrevPage}
+                    className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Sebelumnya
+                  </button>
+                ) : (
+                  <div />
+                )}
+
+                {!isLastFormPage ? (
+                  <button
+                    type="button"
+                    onClick={handleNextPage}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {activePage?.breakItem?.pageBreakSettings?.nextButtonLabel?.trim() ||
+                      'Berikutnya'}
+                  </button>
+                ) : isStagedForm && stageAccess?.isReadOnly ? (() => {
+                  const nextIdx = safeStageIndex + 1;
+                  const nextUnlocked =
+                    nextIdx < stages.length && !stageStepMetas[nextIdx]?.locked;
+                  if (!nextUnlocked) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveStageIndex(nextIdx);
+                        setCurrentPageIndex(0);
+                        setSubmitError(null);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Lanjut ke {stages[nextIdx]?.title ?? `Halaman ${nextIdx + 1}`}
+                    </button>
+                  );
+                })() : (
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                    {submitting
+                      ? 'Mengirim...'
+                      : isStagedForm
+                        ? stageAccess?.canRevise
+                          ? stageAccess.reason === 'editable'
+                            ? `Simpan Perubahan ${activeStage?.title ?? ''}`.trim()
+                            : `Kirim Ulang Revisi ${activeStage?.title ?? ''}`.trim()
+                          : activeStage?.nextButtonLabel || `Kirim ${activeStage?.title ?? 'Halaman'}`
+                        : revisionTarget
+                          ? 'Kirim Ulang Revisi'
+                          : 'Kirim Formulir'}
+                  </button>
+                )}
+              </div>
+            )}
           </form>
         )}
       </main>

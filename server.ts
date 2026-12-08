@@ -5,22 +5,40 @@ import path from 'node:path';
 import process from 'node:process';
 import express, { type Request, type Response } from 'express';
 import {
+  computeCreditUsageIdr,
+  computeReferralDiscountIdr,
+  getPlanDurationPrice,
+  isValidPassDurationDays,
+  isValidPaygItemId,
+  PAYG_ITEMS,
   PLAN_DEFINITIONS,
+  PLAN_TIER_RANK,
+  REFERRAL_RECEIVER_DISCOUNT_PERCENT,
   resolveEffectiveTier,
   type PaidPlanTier,
+  type PassDurationDays,
+  type PaygItemId,
 } from './src/config/plans.ts';
 import {
   applyPaidTransactionIdempotent,
   checkAndIncrementFormQuota,
+  createAndApplyZeroAmountCreditTransaction,
   createPendingTransaction,
+  findReusablePendingTransaction,
+  getBillingAccountExtras,
   getOrCreateSubscription,
   getTransactionByReferenceId,
   getTransactionByTrxId,
   isPermanentAgencyEmail,
   listUserTransactions,
+  resolveEffectiveLimits,
+  resolveMonthlyFormsUsed,
   syncFormsFloorAndGetSubscription,
+  updatePdfWatermarkConfigDb,
   updateTransactionGatewayData,
   updateTransactionStatus,
+  validateReferralCodeForCheckout,
+  type BillingAccountExtras,
   type BillingTransactionRecord,
   type SubscriptionRecord,
 } from './src/db/billing.ts';
@@ -44,10 +62,17 @@ import {
   ensureFormQuotaColumnsDb,
   getUploadQuestionForFormUploadDb,
 } from './src/db/formsAndSubmissions.ts';
+import { ensurePasswordResetSchemaDb } from './src/db/passwordReset.ts';
 import {
+  deleteEncryptedSensitiveObject,
+  storeEncryptedPaymentProofFile,
   storeEncryptedSensitiveFile,
   validateSensitiveUploadAgainstSettings,
 } from './src/lib/sensitiveVault.ts';
+import {
+  createPaymentProofRecordDb,
+  preparePaymentProofUploadDb,
+} from './src/db/paymentProofs.ts';
 import {
   checkStorageAndNotifyIfNeeded,
   getCloudinaryCredentials,
@@ -309,9 +334,15 @@ function serializeTransaction(tx: BillingTransactionRecord) {
   return {
     referenceId: tx.referenceId,
     trxId: tx.trxId,
+    itemKind: tx.itemKind === 'payg' ? 'payg' : 'pass',
+    paygItemId: tx.paygItemId ?? null,
     planTier: tx.planTier,
     durationDays: tx.durationDays,
+    baseAmount: tx.baseAmount ?? tx.amount,
     amount: tx.amount,
+    referralCodeUsed: tx.referralCodeUsed ?? null,
+    referralDiscountIdr: tx.referralDiscountIdr ?? 0,
+    creditUsedIdr: tx.creditUsedIdr ?? 0,
     channelCode: tx.channelCode,
     status: tx.status,
     qrString: tx.qrString,
@@ -324,14 +355,16 @@ function serializeTransaction(tx: BillingTransactionRecord) {
 
 function serializeEntitlement(
   sub: SubscriptionRecord,
+  extras: BillingAccountExtras,
   transactions: BillingTransactionRecord[] = [],
 ) {
+  const nowMs = Date.now();
   const expiresMs = sub.planExpiresAt ? sub.planExpiresAt.getTime() : null;
   const permanent = Boolean(
     sub.isPermanentAgency || isPermanentAgencyEmail(sub.email),
   );
   const { effectiveTier, isActivePass, isExpired, isPermanent } =
-    resolveEffectiveTier(sub.planTier, expiresMs, Date.now(), permanent);
+    resolveEffectiveTier(sub.planTier, expiresMs, nowMs, permanent);
   return {
     planTier: permanent ? 'agency' : sub.planTier,
     effectiveTier,
@@ -341,7 +374,40 @@ function serializeEntitlement(
     isStorageAlertAdmin: isStorageAlertRecipientEmail(sub.email),
     planExpiresAtMs: permanent ? null : expiresMs,
     formsCreatedTotal: sub.formsCreatedTotal,
-    limits: PLAN_DEFINITIONS[effectiveTier].limits,
+    formsCreatedThisMonth: resolveMonthlyFormsUsed(sub, nowMs),
+    formsQuotaPeriod: effectiveTier === 'starter' ? 'monthly' : 'total',
+    limits: resolveEffectiveLimits(effectiveTier, sub, nowMs),
+    isFirstTimeBuyer: extras.isFirstTimeBuyer,
+    canUseReferralDiscount: extras.canUseReferralDiscount,
+    canShareReferral: extras.canShareReferral,
+    referralCode: extras.referralCode,
+    creditBalanceIdr: extras.creditBalanceIdr,
+    creditExpiresAtMs: extras.creditExpiresAtMs,
+    reservedCreditIdr: extras.reservedCreditIdr,
+    availableCreditIdr: extras.availableCreditIdr,
+    referralStats: extras.referralStats,
+    creditLedger: extras.creditLedger,
+    addons: {
+      extraFormsQuota: sub.extraFormsQuota,
+      extraRecapsQuota: sub.extraRecapsQuota,
+      extraTakeItemListsQuota: sub.extraTakeItemListsQuota,
+      extraMembersQuota: sub.extraMembersQuota,
+      extraPartnersQuota: sub.extraPartnersQuota,
+      vaultAddonExpiresAtMs: sub.vaultAddonExpiresAt
+        ? sub.vaultAddonExpiresAt.getTime()
+        : null,
+      multipageAddonExpiresAtMs: sub.multipageAddonExpiresAt
+        ? sub.multipageAddonExpiresAt.getTime()
+        : null,
+      cleanPdfAddonExpiresAtMs: sub.cleanPdfAddonExpiresAt
+        ? sub.cleanPdfAddonExpiresAt.getTime()
+        : null,
+      customPdfLogoAddonExpiresAtMs: sub.customPdfLogoAddonExpiresAt
+        ? sub.customPdfLogoAddonExpiresAt.getTime()
+        : null,
+      componentAddonsExpiresAt: sub.componentAddonsExpiresAt ?? {},
+    },
+    pdfWatermarkConfig: sub.pdfWatermarkConfig,
     transactions: transactions.map(serializeTransaction),
   };
 }
@@ -604,6 +670,147 @@ async function startServer(): Promise<void> {
     },
   );
 
+  const decodeUriHeader = (raw: unknown, fallback = '', maxLen = 200): string => {
+    const str = String(raw ?? '').trim();
+    if (!str) return fallback;
+    try {
+      return decodeURIComponent(str).trim().slice(0, maxLen) || fallback;
+    } catch {
+      return str.slice(0, maxLen) || fallback;
+    }
+  };
+
+  app.post(
+    '/api/payment-proofs/upload',
+    async (req: Request, res: Response, next) => {
+      try {
+        const maintenance = await getMaintenanceStateDb();
+        if (maintenance.phase !== 'locked') {
+          next();
+          return;
+        }
+        const { user } = await resolveAuthenticatedUser(req).catch(() => ({
+          user: null,
+        }));
+        if (user && isMaintenanceAdminEmail(user.email)) {
+          next();
+          return;
+        }
+        res.status(503).json({
+          error:
+            maintenance.message ||
+            'Sistem sedang dalam pemeliharaan. Semua aktivitas ditahan sementara.',
+          code: 'MAINTENANCE_LOCKED',
+        });
+      } catch {
+        next();
+      }
+    },
+    requireAuth,
+    express.raw({ type: 'application/octet-stream', limit: '26mb' }),
+    async (req: AuthRequest, res: Response) => {
+      let storedPath: string | null = null;
+      try {
+        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+          res.status(400).json({ error: 'File bukti pembayaran tidak boleh kosong.' });
+          return;
+        }
+
+        const sourceType = decodeUriHeader(req.headers['x-source-type'], '', 40);
+        const sourceId = decodeUriHeader(req.headers['x-source-id'], '', 260);
+        const scope = decodeUriHeader(req.headers['x-scope'], 'general', 20);
+        const rowKey = decodeUriHeader(req.headers['x-row-key'], '', 160);
+        const groupBy = decodeUriHeader(req.headers['x-group-by'], '', 80);
+        const rowLabel = decodeUriHeader(req.headers['x-row-label'], '', 160);
+        const targetUid = decodeUriHeader(req.headers['x-target-uid'], '', 128);
+        const caption = decodeUriHeader(req.headers['x-caption'], '', 200);
+        const fileName = decodeUriHeader(
+          req.headers['x-file-name'],
+          'bukti-pembayaran',
+          200,
+        );
+        const contentType = decodeUriHeader(
+          req.headers['x-file-content-type'],
+          'application/octet-stream',
+          120,
+        );
+        const sharedRaw = String(req.headers['x-shared-with-recipient'] ?? 'true')
+          .trim()
+          .toLowerCase();
+        const sharedWithRecipient = sharedRaw !== 'false' && sharedRaw !== '0';
+
+        const prepared = await preparePaymentProofUploadDb({
+          actorUid: req.user!.uid,
+          actorEmail: String(req.user!.email ?? ''),
+          actorName: String(req.user!.name ?? ''),
+          sourceType,
+          sourceId,
+          scope,
+          rowKey: rowKey || undefined,
+          groupBy: groupBy || undefined,
+          rowLabel: rowLabel || undefined,
+          targetUid: targetUid || undefined,
+          fileName,
+          contentType,
+          buffer: req.body,
+        });
+
+        const stored = await storeEncryptedPaymentProofFile({
+          ownerId: req.user!.uid,
+          sourceType: prepared.sourceType,
+          sourceId: prepared.sourceId,
+          proofId: prepared.proofId,
+          plaintext: req.body,
+        });
+        storedPath = stored.storagePath;
+
+        const proof = await createPaymentProofRecordDb({
+          proofId: prepared.proofId,
+          ownerId: req.user!.uid,
+          ownerName: prepared.ownerName,
+          sourceType: prepared.sourceType,
+          sourceId: prepared.sourceId,
+          scope: prepared.scope,
+          rowKey: prepared.rowKey,
+          groupBy: prepared.groupBy,
+          rowLabel: prepared.rowLabel,
+          targetUid: prepared.targetUid,
+          sharedWithRecipient,
+          caption,
+          fileName,
+          contentType: prepared.verifiedContentType,
+          fileSize: req.body.length,
+          storagePath: stored.storagePath,
+          storageProvider: stored.storageProvider,
+        });
+
+        res.json({ proof });
+      } catch (error) {
+        if (storedPath) {
+          await deleteEncryptedSensitiveObject(storedPath).catch(() => {});
+        }
+        if (isAppHttpError(error)) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        if (isTransientDbError(error)) {
+          res.status(503).json({
+            error: 'Koneksi database sedang disiapkan. Silakan coba sesaat lagi.',
+            code: 'DB_UNAVAILABLE',
+          });
+          return;
+        }
+        console.error('Error in POST /api/payment-proofs/upload:', error);
+        res.status(500).json({
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Gagal mengunggah bukti pembayaran.',
+        });
+      }
+    },
+  );
+
   app.use(
     express.json({
       limit: '5mb',
@@ -684,10 +891,11 @@ async function startServer(): Promise<void> {
 
       const [sub, transactions] = await Promise.all([
         syncFormsFloorAndGetSubscription(uid, email, existingForms),
-        listUserTransactions(uid, 8),
+        listUserTransactions(uid, 20),
       ]);
+      const extras = await getBillingAccountExtras(sub);
 
-      res.json(serializeEntitlement(sub, transactions));
+      res.json(serializeEntitlement(sub, extras, transactions));
     } catch (error) {
       if (isTransientDbError(error)) {
         console.warn(
@@ -710,6 +918,46 @@ async function startServer(): Promise<void> {
     }
   });
 
+  app.put(
+    '/api/billing/pdf-watermark',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const uid = req.user!.uid;
+        const email = req.user!.email ?? `${uid}@forbuz.local`;
+        const updatedSub = await updatePdfWatermarkConfigDb(
+          uid,
+          email,
+          req.body,
+        );
+        const [extras, transactions] = await Promise.all([
+          getBillingAccountExtras(updatedSub),
+          listUserTransactions(uid, 20),
+        ]);
+        res.json(serializeEntitlement(updatedSub, extras, transactions));
+      } catch (error) {
+        if (isAppHttpError(error)) {
+          res.status(error.status).json({ error: error.message, code: error.code });
+          return;
+        }
+        if (isTransientDbError(error)) {
+          res.status(503).json({
+            error: 'Koneksi database sedang disiapkan. Silakan coba sesaat lagi.',
+            code: 'DB_UNAVAILABLE',
+          });
+          return;
+        }
+        console.error('Error in PUT /api/billing/pdf-watermark:', error);
+        res.status(500).json({
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Gagal menyimpan pengaturan watermark PDF.',
+        });
+      }
+    },
+  );
+
   app.post(
     '/api/billing/forms/check-and-increment',
     requireAuth,
@@ -729,6 +977,7 @@ async function startServer(): Promise<void> {
             allowed: true,
             effectiveTier: 'agency',
             formsCreatedTotal: result.formsCreatedTotal + 1,
+            formsCreatedThisMonth: result.formsCreatedThisMonth + 1,
             maxFormsTotal: null,
           });
           return;
@@ -765,30 +1014,199 @@ async function startServer(): Promise<void> {
     },
   );
 
+  app.get(
+    '/api/billing/referral/validate',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const uid = req.user!.uid;
+        const email = req.user!.email ?? `${uid}@forbuz.local`;
+        const rawCode = typeof req.query.code === 'string' ? req.query.code : '';
+        const validation = await validateReferralCodeForCheckout(uid, email, rawCode);
+        res.json({
+          valid: validation.valid,
+          code: validation.code ?? null,
+          discountPercent: REFERRAL_RECEIVER_DISCOUNT_PERCENT,
+          reason: validation.reason ?? null,
+        });
+      } catch (error) {
+        if (isTransientDbError(error)) {
+          res.status(503).json({
+            error: 'Koneksi database sedang disiapkan. Silakan coba sesaat lagi.',
+            code: 'DB_UNAVAILABLE',
+          });
+          return;
+        }
+        res.status(500).json({
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Gagal memvalidasi kode referral.',
+        });
+      }
+    },
+  );
+
   app.post(
     '/api/billing/checkout',
     requireAuth,
     async (req: AuthRequest, res: Response) => {
       const uid = req.user!.uid;
       const email = req.user!.email ?? `${uid}@forbuz.local`;
+      const rawItemKind = req.body?.itemKind === 'payg' ? 'payg' : 'pass';
+      const rawPaygItemId = req.body?.paygItemId;
       const rawTier = req.body?.planTier;
+      const rawDuration = req.body?.durationDays;
+      const rawReferralCode =
+        typeof req.body?.referralCode === 'string' ? req.body.referralCode.trim() : '';
+      const useCredit = Boolean(req.body?.useCredit);
 
-      if (rawTier !== 'pic' && rawTier !== 'creator' && rawTier !== 'agency') {
-        res.status(400).json({ error: 'Pilihan paket Pass tidak valid.' });
-        return;
+      let paygItemId: PaygItemId | null = null;
+      let planTier: PaidPlanTier | 'payg' = 'pic';
+      let durationDays: number = 30;
+
+      if (rawItemKind === 'payg') {
+        if (!isValidPaygItemId(rawPaygItemId)) {
+          res.status(400).json({ error: 'Pilihan item Ketengan tidak valid.' });
+          return;
+        }
+        if (rawReferralCode) {
+          res.status(400).json({
+            error: 'Kode referral tidak berlaku untuk pembelian Ketengan.',
+          });
+          return;
+        }
+        paygItemId = rawPaygItemId;
+        planTier = 'payg';
+        durationDays = PAYG_ITEMS[paygItemId].durationDays ?? 0;
+      } else {
+        if (rawTier !== 'pic' && rawTier !== 'creator' && rawTier !== 'agency') {
+          res.status(400).json({ error: 'Pilihan paket tidak valid.' });
+          return;
+        }
+        let parsedDurationDays: PassDurationDays = 30;
+        if (rawDuration !== undefined && rawDuration !== null) {
+          const parsedDuration = Number(rawDuration);
+          if (!isValidPassDurationDays(parsedDuration)) {
+            res.status(400).json({ error: 'Pilihan durasi paket tidak valid (30, 90, atau 180 hari).' });
+            return;
+          }
+          parsedDurationDays = parsedDuration;
+        }
+        planTier = rawTier;
+        durationDays = parsedDurationDays;
       }
 
-      const planTier: PaidPlanTier = rawTier;
-      const planDef = PLAN_DEFINITIONS[planTier];
-      const amount = planDef.promoPriceIdr;
-      const durationDays = planDef.durationDays ?? 30;
-      const referenceId = `FBZ-${planTier.toUpperCase()}-${Date.now()}-${crypto
-        .randomBytes(3)
-        .toString('hex')
-        .toUpperCase()}`;
+      const referenceId =
+        rawItemKind === 'payg' && paygItemId
+          ? `FBZ-PAYG-${paygItemId.toUpperCase()}-${Date.now()}-${crypto
+              .randomBytes(3)
+              .toString('hex')
+              .toUpperCase()}`
+          : `FBZ-${String(planTier).toUpperCase()}-${durationDays}D-${Date.now()}-${crypto
+              .randomBytes(3)
+              .toString('hex')
+              .toUpperCase()}`;
 
       try {
         await assertAccountSecuredDb(uid);
+        const sub = await getOrCreateSubscription(uid, email);
+        if (sub.isPermanentAgency || isPermanentAgencyEmail(sub.email)) {
+          res.status(400).json({
+            error:
+              'Akun ini sudah berstatus Business permanen dan tidak perlu berlangganan.',
+          });
+          return;
+        }
+
+        const extras = await getBillingAccountExtras(sub);
+
+        if (rawItemKind === 'pass') {
+          const currentResolved = resolveEffectiveTier(
+            sub.planTier,
+            sub.planExpiresAt ? sub.planExpiresAt.getTime() : null,
+            Date.now(),
+            sub.isPermanentAgency,
+          );
+          if (
+            currentResolved.isActivePass &&
+            PLAN_TIER_RANK[currentResolved.effectiveTier] >
+              PLAN_TIER_RANK[planTier as PaidPlanTier]
+          ) {
+            const activeUntil = sub.planExpiresAt
+              ? new Intl.DateTimeFormat('id-ID', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                }).format(sub.planExpiresAt)
+              : 'akhir masa aktif';
+            res.status(400).json({
+              error: `Anda masih memiliki ${PLAN_DEFINITIONS[currentResolved.effectiveTier].name} aktif hingga ${activeUntil}. Paket yang lebih rendah dapat dipilih setelah masa aktif saat ini berakhir.`,
+            });
+            return;
+          }
+        }
+
+        const baseAmount =
+          rawItemKind === 'payg' && paygItemId
+            ? PAYG_ITEMS[paygItemId].priceIdr
+            : getPlanDurationPrice(
+                planTier as PaidPlanTier,
+                durationDays as PassDurationDays,
+                extras.isFirstTimeBuyer,
+              );
+
+        let referralCodeUsed: string | null = null;
+        let referrerUid: string | null = null;
+        let referralDiscountIdr = 0;
+
+        if (rawItemKind === 'pass' && rawReferralCode) {
+          const refValidation = await validateReferralCodeForCheckout(
+            uid,
+            email,
+            rawReferralCode,
+          );
+          if (!refValidation.valid || !refValidation.code || !refValidation.referrerUid) {
+            res.status(400).json({
+              error: refValidation.reason || 'Kode referral tidak valid.',
+            });
+            return;
+          }
+          referralCodeUsed = refValidation.code;
+          referrerUid = refValidation.referrerUid;
+          referralDiscountIdr = computeReferralDiscountIdr(baseAmount);
+        }
+
+        const subtotalAfterReferral = Math.max(0, baseAmount - referralDiscountIdr);
+        const creditUsedIdr = useCredit
+          ? computeCreditUsageIdr(subtotalAfterReferral, extras.availableCreditIdr)
+          : 0;
+        const amount = Math.max(0, subtotalAfterReferral - creditUsedIdr);
+
+        if (amount === 0) {
+          if (!useCredit || creditUsedIdr <= 0 || creditUsedIdr < subtotalAfterReferral) {
+            res.status(400).json({
+              error: 'Saldo kredit tidak mencukupi untuk pembayaran penuh.',
+            });
+            return;
+          }
+          const paidCreditTx = await createAndApplyZeroAmountCreditTransaction({
+            referenceId,
+            uid,
+            itemKind: rawItemKind,
+            paygItemId,
+            planTier,
+            durationDays,
+            baseAmount,
+            referralCodeUsed,
+            referrerUid,
+            referralDiscountIdr,
+            creditUsedIdr,
+          });
+          res.json(serializeTransaction(paidCreditTx));
+          return;
+        }
+
         const apiKey = getPaymenkuApiKey();
         if (!apiKey) {
           res.status(503).json({
@@ -797,13 +1215,43 @@ async function startServer(): Promise<void> {
           });
           return;
         }
-        const sub = await getOrCreateSubscription(uid, email);
-        if (sub.isPermanentAgency || isPermanentAgencyEmail(sub.email)) {
-          res.status(400).json({
-            error:
-              'Akun ini sudah berstatus Agensi permanen dan tidak perlu berlangganan.',
-          });
-          return;
+
+        const reusable = await findReusablePendingTransaction({
+          uid,
+          itemKind: rawItemKind,
+          planTier,
+          durationDays,
+          paygItemId,
+          expectedAmount: amount,
+          referralCodeUsed,
+          creditUsedIdr,
+        });
+        if (reusable) {
+          if (reusable.trxId) {
+            const remote = await fetchPaymenkuTransactionStatus(reusable.trxId, apiKey);
+            if (
+              remote?.status === 'paid' &&
+              (remote.amount === null || remote.amount === reusable.amount)
+            ) {
+              await applyPaidTransactionIdempotent(
+                reusable.referenceId,
+                remote.paidAt ?? new Date(),
+              );
+              const paidTx =
+                (await getTransactionByReferenceId(reusable.referenceId)) ?? reusable;
+              res.json(serializeTransaction(paidTx));
+              return;
+            }
+            if (remote?.status === 'expired' || remote?.status === 'failed') {
+              await updateTransactionStatus(reusable.referenceId, remote.status);
+            } else {
+              res.json(serializeTransaction(reusable));
+              return;
+            }
+          } else {
+            res.json(serializeTransaction(reusable));
+            return;
+          }
         }
 
         const appUrl =
@@ -895,9 +1343,16 @@ async function startServer(): Promise<void> {
         await createPendingTransaction({
           referenceId,
           uid,
+          itemKind: rawItemKind,
+          paygItemId,
           planTier,
           durationDays,
+          baseAmount,
           amount,
+          referralCodeUsed,
+          referrerUid,
+          referralDiscountIdr,
+          creditUsedIdr,
           channelCode: usedChannel,
         });
 
@@ -996,14 +1451,27 @@ async function startServer(): Promise<void> {
           }
         }
 
+        if (
+          tx.status === 'pending' &&
+          tx.expiresAt &&
+          tx.expiresAt.getTime() <= Date.now()
+        ) {
+          await updateTransactionStatus(tx.referenceId, 'expired');
+          tx = (await getTransactionByReferenceId(tx.referenceId)) ?? {
+            ...tx,
+            status: 'expired',
+          };
+        }
+
         const [sub, transactions] = await Promise.all([
           getOrCreateSubscription(uid, email),
-          listUserTransactions(uid, 8),
+          listUserTransactions(uid, 20),
         ]);
+        const extras = await getBillingAccountExtras(sub);
 
         res.json({
           transaction: serializeTransaction(tx),
-          entitlement: serializeEntitlement(sub, transactions),
+          entitlement: serializeEntitlement(sub, extras, transactions),
         });
       } catch (error) {
         if (isTransientDbError(error)) {
@@ -1262,6 +1730,7 @@ async function startServer(): Promise<void> {
     setTimeout(() => {
       void backfillLegacyUsersOnBootDb().catch(() => {});
       void ensureFormQuotaColumnsDb().catch(() => {});
+      void ensurePasswordResetSchemaDb().catch(() => {});
       void checkStorageAndNotifyIfNeeded();
     }, 15_000);
     setInterval(() => {

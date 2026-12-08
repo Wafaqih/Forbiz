@@ -523,6 +523,118 @@ export async function deleteSensitiveFilesForForm(formId: string): Promise<void>
   }
 }
 
+export async function storeEncryptedPaymentProofFile(input: {
+  ownerId: string;
+  sourceType: string;
+  sourceId: string;
+  proofId: string;
+  plaintext: Buffer;
+}): Promise<{ storagePath: string; storageProvider: 'r2' | 'vault' }> {
+  const safeOwner = input.ownerId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeSourceType = input.sourceType.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeSourceId = input.sourceId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeProofId = input.proofId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const objectKey = `sensitive/payment-proofs/${safeOwner}/${safeSourceType}/${safeSourceId}/${safeProofId}.enc`;
+  const encrypted = encryptSensitiveBuffer(input.plaintext);
+  const storagePath = `${SENSITIVE_STORAGE_PREFIX}${objectKey}`;
+
+  const r2 = getR2Credentials();
+  if (r2) {
+    const client = getR2Client(r2);
+    await client.send(
+      new PutObjectCommand({
+        Bucket: r2.bucketName,
+        Key: objectKey,
+        Body: encrypted,
+        ContentType: 'application/octet-stream',
+        Metadata: {
+          'x-forbiz-encrypted': 'aes-256-gcm-v1',
+        },
+      }),
+    );
+    return { storagePath, storageProvider: 'r2' };
+  }
+
+  MEMORY_VAULT_STORE.set(objectKey, encrypted);
+  try {
+    const targetPath = resolveConfinedLocalVaultPath(objectKey);
+    await fs.mkdir(path.dirname(targetPath), { recursive: true });
+    await fs.writeFile(targetPath, encrypted);
+  } catch (err) {
+    console.warn('Local disk payment proof write skipped, using in-memory vault store:', err);
+  }
+  return { storagePath, storageProvider: 'vault' };
+}
+
+export async function deleteEncryptedSensitiveObject(storagePath: string): Promise<void> {
+  if (!isSensitiveStoragePath(storagePath)) return;
+  let objectKey: string;
+  try {
+    objectKey = extractSensitiveObjectKey(storagePath);
+  } catch {
+    return;
+  }
+
+  const r2 = getR2Credentials();
+  if (r2) {
+    try {
+      const client = getR2Client(r2);
+      await client.send(
+        new DeleteObjectCommand({
+          Bucket: r2.bucketName,
+          Key: objectKey,
+        }),
+      );
+    } catch (err) {
+      console.warn('Best-effort R2 single object cleanup error:', err);
+    }
+  }
+
+  MEMORY_VAULT_STORE.delete(objectKey);
+
+  try {
+    const targetPath = resolveConfinedLocalVaultPath(objectKey);
+    await fs.rm(targetPath, { force: true });
+  } catch {
+    // Best-effort local cleanup
+  }
+}
+
+export async function deletePaymentProofFilesForSource(
+  ownerId: string,
+  sourceType: string,
+  sourceId: string,
+  storagePaths: string[] = [],
+): Promise<void> {
+  for (const sp of storagePaths) {
+    await deleteEncryptedSensitiveObject(sp);
+  }
+  const safeOwner = ownerId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeSourceType = sourceType.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeSourceId = sourceId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (!safeOwner || !safeSourceType || !safeSourceId) return;
+
+  const prefix = `sensitive/payment-proofs/${safeOwner}/${safeSourceType}/${safeSourceId}/`;
+  try {
+    await deleteR2ObjectsByPrefix(prefix);
+  } catch (err) {
+    console.warn('Best-effort R2 payment proofs source cleanup error:', err);
+  }
+  for (const key of Array.from(MEMORY_VAULT_STORE.keys())) {
+    if (key.startsWith(prefix)) {
+      MEMORY_VAULT_STORE.delete(key);
+    }
+  }
+  try {
+    const dirPath = resolveConfinedLocalVaultPath(
+      `sensitive/payment-proofs/${safeOwner}/${safeSourceType}/${safeSourceId}`,
+    );
+    await fs.rm(dirPath, { recursive: true, force: true });
+  } catch {
+    // Best-effort local cleanup
+  }
+}
+
 function matchesUploadCategoryServer(
   fileName: string,
   contentType: string,

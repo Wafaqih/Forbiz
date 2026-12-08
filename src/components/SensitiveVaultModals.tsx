@@ -28,6 +28,7 @@ import type { UploadedFileAnswer } from '@/src/types/form';
 import {
   fetchDecryptedSensitiveFileBlob,
   getSensitiveVaultLogs,
+  requestFormSensitiveVaultResetOtp,
   resetFormSensitiveVaultPassword,
   setFormSensitiveVaultPassword,
   unlockFormSensitiveVault,
@@ -120,7 +121,11 @@ export function FormVaultSettingsModal({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [confirmEmail, setConfirmEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpMaskedEmail, setOtpMaskedEmail] = useState('');
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [otpCooldown, setOtpCooldown] = useState(0);
   const [showPasswords, setShowPasswords] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -131,13 +136,23 @@ export function FormVaultSettingsModal({
   const [logsError, setLogsError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (otpCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setOtpCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCooldown]);
+
+  useEffect(() => {
     if (!open) return;
     setTab(readOnly || initialTab === 'logs' ? 'logs' : 'password');
     setForgotMode(!readOnly && hasVaultPassword && initialTab === 'reset');
     setCurrentPassword('');
     setNewPassword('');
     setConfirmPassword('');
-    setConfirmEmail('');
+    setOtpCode('');
+    setOtpSent(false);
+    setOtpMaskedEmail('');
     setShowPasswords(false);
     setError(null);
     setSuccessMsg(null);
@@ -190,14 +205,35 @@ export function FormVaultSettingsModal({
 
   const isResetFlow = hasVaultPassword && forgotMode;
 
+  const handleRequestResetOtp = async () => {
+    if (readOnly || sendingOtp || otpCooldown > 0) return;
+    setError(null);
+    setSuccessMsg(null);
+    setSendingOtp(true);
+    try {
+      const res = await requestFormSensitiveVaultResetOtp(formId);
+      setOtpSent(true);
+      setOtpMaskedEmail(res.maskedEmail || ownerEmail);
+      setOtpCooldown(res.cooldownSeconds || 60);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengirim kode OTP ke email pemilik akun.',
+      );
+    } finally {
+      setSendingOtp(false);
+    }
+  };
+
   const handleSubmitPasswordForm = async (e: FormEvent) => {
     e.preventDefault();
     if (readOnly || saving) return;
     setError(null);
     setSuccessMsg(null);
 
-    if (isResetFlow && !confirmEmail.trim()) {
-      setError('Masukkan email pemilik akun untuk konfirmasi reset.');
+    if (isResetFlow && !/^\d{6}$/.test(otpCode.trim())) {
+      setError('Masukkan kode OTP 6 digit yang dikirim ke email pemilik akun.');
       return;
     }
     if (!isResetFlow && hasVaultPassword && !currentPassword) {
@@ -217,10 +253,12 @@ export function FormVaultSettingsModal({
     try {
       if (isResetFlow) {
         await resetFormSensitiveVaultPassword(formId, {
+          otp: otpCode.trim(),
           newPassword,
-          confirmEmail: confirmEmail.trim(),
         });
-        setConfirmEmail('');
+        setOtpCode('');
+        setOtpSent(false);
+        setOtpMaskedEmail('');
         setNewPassword('');
         setConfirmPassword('');
         setForgotMode(false);
@@ -266,7 +304,7 @@ export function FormVaultSettingsModal({
     setError(null);
     setSuccessMsg(null);
     setCurrentPassword('');
-    setConfirmEmail('');
+    setOtpCode('');
   };
 
   return (
@@ -279,7 +317,7 @@ export function FormVaultSettingsModal({
         aria-labelledby={titleId}
         aria-describedby={descId}
         tabIndex={-1}
-        className="relative z-10 w-full sm:max-w-lg max-h-[92vh] bg-white border border-slate-200 rounded-t-[20px] sm:rounded-[20px] shadow-[0_16px_48px_rgba(20,35,65,0.16)] flex flex-col overflow-hidden focus:outline-none"
+        className="relative z-10 w-full sm:max-w-lg max-h-[92dvh] bg-white border border-slate-200 rounded-t-[20px] sm:rounded-[20px] shadow-[0_16px_48px_rgba(20,35,65,0.16)] flex flex-col overflow-hidden focus:outline-none"
       >
         {/* Header */}
         <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
@@ -361,10 +399,12 @@ export function FormVaultSettingsModal({
                 <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1">
                   <p className="font-semibold flex items-center gap-1.5">
                     <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                    <span>Pemulihan Password Brankas</span>
+                    <span>Pemulihan Password Brankas via OTP</span>
                   </p>
                   <p className="leading-relaxed">
-                    File responden tetap tersimpan aman dan bisa dibuka dengan password baru. Konfirmasikan email pemilik akun ({ownerEmail}) untuk melanjutkan.
+                    {ownerEmail
+                      ? 'File responden tetap tersimpan aman dan bisa dibuka dengan password baru. Minta kode OTP 6 digit yang akan dikirim ke email pemilik akun Anda.'
+                      : 'Akun Anda belum memiliki alamat email. Tambahkan email atau kaitkan akun Google di menu Akun terlebih dahulu untuk menerima kode OTP reset brankas.'}
                   </p>
                 </div>
               ) : (
@@ -393,30 +433,63 @@ export function FormVaultSettingsModal({
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-1.5">
                       <label
-                        htmlFor="vault-reset-email"
+                        htmlFor="vault-reset-otp"
                         className="block text-xs sm:text-sm font-semibold text-slate-800"
                       >
-                        Email Pemilik Akun
+                        Kode OTP Email
                       </label>
                       <button
                         type="button"
-                        disabled={saving}
+                        disabled={saving || sendingOtp}
                         onClick={() => toggleForgotMode(false)}
                         className="text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer whitespace-nowrap disabled:opacity-50"
                       >
                         Gunakan password lama
                       </button>
                     </div>
-                    <input
-                      id="vault-reset-email"
-                      type="email"
-                      required
-                      disabled={saving}
-                      value={confirmEmail}
-                      onChange={(e) => setConfirmEmail(e.target.value)}
-                      placeholder={ownerEmail || 'nama@email.com'}
-                      className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-shadow disabled:bg-slate-50 disabled:text-slate-500"
-                    />
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="vault-reset-otp"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        required
+                        disabled={saving || !ownerEmail}
+                        value={otpCode}
+                        onChange={(e) =>
+                          setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                        }
+                        placeholder="000000"
+                        className="min-w-0 flex-1 px-3.5 py-2.5 text-sm font-mono tracking-[0.25em] text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 transition-shadow disabled:bg-slate-50 disabled:text-slate-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={saving || sendingOtp || otpCooldown > 0 || !ownerEmail}
+                        onClick={() => void handleRequestResetOtp()}
+                        className="shrink-0 min-h-10 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                      >
+                        {sendingOtp && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+                        <span>
+                          {sendingOtp
+                            ? 'Mengirim...'
+                            : otpCooldown > 0
+                              ? `Kirim Ulang (${otpCooldown}d)`
+                              : otpSent
+                                ? 'Kirim Ulang'
+                                : 'Kirim Kode OTP'}
+                        </span>
+                      </button>
+                    </div>
+                    {otpSent && (
+                      <p className="mt-1.5 text-xs text-slate-600">
+                        Kode OTP 6 digit telah dikirim ke{' '}
+                        <span className="font-semibold text-slate-800">
+                          {otpMaskedEmail || ownerEmail}
+                        </span>
+                        . Berlaku 10 menit.
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div>
@@ -774,7 +847,7 @@ export function VaultUnlockModal({
         aria-labelledby={titleId}
         aria-describedby={descId}
         tabIndex={-1}
-        className="relative z-10 w-full sm:max-w-md max-h-[92vh] bg-white border border-slate-200 rounded-t-[20px] sm:rounded-[20px] shadow-[0_16px_48px_rgba(20,35,65,0.16)] flex flex-col overflow-hidden focus:outline-none"
+        className="relative z-10 w-full sm:max-w-md max-h-[92dvh] bg-white border border-slate-200 rounded-t-[20px] sm:rounded-[20px] shadow-[0_16px_48px_rgba(20,35,65,0.16)] flex flex-col overflow-hidden focus:outline-none"
       >
         {/* Header */}
         <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 shrink-0">
@@ -1112,7 +1185,7 @@ export function SensitiveFilePreviewModal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className="relative z-10 w-full sm:max-w-3xl max-h-[94vh] bg-white border border-slate-200 rounded-t-[20px] sm:rounded-[20px] shadow-[0_16px_48px_rgba(20,35,65,0.22)] flex flex-col overflow-hidden focus:outline-none"
+        className="relative z-10 w-full sm:max-w-3xl max-h-[94dvh] bg-white border border-slate-200 rounded-t-[20px] sm:rounded-[20px] shadow-[0_16px_48px_rgba(20,35,65,0.22)] flex flex-col overflow-hidden focus:outline-none"
       >
         {/* Header */}
         <div className="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 bg-white shrink-0">

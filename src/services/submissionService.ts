@@ -1,13 +1,14 @@
-import type {
-  FormQuestion,
-  FormSummary,
-  MetricsRowAnswer,
-  QuestionAnswerValue,
-  QuestionSnapshot,
-  SubmissionRecord,
-  UploadedFileAnswer,
-  UploadFileCategory,
-  UploadSettings,
+import {
+  isNonInputQuestionType,
+  type FormQuestion,
+  type FormSummary,
+  type MetricsRowAnswer,
+  type QuestionAnswerValue,
+  type QuestionSnapshot,
+  type SubmissionRecord,
+  type UploadedFileAnswer,
+  type UploadFileCategory,
+  type UploadSettings,
 } from '@/src/types/form';
 import type {
   SocialMediaAnswer,
@@ -380,6 +381,13 @@ export interface SubmitFormInput {
   otherTeamInputs?: Record<string, string>;
   pendingFiles: Record<string, File>;
   pendingMultiFiles?: Record<string, File[]>;
+  stageId?: string;
+  existingSubmissionId?: string;
+}
+
+export interface StageProgressResult {
+  submission: SubmissionRecord | null;
+  rejectedStage1Submission: SubmissionRecord | null;
 }
 
 export interface SubmitFormResult {
@@ -408,6 +416,7 @@ export interface SubmitRevisionInput {
   existingFileAnswers?: Record<string, UploadedFileAnswer>;
   pendingMultiFiles?: Record<string, File[]>;
   existingMultiFileAnswers?: Record<string, UploadedFileAnswer[]>;
+  stageId?: string;
 }
 
 async function buildFinalSubmissionAnswers(input: {
@@ -441,11 +450,7 @@ async function buildFinalSubmissionAnswers(input: {
   const finalAnswers: Record<string, QuestionAnswerValue> = {};
 
   for (const question of questions) {
-    if (
-      question.type === 'read_only_text' ||
-      question.type === 'content_block' ||
-      question.type === 'separator'
-    ) {
+    if (isNonInputQuestionType(question.type)) {
       continue;
     }
     if (question.type === 'upload_file') {
@@ -659,12 +664,7 @@ async function buildFinalSubmissionAnswers(input: {
   }
 
   const questionSnapshots: QuestionSnapshot[] = questions
-    .filter(
-      (q) =>
-        q.type !== 'read_only_text' &&
-        q.type !== 'content_block' &&
-        q.type !== 'separator',
-    )
+    .filter((q) => !isNonInputQuestionType(q.type))
     .map((q) => ({
       id: q.id,
       title: q.title,
@@ -688,8 +688,10 @@ export async function submitFormResponse(
     otherTeamInputs = {},
     pendingFiles,
     pendingMultiFiles = {},
+    stageId,
+    existingSubmissionId,
   } = input;
-  const submissionId = generateClientSubmissionId();
+  const submissionId = existingSubmissionId || generateClientSubmissionId();
   const cleanUserName = (userName.trim() || 'Pengguna').slice(0, 80);
 
   const hasAnyPendingUpload =
@@ -706,18 +708,20 @@ export async function submitFormResponse(
         'Formulir sudah ditutup atau tidak lagi menerima jawaban.',
       );
     }
-    if (isFormQuotaFull(preCheck.form)) {
-      throw new Error('Kuota pengisian formulir sudah penuh.');
-    }
-    if (
-      typeof preCheck.form.perUserResponseLimit === 'number' &&
-      preCheck.form.perUserResponseLimit >= 1
-    ) {
-      const currentUserCount = await getMyFormSubmissionCount(form.id);
-      if (currentUserCount >= preCheck.form.perUserResponseLimit) {
-        throw new Error(
-          `Anda telah mencapai batas maksimal pengisian (${preCheck.form.perUserResponseLimit} kali) untuk formulir ini.`,
-        );
+    if (!existingSubmissionId) {
+      if (isFormQuotaFull(preCheck.form)) {
+        throw new Error('Kuota pengisian formulir sudah penuh.');
+      }
+      if (
+        typeof preCheck.form.perUserResponseLimit === 'number' &&
+        preCheck.form.perUserResponseLimit >= 1
+      ) {
+        const currentUserCount = await getMyFormSubmissionCount(form.id);
+        if (currentUserCount >= preCheck.form.perUserResponseLimit) {
+          throw new Error(
+            `Anda telah mencapai batas maksimal pengisian (${preCheck.form.perUserResponseLimit} kali) untuk formulir ini.`,
+          );
+        }
       }
     }
   }
@@ -741,6 +745,7 @@ export async function submitFormResponse(
       userName: cleanUserName,
       answers: finalAnswers,
       questionSnapshots,
+      ...(stageId ? { stageId } : {}),
     },
     timeoutMs: 20000,
   });
@@ -774,6 +779,30 @@ export async function getMyRevisionSubmission(
       (error.status === 401 || error.status === 403 || error.status === 404)
     ) {
       return null;
+    }
+    throw error;
+  }
+}
+
+export async function getMyStageProgress(
+  formId: string,
+): Promise<StageProgressResult> {
+  try {
+    const res = await apiFetch<StageProgressResult>(
+      `/api/forms/${encodeURIComponent(formId)}/my-stage-progress`,
+    );
+    return {
+      submission: res.submission ? hydrateTimestamps(res.submission) : null,
+      rejectedStage1Submission: res.rejectedStage1Submission
+        ? hydrateTimestamps(res.rejectedStage1Submission)
+        : null,
+    };
+  } catch (error) {
+    if (
+      error instanceof ApiError &&
+      (error.status === 401 || error.status === 403 || error.status === 404)
+    ) {
+      return { submission: null, rejectedStage1Submission: null };
     }
     throw error;
   }
@@ -820,6 +849,7 @@ export async function submitRevisionResponse(
     existingFileAnswers = {},
     pendingMultiFiles = {},
     existingMultiFileAnswers = {},
+    stageId,
   } = input;
   const cleanUserName = (userName.trim() || 'Pengguna').slice(0, 80);
 
@@ -844,6 +874,7 @@ export async function submitRevisionResponse(
         userName: cleanUserName,
         answers: finalAnswers,
         questionSnapshots,
+        ...(stageId ? { stageId } : {}),
       },
       timeoutMs: 20000,
     },

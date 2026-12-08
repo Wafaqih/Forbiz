@@ -3,6 +3,7 @@ import { Loader2 } from 'lucide-react';
 import { ErrorBoundary } from '@/src/components/ErrorBoundary';
 import { MaintenanceProvider } from '@/src/components/MaintenanceGuard';
 import { ThemeProvider } from '@/src/contexts/ThemeContext';
+import { AboutPage } from '@/src/features/about/AboutPage';
 import { AccountPage } from '@/src/features/account/AccountPage';
 import { InviteAcceptPage } from '@/src/features/account/InviteAcceptPage';
 import { PublicProfilePage } from '@/src/features/account/PublicProfilePage';
@@ -18,6 +19,8 @@ import { TemplateBuilderPage } from '@/src/features/forms/TemplateBuilderPage';
 import { TemplatePreviewPage } from '@/src/features/forms/TemplatePreviewPage';
 import { LiveSheetPage } from '@/src/features/live-sheet/LiveSheetPage';
 import { SharedLiveSheetPage } from '@/src/features/live-sheet/SharedLiveSheetPage';
+import { SheetsPage } from '@/src/features/live-sheet/SheetsPage';
+import { TakeItemLiveSheetPage } from '@/src/features/live-sheet/TakeItemLiveSheetPage';
 import { TakeItemEditorPage } from '@/src/features/take-item/TakeItemEditorPage';
 import { TakeItemPublicPage } from '@/src/features/take-item/TakeItemPublicPage';
 import { TakeItemsPage } from '@/src/features/take-item/TakeItemsPage';
@@ -74,6 +77,11 @@ function AppRoutes() {
                         path="/take-items/:listId/edit"
                         element={<TakeItemEditorPage />}
                       />
+                      <Route
+                        path="/take-items/:listId/sheet"
+                        element={<TakeItemLiveSheetPage />}
+                      />
+                      <Route path="/sheets" element={<SheetsPage />} />
                       <Route path="/submitted" element={<SubmittedFormsPage />} />
                       <Route
                         path="/submitted/:submissionId"
@@ -82,6 +90,7 @@ function AppRoutes() {
                       <Route path="/recap" element={<RecapPage />} />
                       <Route path="/finance" element={<FinancePage />} />
                       <Route path="/account" element={<AccountPage />} />
+                      <Route path="/about" element={<AboutPage />} />
                       <Route
                         path="/u/:username"
                         element={<PublicProfilePage />}

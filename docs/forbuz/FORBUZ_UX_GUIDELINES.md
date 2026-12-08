@@ -326,11 +326,11 @@ Hindari membuat alur yang hanya mendokumentasikan jalur sukses.
 
 ## 4.10 Contoh aktual: Finance dan Billing
 
-**[FAKTA PRODUK]** Forbuz memiliki paket Starter, PIC Pass, Creator Pass, dan Agency Pass; Pass berbayar berdurasi 30 hari per transaksi dan tidak menggunakan auto-debit menurut dokumentasi produk. Checkout menggunakan Paymenku QRIS, dan aktivasi paket dilakukan setelah verifikasi transaksi.
+**[FAKTA PRODUK]** Forbuz memiliki paket Starter, Plus, Pro, dan Business; paket berbayar berdurasi 30 hari per transaksi dan tidak menggunakan auto-debit menurut dokumentasi produk. Checkout menggunakan Paymenku QRIS, dan aktivasi paket dilakukan setelah verifikasi transaksi.
 
 **[ATURAN UX]**
 - Bedakan harga yang ditagihkan saat checkout dari harga normal/referensi bila keduanya ditampilkan.
-- Jelaskan durasi Pass dan bahwa tidak ada auto-debit bila informasi itu ditampilkan.
+- Jelaskan durasi paket dan bahwa tidak ada auto-debit bila informasi itu ditampilkan.
 - Tampilkan status transaksi sesuai status backend, bukan berdasarkan halaman checkout yang baru dibuka.
 - Jangan menyatakan paket aktif sebelum pembayaran diverifikasi dan diterapkan.
 - Jika status pembayaran belum pasti, gunakan status menunggu verifikasi dan berikan cara memeriksa kembali bila tersedia.

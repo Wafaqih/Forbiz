@@ -1,6 +1,7 @@
-import { jsPDF } from 'jspdf';
+import { GState, jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
+import type { PdfWatermarkConfig } from '@/src/config/plans';
 import type { RecapBasis } from '@/src/types/recap';
 
 export interface RecapPdfExportInput {
@@ -16,6 +17,7 @@ export interface RecapPdfExportInput {
   teamFilterLabel?: string;
   rows: Array<{
     label: string;
+    supportingText?: string;
     count: number;
     unitFee: number;
     subtotal: number;
@@ -27,6 +29,20 @@ export interface RecapPdfExportInput {
   paymentSummaryText?: string;
   grandTotalPayment: number;
   watermark?: boolean;
+  allowCustomWatermark?: boolean;
+  customWatermark?: PdfWatermarkConfig | null;
+  proofAttachments?: RecapPdfProofAttachment[];
+}
+
+export interface RecapPdfProofAttachment {
+  scopeLabel: string;
+  fileName: string;
+  caption?: string;
+  contentType: string;
+  imageDataUrl?: string;
+  imageFormat?: 'PNG' | 'JPEG';
+  width?: number;
+  height?: number;
 }
 
 function formatRupiahPlain(amount: number): string {
@@ -83,18 +99,47 @@ export async function exportRecapToPdf(
     format: 'a4',
   });
 
-  const logo = await loadLogoPngDataUrl('/assets/logo/Forbuz-logo-new.png');
+  const customCfg =
+    input.allowCustomWatermark && input.customWatermark?.enabled
+      ? input.customWatermark
+      : null;
+  const customLogoSrc = customCfg?.logoUrl?.trim() || '';
+  const customText = customCfg?.text?.trim() || '';
+  const customStyle = customCfg?.style === 'footer' ? 'footer' : 'diagonal';
+  const hasCustomBranding = Boolean(customLogoSrc || customText);
+
+  const customLogo = customLogoSrc ? await loadLogoPngDataUrl(customLogoSrc) : null;
+  const fallbackLogo = customLogo
+    ? null
+    : await loadLogoPngDataUrl('/assets/logo/Forbuz-logo-new.png');
+  const headerLogo = customLogo ?? fallbackLogo;
 
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 14;
   const contentWidth = pageWidth - margin * 2;
   let cursorY = 14;
 
-  // Brand header with Forbuz logo
-  if (logo) {
-    const logoHeightMm = 7.5;
-    const logoWidthMm = logoHeightMm * (logo.width / logo.height);
-    doc.addImage(logo.dataUrl, 'PNG', margin, cursorY - 1, logoWidthMm, logoHeightMm);
+  // Brand header with custom logo (if set) or Forbuz logo
+  if (headerLogo) {
+    const maxLogoH = customLogo ? 9.5 : 7.5;
+    const maxLogoW = 46;
+    const aspect =
+      headerLogo.height > 0 ? headerLogo.width / headerLogo.height : 1;
+    let logoHeightMm = maxLogoH;
+    let logoWidthMm = logoHeightMm * aspect;
+    if (logoWidthMm > maxLogoW) {
+      logoWidthMm = maxLogoW;
+      logoHeightMm = logoWidthMm / aspect;
+    }
+    const logoOffsetY = (maxLogoH - logoHeightMm) / 2;
+    doc.addImage(
+      headerLogo.dataUrl,
+      'PNG',
+      margin,
+      cursorY - 1 + logoOffsetY,
+      logoWidthMm,
+      logoHeightMm,
+    );
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8);
@@ -258,7 +303,10 @@ export async function exportRecapToPdf(
   }
 
   const bodyRows = input.rows.map((row) => {
-    const cells = [row.label, formatNumberPlain(row.count)];
+    const labelCell = row.supportingText
+      ? `${row.label}\n${row.supportingText}`
+      : row.label;
+    const cells = [labelCell, formatNumberPlain(row.count)];
     if (input.includePayment) {
       cells.push(formatRupiahPlain(row.unitFee), formatRupiahPlain(row.subtotal));
     }
@@ -338,6 +386,139 @@ export async function exportRecapToPdf(
     theme: 'grid',
   });
 
+  // Payment proof attachments appendix (images + optional PDF listing)
+  const proofAttachments = input.proofAttachments ?? [];
+  if (proofAttachments.length > 0) {
+    const pageHeight = doc.internal.pageSize.getHeight();
+    doc.addPage();
+    cursorY = 16;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(15, 23, 42);
+    doc.text(
+      `Lampiran Bukti Pembayaran (${proofAttachments.length} file)`,
+      margin,
+      cursorY,
+    );
+    cursorY += 3;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(
+      'Bukti transaksi yang dilampirkan pada pembayaran rekapitulasi ini.',
+      margin,
+      cursorY + 2,
+    );
+    cursorY += 8;
+
+    const imageAttachments = proofAttachments.filter(
+      (a) => Boolean(a.imageDataUrl && a.imageFormat),
+    );
+    const pdfOnlyAttachments = proofAttachments.filter((a) => !a.imageDataUrl);
+
+    for (let idx = 0; idx < imageAttachments.length; idx += 1) {
+      const att = imageAttachments[idx];
+      const headerHeight = att.caption ? 13 : 9;
+      if (cursorY + headerHeight + 55 > pageHeight - 16) {
+        doc.addPage();
+        cursorY = 16;
+      }
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.5);
+      doc.setTextColor(15, 23, 42);
+      const headerText = `${idx + 1}. [${att.scopeLabel}] ${att.fileName}`;
+      const headerLines = doc.splitTextToSize(headerText, contentWidth);
+      doc.text(headerLines, margin, cursorY);
+      cursorY += headerLines.length * 4.2;
+
+      if (att.caption) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(8.5);
+        doc.setTextColor(71, 85, 105);
+        const capLines = doc.splitTextToSize(att.caption, contentWidth);
+        doc.text(capLines, margin, cursorY);
+        cursorY += capLines.length * 4;
+      }
+
+      const maxBoxW = contentWidth;
+      const maxBoxH = Math.min(115, pageHeight - 18 - cursorY);
+      const natW = Math.max(1, att.width ?? 800);
+      const natH = Math.max(1, att.height ?? 600);
+      const aspect = natW / natH;
+
+      let drawW = maxBoxW;
+      let drawH = drawW / aspect;
+      if (drawH > maxBoxH) {
+        drawH = maxBoxH;
+        drawW = drawH * aspect;
+      }
+
+      doc.setDrawColor(226, 232, 240);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(margin, cursorY, drawW, drawH, 1.5, 1.5, 'S');
+      doc.addImage(
+        att.imageDataUrl!,
+        att.imageFormat!,
+        margin,
+        cursorY,
+        drawW,
+        drawH,
+      );
+      cursorY += drawH + 8;
+    }
+
+    if (pdfOnlyAttachments.length > 0) {
+      if (cursorY > pageHeight - 45) {
+        doc.addPage();
+        cursorY = 16;
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(15, 23, 42);
+      doc.text(
+        'Lampiran Bukti Berformat PDF (Dapat Diunduh di Forbuz)',
+        margin,
+        cursorY,
+      );
+      cursorY += 3;
+
+      autoTable(doc, {
+        startY: cursorY,
+        margin: { left: margin, right: margin },
+        head: [['No', 'Cakupan', 'Nama File PDF', 'Keterangan']],
+        body: pdfOnlyAttachments.map((att, idx) => [
+          String(idx + 1),
+          att.scopeLabel,
+          att.fileName,
+          att.caption || '-',
+        ]),
+        styles: {
+          font: 'helvetica',
+          fontSize: 8.5,
+          cellPadding: { top: 2.2, right: 3, bottom: 2.2, left: 3 },
+          textColor: [30, 41, 59],
+          lineColor: [226, 232, 240],
+          lineWidth: 0.2,
+        },
+        headStyles: {
+          fillColor: [248, 250, 252],
+          textColor: [71, 85, 105],
+          fontStyle: 'bold',
+        },
+        columnStyles: {
+          0: { halign: 'center', cellWidth: 12 },
+          1: { halign: 'left', cellWidth: 40 },
+          2: { halign: 'left' },
+          3: { halign: 'left', cellWidth: 46 },
+        },
+        theme: 'grid',
+      });
+    }
+  }
+
   // Page numbers & export timestamp footer on every page
   const totalPages = doc.getNumberOfPages();
   const exportTimeText = new Intl.DateTimeFormat('id-ID', {
@@ -351,11 +532,58 @@ export async function exportRecapToPdf(
   for (let i = 1; i <= totalPages; i += 1) {
     doc.setPage(i);
     const pageHeight = doc.internal.pageSize.getHeight();
+
+    // Custom diagonal watermark overlay (text or logo)
+    if (hasCustomBranding && customStyle === 'diagonal') {
+      if (customText) {
+        doc.saveGraphicsState();
+        doc.setGState(new GState({ opacity: 0.09 }));
+        doc.setFont('helvetica', 'bold');
+        const watermarkFontSize =
+          customText.length > 36 ? 22 : customText.length > 22 ? 28 : 34;
+        doc.setFontSize(watermarkFontSize);
+        doc.setTextColor(71, 85, 105);
+        doc.text(customText, pageWidth / 2, pageHeight / 2, {
+          align: 'center',
+          baseline: 'middle',
+          angle: 35,
+        });
+        doc.restoreGraphicsState();
+      } else if (customLogo) {
+        const maxWmSize = 68;
+        const wmAspect =
+          customLogo.height > 0 ? customLogo.width / customLogo.height : 1;
+        let wmW = maxWmSize;
+        let wmH = wmW / wmAspect;
+        if (wmH > maxWmSize) {
+          wmH = maxWmSize;
+          wmW = wmH * wmAspect;
+        }
+        doc.saveGraphicsState();
+        doc.setGState(new GState({ opacity: 0.08 }));
+        doc.addImage(
+          customLogo.dataUrl,
+          'PNG',
+          (pageWidth - wmW) / 2,
+          (pageHeight - wmH) / 2,
+          wmW,
+          wmH,
+        );
+        doc.restoreGraphicsState();
+      }
+    }
+
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(148, 163, 184);
     doc.text(`Diekspor ${exportTimeText}`, margin, pageHeight - 8);
-    if (input.watermark !== false) {
+    if (hasCustomBranding) {
+      if (customText) {
+        doc.text(customText, pageWidth / 2, pageHeight - 8, {
+          align: 'center',
+        });
+      }
+    } else if (input.watermark !== false) {
       doc.text('Dibuat dengan Forbuz', pageWidth / 2, pageHeight - 8, {
         align: 'center',
       });

@@ -1,4 +1,4 @@
-import type { FormEvent, KeyboardEvent } from 'react';
+import { useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
   AlertCircle,
   Check,
@@ -8,12 +8,14 @@ import {
   Loader2,
   Mail,
   Power,
+  QrCode,
   RefreshCw,
   UserPlus,
   Users,
 } from 'lucide-react';
 import { AccountRoleBadge } from '@/src/components/AccountRoleBadge';
-import type { PaidPlanTier } from '@/src/config/plans';
+import { QrCodeModal } from '@/src/components/QrCodeModal';
+import type { PaidPlanTier, PaygItemId } from '@/src/config/plans';
 import type {
   TeamConnection,
   TeamInvite,
@@ -64,7 +66,11 @@ interface AccountTeamTabProps {
   onOpenConnectionDetail: (connectionId: string) => void;
   onOpenJoinedConnectionDetail: (connectionId: string) => void;
   onRemoveConnection: (connectionId: string) => Promise<void>;
-  onOpenUpgradeModal: (reason?: string, tier?: PaidPlanTier) => void;
+  onOpenUpgradeModal: (
+    reason?: string,
+    tier?: PaidPlanTier,
+    options?: { tab?: 'pass' | 'payg'; paygItem?: PaygItemId },
+  ) => void;
 }
 
 export function AccountTeamTab({
@@ -110,6 +116,8 @@ export function AccountTeamTab({
   onRemoveConnection,
   onOpenUpgradeModal,
 }: AccountTeamTabProps) {
+  const [inviteQrOpen, setInviteQrOpen] = useState(false);
+
   const tabs: { id: AccountTeamTabId; label: string }[] = [
     { id: 'member', label: `Anggota (${myConnections.length})` },
     { id: 'partner', label: `Partner/Tim (${partnerConnections.length})` },
@@ -159,7 +167,7 @@ export function AccountTeamTab({
               <p className="mt-0.5 text-xs text-slate-500">
                 {isCreator
                   ? 'Kelola Anggota dan Partner/Tim Anda, atau terima undangan dari Kreator lain.'
-                  : `Undang hingga ${maxMembers ?? 10} Anggota, atau terima undangan sebagai Anggota maupun Partner/Tim.`}
+                  : `Undang hingga ${maxMembers ?? 10} Anggota & ${maxPartners ?? 2} Partner/Tim, atau terima undangan sebagai Anggota maupun Partner/Tim.`}
               </p>
             </div>
           </div>
@@ -231,19 +239,20 @@ export function AccountTeamTab({
               {activeTab === 'partner' && maxPartners === 0 ? (
                 <div className="p-4 sm:p-5 bg-slate-50/70 border border-slate-200 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Mengundang Partner/Tim memerlukan PIC Pass, Kreator Pass, atau Agensi Pass aktif. Pada paket Starter, Anda tetap dapat mengundang hingga {maxMembers ?? 10} Anggota di tab Anggota.
+                    Kuota Partner/Tim pada akun Anda belum tersedia. Aktifkan paket atau tambah Slot Partner lewat Ketengan untuk mengundang Partner/Tim.
                   </p>
                   <button
                     type="button"
                     onClick={() =>
                       onOpenUpgradeModal(
-                        'Undang Partner/Tim memerlukan PIC Pass, Kreator Pass, atau Agensi Pass aktif.',
+                        'Mengundang Partner/Tim memerlukan kuota Partner aktif atau Slot Partner Ketengan.',
                         'pic',
+                        { tab: 'payg', paygItem: 'extra_partners_3' },
                       )
                     }
                     className="inline-flex items-center justify-center px-5 min-h-11 sm:min-h-9 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
                   >
-                    Aktifkan Pass
+                    Aktifkan Paket / Ketengan
                   </button>
                 </div>
               ) : (
@@ -392,6 +401,16 @@ export function AccountTeamTab({
                                 Salin
                               </>
                             )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={activeLinkInvite.status !== 'pending'}
+                            onClick={() => setInviteQrOpen(true)}
+                            title="QR Code Undangan"
+                            aria-label="QR Code tautan undangan tim"
+                            className="inline-flex items-center justify-center px-2.5 min-h-10 sm:min-h-8 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 disabled:opacity-40 disabled:cursor-not-allowed rounded-full cursor-pointer shrink-0"
+                          >
+                            <QrCode className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       )}
@@ -760,6 +779,29 @@ export function AccountTeamTab({
           )}
         </div>
       </section>
+
+      <QrCodeModal
+        target={
+          inviteQrOpen &&
+          activeLinkInvite &&
+          activeLinkInvite.status === 'pending'
+            ? {
+                url: buildShareUrl(`/invite/${activeLinkInvite.inviteToken}`),
+                title:
+                  activeTab === 'partner'
+                    ? 'Undangan Partner / Tim'
+                    : 'Undangan Anggota Tim',
+                category: 'Undangan Tim Forbuz',
+                subtitle: 'Scan untuk langsung bergabung ke tim.',
+                fileName:
+                  activeTab === 'partner'
+                    ? 'undangan-partner-forbuz'
+                    : 'undangan-anggota-forbuz',
+              }
+            : null
+        }
+        onClose={() => setInviteQrOpen(false)}
+      />
     </div>
   );
 }

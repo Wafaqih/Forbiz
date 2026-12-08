@@ -9,8 +9,15 @@ import {
   Loader2,
   Pencil,
   Plus,
+  QrCode,
+  Table2,
   Trash2,
 } from 'lucide-react';
+import { QrCodeModal, type QrCodeModalTarget } from '@/src/components/QrCodeModal';
+import {
+  CreateTakeItemModal,
+  type TakeItemListMode,
+} from '@/src/features/take-item/CreateTakeItemModal';
 import { UpgradePassModal } from '@/src/components/UpgradePassModal';
 import {
   getNextUpgradeTier,
@@ -25,6 +32,7 @@ import {
 } from '@/src/services/takeItemService';
 import type { TakeItemList } from '@/src/types/form';
 import type { UserProfile } from '@/src/types/user';
+import { ApiError } from '@/src/utils/apiClient';
 import { formatIndonesianDate } from '@/src/utils/date';
 import { buildShareUrl } from '@/src/utils/shareUrl';
 
@@ -38,11 +46,16 @@ export function TakeItemsPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [qrTarget, setQrTarget] = useState<QrCodeModalTarget | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeReason, setUpgradeReason] = useState<string | null>(null);
   const [upgradeInitialTier, setUpgradeInitialTier] =
     useState<PaidPlanTier>('creator');
+  const [modeModalOpen, setModeModalOpen] = useState(false);
+  const [selectedMode, setSelectedMode] = useState<TakeItemListMode>('exclusive');
+  const [modeModalError, setModeModalError] = useState<string | null>(null);
+  const [pendingCreator, setPendingCreator] = useState<UserProfile | null>(null);
 
   const profileUid = profile?.uid ?? null;
 
@@ -60,14 +73,18 @@ export function TakeItemsPage() {
     return () => unsub();
   }, [profileUid]);
 
-  const executeCreate = async (creator: UserProfile) => {
+  const executeCreate = async (
+    creator: UserProfile,
+    mode: 'exclusive' | 'multi_claim',
+  ) => {
     if (creating) return;
     const maxLists = entitlement.limits.maxTakeItemLists;
     if (maxLists !== null && lists.length >= maxLists) {
       const nextTier = getNextUpgradeTier(entitlement.effectiveTier);
+      setModeModalOpen(false);
       setUpgradeInitialTier(nextTier);
       setUpgradeReason(
-        `Paket Anda mendukung maksimal ${maxLists} daftar item. Aktifkan ${PLAN_DEFINITIONS[nextTier].name} untuk membuat lebih banyak daftar.`,
+        `Paket Anda mendukung maksimal ${maxLists} daftar item. Tambah +3 Daftar Item lewat Ketengan atau aktifkan ${PLAN_DEFINITIONS[nextTier].name}.`,
       );
       setUpgradeModalOpen(true);
       return;
@@ -75,27 +92,68 @@ export function TakeItemsPage() {
 
     setCreating(true);
     setErrorMessage(null);
+    setModeModalError(null);
     try {
-      const listId = await createTakeItemList(creator.uid, creator.name);
+      const listId = await createTakeItemList(
+        creator.uid,
+        creator.name,
+        undefined,
+        mode,
+      );
+      setModeModalOpen(false);
       navigate(`/take-items/${listId}/edit`);
-    } catch {
-      setErrorMessage('Gagal membuat daftar item baru.');
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        (error.code === 'QUOTA_EXCEEDED' || error.status === 403)
+      ) {
+        const nextTier = getNextUpgradeTier(entitlement.effectiveTier);
+        setUpgradeInitialTier(nextTier);
+        setUpgradeReason(
+          error.message || 'Batas daftar item pada paket Anda telah tercapai.',
+        );
+        setUpgradeModalOpen(true);
+        setModeModalOpen(false);
+      } else {
+        setModeModalError(
+          error instanceof Error
+            ? error.message
+            : 'Gagal membuat daftar item baru.',
+        );
+      }
       setCreating(false);
     }
   };
 
-  const handleCreate = async () => {
+  const openModeModalForUser = (creator: UserProfile) => {
+    const maxLists = entitlement.limits.maxTakeItemLists;
+    if (maxLists !== null && lists.length >= maxLists) {
+      const nextTier = getNextUpgradeTier(entitlement.effectiveTier);
+      setUpgradeInitialTier(nextTier);
+      setUpgradeReason(
+        `Paket Anda mendukung maksimal ${maxLists} daftar item. Tambah +3 Daftar Item lewat Ketengan atau aktifkan ${PLAN_DEFINITIONS[nextTier].name}.`,
+      );
+      setUpgradeModalOpen(true);
+      return;
+    }
+    setPendingCreator(creator);
+    setSelectedMode('exclusive');
+    setModeModalError(null);
+    setModeModalOpen(true);
+  };
+
+  const handleCreate = () => {
     if (creating) return;
     if (!profile) {
       openAuthPrompt(
         'Daftar atau masuk untuk membuat daftar item.',
         (freshProfile) => {
-          void executeCreate(freshProfile);
+          openModeModalForUser(freshProfile);
         },
       );
       return;
     }
-    await executeCreate(profile);
+    openModeModalForUser(profile);
   };
 
   const handleDelete = async (listId: string) => {
@@ -128,6 +186,7 @@ export function TakeItemsPage() {
   };
 
   return (
+    <>
     <div className="-mx-4 sm:-mx-8 -my-8 px-4 sm:px-8 py-7 sm:py-9 min-h-[calc(100vh-3.5rem)] md:min-h-screen fb-finance-canvas relative overflow-x-clip">
       {/* Ambient soft-blue decorative curves behind content */}
       <svg
@@ -318,8 +377,17 @@ export function TakeItemsPage() {
                             {list.description.trim()}
                           </p>
                         )}
-                        <p className="text-xs text-slate-500 font-mono tabular-nums pt-0.5">
-                          Diubah {formatIndonesianDate(list.updatedAt ?? list.createdAt)}
+                        <p className="text-xs text-slate-500 font-mono tabular-nums pt-0.5 flex items-center gap-1.5 flex-wrap">
+                          <span>
+                            {list.listMode === 'multi_claim'
+                              ? 'Multi-Klaim'
+                              : 'Eksklusif'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            Diubah{' '}
+                            {formatIndonesianDate(list.updatedAt ?? list.createdAt)}
+                          </span>
                         </p>
                       </Link>
 
@@ -359,6 +427,14 @@ export function TakeItemsPage() {
                                 <span>Edit</span>
                               </Link>
 
+                              <Link
+                                to={`/take-items/${list.id}/sheet`}
+                                className="inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 rounded-full transition-colors whitespace-nowrap"
+                              >
+                                <Table2 className="w-3.5 h-3.5" />
+                                <span>Live Sheet</span>
+                              </Link>
+
                               <button
                                 type="button"
                                 onClick={() => void handleCopyLink(list.id)}
@@ -375,6 +451,23 @@ export function TakeItemsPage() {
                                     <span>Salin Tautan</span>
                                   </>
                                 )}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQrTarget({
+                                    url: buildShareUrl(`/take/${list.id}`),
+                                    title: list.title,
+                                    category: 'Daftar Item Forbuz',
+                                    subtitle: list.description?.trim() || undefined,
+                                  })
+                                }
+                                aria-label={`QR Code ${list.title}`}
+                                className="inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 rounded-full transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                <QrCode className="w-3.5 h-3.5" />
+                                <span>QR</span>
                               </button>
 
                               <Link
@@ -405,16 +498,44 @@ export function TakeItemsPage() {
           </div>
         )}
 
-        <UpgradePassModal
-          open={upgradeModalOpen}
-          reason={upgradeReason}
-          initialTier={upgradeInitialTier}
+        <CreateTakeItemModal
+          open={modeModalOpen}
+          selectedMode={selectedMode}
+          creating={creating}
+          errorMessage={modeModalError}
+          onSelectMode={(mode) => {
+            setSelectedMode(mode);
+            if (modeModalError) setModeModalError(null);
+          }}
           onClose={() => {
-            setUpgradeModalOpen(false);
-            setUpgradeReason(null);
+            if (!creating) {
+              setModeModalError(null);
+              setModeModalOpen(false);
+            }
+          }}
+          onConfirm={() => {
+            const creator = pendingCreator ?? profile;
+            if (creator) {
+              void executeCreate(creator, selectedMode);
+            }
           }}
         />
       </div>
     </div>
+
+      <UpgradePassModal
+        open={upgradeModalOpen}
+        reason={upgradeReason}
+        initialTier={upgradeInitialTier}
+        initialTab="payg"
+        initialPaygItem="extra_take_items_3"
+        onClose={() => {
+          setUpgradeModalOpen(false);
+          setUpgradeReason(null);
+        }}
+      />
+
+      <QrCodeModal target={qrTarget} onClose={() => setQrTarget(null)} />
+    </>
   );
 }

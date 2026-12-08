@@ -3,7 +3,19 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, ExternalLink, Layers, Loader2, Lock, Share2, Upload } from 'lucide-react';
 import { LinkifiedText } from '@/src/components/LinkifiedText';
 import { ContentBlockDisplay } from '@/src/components/ContentBlockDisplay';
+import {
+  CopySnippetDisplay,
+  FileAttachmentDisplay,
+  ImageContentDisplay,
+  LinkCardDisplay,
+  VideoEmbedDisplay,
+} from '@/src/components/ContentComponentsDisplay';
 import { ReadOnlyTextDisplay } from '@/src/components/ReadOnlyTextDisplay';
+import {
+  PageStepNavigator,
+  type PageStepMeta,
+} from '@/src/components/PageBreakComponents';
+import { SectionGroupDisplay } from '@/src/components/SectionComponents';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import {
@@ -11,6 +23,7 @@ import {
   subscribeFormQuestions,
 } from '@/src/services/formBuilderService';
 import { formatCurrencyIDR, parseNumericValue } from '@/src/utils/formFieldUtils';
+import { groupItemsByPage, groupItemsBySection } from '@/src/utils/sectionGrouping';
 import type {
   FormQuestion,
   FormSummary,
@@ -35,6 +48,7 @@ export function FormPreviewPage() {
   const [previewAnswers, setPreviewAnswers] = useState<Record<string, string | string[]>>({});
   const [previewOtherChoices, setPreviewOtherChoices] = useState<Record<string, string>>({});
   const [previewOtherTeams, setPreviewOtherTeams] = useState<Record<string, string>>({});
+  const [currentPageIndex, setCurrentPageIndex] = useState(0);
 
   const profileUid = profile?.uid ?? null;
 
@@ -188,8 +202,9 @@ export function FormPreviewPage() {
             Formulir ini belum memiliki pertanyaan.
           </div>
         ) : (
-          questions.map((q) =>
-            q.type === 'read_only_text' ? (
+          (() => {
+            const renderPreviewItem = (q: FormQuestion) =>
+              q.type === 'read_only_text' ? (
               <ReadOnlyTextDisplay
                 key={q.id}
                 title={q.title}
@@ -201,6 +216,36 @@ export function FormPreviewPage() {
                 key={q.id}
                 title={q.title}
                 settings={q.contentBlockSettings}
+              />
+            ) : q.type === 'image' ? (
+              <ImageContentDisplay
+                key={q.id}
+                title={q.title}
+                settings={q.imageSettings}
+              />
+            ) : q.type === 'copy_snippet' ? (
+              <CopySnippetDisplay
+                key={q.id}
+                title={q.title}
+                settings={q.copySnippetSettings}
+              />
+            ) : q.type === 'file_attachment' ? (
+              <FileAttachmentDisplay
+                key={q.id}
+                title={q.title}
+                settings={q.fileAttachmentSettings}
+              />
+            ) : q.type === 'video_embed' ? (
+              <VideoEmbedDisplay
+                key={q.id}
+                title={q.title}
+                settings={q.videoEmbedSettings}
+              />
+            ) : q.type === 'link_card' ? (
+              <LinkCardDisplay
+                key={q.id}
+                title={q.title}
+                settings={q.linkCardSettings}
               />
             ) : q.type === 'separator' ? (
               <div key={q.id} className="py-1">
@@ -636,37 +681,158 @@ export function FormPreviewPage() {
                 </div>
               )}
             </div>
-            ),
-          )
+            );
+
+            const pages = groupItemsByPage(questions, 'preview');
+            const safePageIndex = Math.min(currentPageIndex, Math.max(0, pages.length - 1));
+            const activePage = pages[safePageIndex] ?? pages[0];
+            const hasStageBreak = pages.some(
+              (p) => p.breakItem?.pageBreakSettings?.mode === 'stage',
+            );
+            const pageMetas: PageStepMeta[] = pages.map((p, idx) => ({
+              pageIndex: idx,
+              title: p.breakItem?.title?.trim() || `Halaman ${idx + 1}`,
+              description: p.breakItem?.description ?? '',
+              mode: p.breakItem?.pageBreakSettings?.mode ?? 'pagination',
+              gateCondition: p.breakItem?.pageBreakSettings?.gateCondition,
+              bannerUrl:
+                p.breakItem?.pageBreakSettings?.mode === 'stage'
+                  ? p.breakItem.pageBreakSettings.bannerUrl
+                  : undefined,
+            }));
+
+            const { leadingItems, sections } = groupItemsBySection(
+              activePage.items,
+              `preview-p${safePageIndex}`,
+            );
+
+            return (
+              <>
+                {pages.length > 1 && (
+                  <PageStepNavigator
+                    pages={pageMetas}
+                    currentPageIndex={safePageIndex}
+                    allowStepClick
+                    onSelectPage={(idx) => {
+                      setCurrentPageIndex(idx);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  />
+                )}
+                {activePage.items.length === 0 ? (
+                  <div className="bg-white border border-dashed border-slate-200 rounded-xl p-6 text-xs text-slate-500 text-center">
+                    Belum ada komponen pada halaman ini.
+                  </div>
+                ) : (
+                  <>
+                    {leadingItems.map((q) => renderPreviewItem(q))}
+                    {sections.map((group) => (
+                      <SectionGroupDisplay
+                        key={group.sectionKey}
+                        title={group.section.title}
+                        description={group.section.description}
+                        settings={group.section.sectionSettings}
+                        itemCount={group.items.length}
+                        requiredCount={group.items.filter((item) => item.required).length}
+                      >
+                        {group.items.map((item) => renderPreviewItem(item))}
+                      </SectionGroupDisplay>
+                    ))}
+                  </>
+                )}
+              </>
+            );
+          })()
         )}
 
-        {form.takeItemListId && (
-          <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-brand-600">
-                <Layers className="w-3.5 h-3.5" />
-                <span>Item</span>
+        {(() => {
+          const previewPages = groupItemsByPage(questions, 'preview');
+          const safeIdx = Math.min(currentPageIndex, Math.max(0, previewPages.length - 1));
+          const isEndOfCurrentStage =
+            safeIdx === previewPages.length - 1 ||
+            previewPages[safeIdx + 1]?.breakItem?.pageBreakSettings?.mode === 'stage';
+          if (!isEndOfCurrentStage) return null;
+
+          let stageTakeItemId: string | null = form.takeItemListId ?? null;
+          let stageTakeItemTitle: string | null = form.takeItemListTitle ?? null;
+          for (let i = safeIdx; i >= 1; i -= 1) {
+            const pb = previewPages[i]?.breakItem?.pageBreakSettings;
+            if (pb?.mode === 'stage') {
+              stageTakeItemId = pb.takeItemListId ?? null;
+              stageTakeItemTitle = pb.takeItemListTitle ?? null;
+              break;
+            }
+          }
+          if (!stageTakeItemId) return null;
+
+          return (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-brand-600">
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Item</span>
+                </div>
+                <p className="text-sm font-semibold text-slate-900">
+                  {stageTakeItemTitle || 'Daftar Item'}
+                </p>
               </div>
-              <p className="text-sm font-semibold text-slate-900">
-                {form.takeItemListTitle || 'Daftar Item'}
-              </p>
+              <span className="px-3 py-1.5 text-xs font-medium text-slate-400 bg-slate-50 border border-slate-200 rounded-lg shrink-0 self-start sm:self-auto">
+                Buka Item (Preview)
+              </span>
             </div>
-            <span className="px-3 py-1.5 text-xs font-medium text-slate-400 bg-slate-50 border border-slate-200 rounded-lg shrink-0 self-start sm:self-auto">
-              Buka Item (Preview)
-            </span>
-          </div>
-        )}
+          );
+        })()}
       </div>
 
-      <div className="flex justify-end">
-        <button
-          type="button"
-          disabled
-          className="px-5 py-2.5 text-sm font-medium text-white bg-brand-600 opacity-50 rounded-lg cursor-not-allowed"
-        >
-          Kirim Formulir (Mode Preview)
-        </button>
-      </div>
+      {(() => {
+        const previewPages = groupItemsByPage(questions, 'preview');
+        const safeIdx = Math.min(currentPageIndex, Math.max(0, previewPages.length - 1));
+        const isFirst = safeIdx === 0;
+        const isLast = safeIdx >= previewPages.length - 1;
+        const nextLabel =
+          previewPages[safeIdx]?.breakItem?.pageBreakSettings?.nextButtonLabel?.trim() ||
+          'Berikutnya';
+
+        return (
+          <div className="flex items-center justify-between gap-3">
+            {!isFirst ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentPageIndex(Math.max(0, safeIdx - 1));
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+              >
+                Sebelumnya
+              </button>
+            ) : (
+              <div />
+            )}
+
+            {!isLast ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentPageIndex(Math.min(previewPages.length - 1, safeIdx + 1));
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer"
+              >
+                {nextLabel}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="px-5 py-2.5 text-sm font-medium text-white bg-brand-600 opacity-50 rounded-lg cursor-not-allowed"
+              >
+                Kirim Formulir (Mode Preview)
+              </button>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -18,7 +18,16 @@ import {
   serializeSubmission,
   updateSubmissionApprovalDb,
 } from './formsAndSubmissions.ts';
+import {
+  getEffectiveEntitlementForUser,
+  getEffectiveEntitlementForUserTx,
+} from './billing.ts';
 import { db } from './index.ts';
+import { PLAN_DEFINITIONS } from '../config/plans.ts';
+import {
+  isNonInputQuestionType,
+  NON_INPUT_QUESTION_TYPES,
+} from '../types/form.ts';
 import {
   createNotificationDb,
   createNotificationsBatchDb,
@@ -34,6 +43,9 @@ import {
   ensurePersonalPaymentsTableDb,
 } from './personalPayments.ts';
 import {
+  deletePaymentProofsForRecapCascadeDb,
+} from './paymentProofs.ts';
+import {
   batchGroups,
   earningsLedger,
   formQuestions,
@@ -44,10 +56,17 @@ import {
   recaps,
   recapShares,
   submissions,
+  takeItemClaims,
   takeItemLists,
   takeItems,
   teamConnections,
 } from './schema.ts';
+import {
+  buildRecapStageProgress,
+  extractFormStages,
+  hydrateStageStatesWithFallback,
+  type FormStageDefinition,
+} from '../utils/stageWorkflow.ts';
 import type { ApprovalStatus, ApprovementRole } from '../types/form.ts';
 import type {
   RecapApprovalFilter,
@@ -55,6 +74,7 @@ import type {
   RecapFeeConfig,
   RecapPaymentStatus,
   RecapPaymentStatusEntry,
+  RecapRecord,
   RecapShareStatus,
   RecapSubmissionItem,
 } from '../types/recap.ts';
@@ -82,13 +102,19 @@ export function serializeTakeItemList(row: typeof takeItemLists.$inferSelect) {
     description: row.description ?? '',
     ownerId: row.ownerId,
     ownerName: row.ownerName,
+    listMode: (row.listMode === 'multi_claim' ? 'multi_claim' : 'exclusive') as
+      | 'exclusive'
+      | 'multi_claim',
     reservationDurationMinutes: row.reservationDurationMinutes,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
-export function serializeTakeItem(row: typeof takeItems.$inferSelect) {
+export function serializeTakeItem(
+  row: typeof takeItems.$inferSelect,
+  claims?: Array<{ userId: string; userName: string; quantity: number; claimedAt: Date }>,
+) {
   return {
     id: row.id,
     listId: row.listId,
@@ -99,6 +125,14 @@ export function serializeTakeItem(row: typeof takeItems.$inferSelect) {
     takenUntil: row.takenUntil ? row.takenUntil.toISOString() : null,
     submissionId: row.submissionId ?? null,
     claimedAt: row.claimedAt ? row.claimedAt.toISOString() : null,
+    totalStock: row.totalStock ?? null,
+    maxPerUser: row.maxPerUser ?? null,
+    claims: (claims ?? []).map((c) => ({
+      userId: c.userId,
+      userName: c.userName,
+      quantity: c.quantity,
+      claimedAt: c.claimedAt.toISOString(),
+    })),
     order: row.order,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -124,8 +158,50 @@ async function assertTakeItemListOwner(listId: string, ownerId: string) {
   return list;
 }
 
+let takeItemMultiClaimSchemaEnsured = false;
+
+export async function ensureTakeItemMultiClaimSchemaDb(): Promise<void> {
+  if (takeItemMultiClaimSchemaEnsured) return;
+  try {
+    await db.execute(
+      sql`ALTER TABLE take_item_lists ADD COLUMN IF NOT EXISTS list_mode text NOT NULL DEFAULT 'exclusive'`,
+    );
+    await db.execute(
+      sql`ALTER TABLE take_items ADD COLUMN IF NOT EXISTS total_stock integer`,
+    );
+    await db.execute(
+      sql`ALTER TABLE take_items ADD COLUMN IF NOT EXISTS max_per_user integer`,
+    );
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS take_item_claims (
+        id text PRIMARY KEY,
+        item_id text NOT NULL REFERENCES take_items(id) ON DELETE CASCADE,
+        user_id text NOT NULL,
+        user_name text NOT NULL,
+        quantity integer NOT NULL DEFAULT 1,
+        claimed_at timestamptz NOT NULL DEFAULT now(),
+        updated_at timestamptz NOT NULL DEFAULT now()
+      )
+    `);
+    await db.execute(
+      sql`CREATE INDEX IF NOT EXISTS take_item_claims_item_idx ON take_item_claims (item_id)`,
+    );
+    await db.execute(
+      sql`CREATE INDEX IF NOT EXISTS take_item_claims_user_idx ON take_item_claims (user_id)`,
+    );
+    await db.execute(
+      sql`CREATE UNIQUE INDEX IF NOT EXISTS take_item_claims_item_user_unique ON take_item_claims (item_id, user_id)`,
+    );
+    takeItemMultiClaimSchemaEnsured = true;
+  } catch (err) {
+    if (isTransientDbError(err)) return;
+    takeItemMultiClaimSchemaEnsured = true;
+  }
+}
+
 export async function listUserTakeItemListsDb(ownerId: string) {
   try {
+    await ensureTakeItemMultiClaimSchemaDb();
     const rows = await db
       .select()
       .from(takeItemLists)
@@ -141,6 +217,7 @@ export async function listUserTakeItemListsDb(ownerId: string) {
 export async function getTakeItemListByIdDb(listId: string) {
   if (!isSafeId(listId)) return null;
   try {
+    await ensureTakeItemMultiClaimSchemaDb();
     const rows = await db
       .select()
       .from(takeItemLists)
@@ -156,12 +233,33 @@ export async function getTakeItemListByIdDb(listId: string) {
 export async function listTakeItemsDb(listId: string) {
   if (!isSafeId(listId)) return [];
   try {
+    await ensureTakeItemMultiClaimSchemaDb();
     const rows = await db
       .select()
       .from(takeItems)
       .where(eq(takeItems.listId, listId))
       .orderBy(asc(takeItems.order));
-    return rows.map(serializeTakeItem);
+
+    const itemIds = rows.map((r) => r.id);
+    const claimsMap = new Map<
+      string,
+      Array<{ userId: string; userName: string; quantity: number; claimedAt: Date }>
+    >();
+
+    if (itemIds.length > 0) {
+      const claimsRows = await db
+        .select()
+        .from(takeItemClaims)
+        .where(inArray(takeItemClaims.itemId, itemIds));
+
+      for (const c of claimsRows) {
+        const list = claimsMap.get(c.itemId) ?? [];
+        list.push(c);
+        claimsMap.set(c.itemId, list);
+      }
+    }
+
+    return rows.map((row) => serializeTakeItem(row, claimsMap.get(row.id)));
   } catch (error) {
     logDbError('listTakeItemsDb', error);
     throw new Error('Gagal memuat item.', { cause: error });
@@ -172,28 +270,58 @@ export async function createTakeItemListDb(
   ownerId: string,
   ownerName: string,
   initialTitle?: string,
+  ownerEmail = '',
+  listMode?: unknown,
 ) {
   const cleanTitle = (initialTitle?.trim() || 'Daftar Item').slice(
     0,
     TAKE_LIST_TITLE_MAX_LENGTH,
   );
   const cleanOwnerName = (ownerName.trim() || 'Pengguna').slice(0, 80);
+  const cleanMode = listMode === 'multi_claim' ? 'multi_claim' : 'exclusive';
   const id = generateId();
   const now = new Date();
 
   try {
-    await db.insert(takeItemLists).values({
-      id,
-      title: cleanTitle,
-      description: '',
-      ownerId,
-      ownerName: cleanOwnerName,
-      reservationDurationMinutes: 0,
-      createdAt: now,
-      updatedAt: now,
+    await ensureTakeItemMultiClaimSchemaDb();
+    return await db.transaction(async (tx) => {
+      const entitlement = await getEffectiveEntitlementForUserTx(
+        tx,
+        ownerId,
+        ownerEmail,
+      );
+      const maxLists = entitlement.limits.maxTakeItemLists;
+      if (maxLists !== null) {
+        const countRows = await tx
+          .select({ count: sql<number>`count(*)::int` })
+          .from(takeItemLists)
+          .where(eq(takeItemLists.ownerId, ownerId));
+        const currentCount = Math.max(0, countRows[0]?.count ?? 0);
+        if (currentCount >= maxLists) {
+          const planName = PLAN_DEFINITIONS[entitlement.effectiveTier].name;
+          throw new AppHttpError(
+            403,
+            `Paket ${planName} mendukung maksimal ${maxLists} daftar item.`,
+            'QUOTA_EXCEEDED',
+          );
+        }
+      }
+
+      await tx.insert(takeItemLists).values({
+        id,
+        title: cleanTitle,
+        description: '',
+        ownerId,
+        ownerName: cleanOwnerName,
+        listMode: cleanMode,
+        reservationDurationMinutes: 0,
+        createdAt: now,
+        updatedAt: now,
+      });
+      return id;
     });
-    return id;
   } catch (error) {
+    if (isAppHttpError(error)) throw error;
     logDbError('createTakeItemListDb', error);
     throw new Error('Gagal membuat daftar item.', { cause: error });
   }
@@ -205,10 +333,12 @@ export async function updateTakeItemListDb(
   input: {
     title?: unknown;
     description?: unknown;
+    listMode?: unknown;
     reservationDurationMinutes?: unknown;
   },
 ) {
   try {
+    await ensureTakeItemMultiClaimSchemaDb();
     await assertTakeItemListOwner(listId, ownerId);
     const cleanTitle = (
       (typeof input.title === 'string' ? input.title.trim() : '') || 'Daftar Item'
@@ -217,11 +347,13 @@ export async function updateTakeItemListDb(
       typeof input.description === 'string'
         ? input.description.slice(0, TAKE_LIST_DESC_MAX_LENGTH)
         : '';
+    const cleanMode = input.listMode === 'multi_claim' ? 'multi_claim' : 'exclusive';
     await db
       .update(takeItemLists)
       .set({
         title: cleanTitle,
         description: cleanDescription,
+        listMode: cleanMode,
         reservationDurationMinutes: 0,
         updatedAt: new Date(),
       })
@@ -231,6 +363,178 @@ export async function updateTakeItemListDb(
     logDbError('updateTakeItemListDb', error);
     throw new Error('Gagal memperbarui daftar item.', { cause: error });
   }
+}
+
+export async function updateTakeItemConfigDb(
+  listId: string,
+  ownerId: string,
+  itemId: string,
+  input: {
+    totalStock?: unknown;
+    maxPerUser?: unknown;
+  },
+) {
+  if (!isSafeId(itemId)) {
+    throw new AppHttpError(400, 'ID item tidak valid.');
+  }
+  try {
+    await ensureTakeItemMultiClaimSchemaDb();
+    await assertTakeItemListOwner(listId, ownerId);
+    const totalStock =
+      input.totalStock !== null && input.totalStock !== undefined && input.totalStock !== ''
+        ? Math.max(1, Math.floor(Number(input.totalStock) || 0))
+        : null;
+    const maxPerUser =
+      input.maxPerUser !== null && input.maxPerUser !== undefined && input.maxPerUser !== ''
+        ? Math.max(1, Math.floor(Number(input.maxPerUser) || 0))
+        : null;
+
+    await db
+      .update(takeItems)
+      .set({
+        totalStock,
+        maxPerUser,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(takeItems.id, itemId), eq(takeItems.listId, listId)));
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('updateTakeItemConfigDb', error);
+    throw new Error('Gagal memperbarui konfigurasi item.', { cause: error });
+  }
+}
+
+export async function claimMultiTakeItemDb(input: {
+  listId: string;
+  itemId: string;
+  userId: string;
+  userName: string;
+  quantity: number;
+}) {
+  if (!isSafeId(input.listId) || !isSafeId(input.itemId)) {
+    throw new AppHttpError(400, 'ID daftar atau item tidak valid.');
+  }
+  const rawQty = Number(input.quantity);
+  const qty = Number.isFinite(rawQty) ? Math.max(0, Math.floor(rawQty)) : 1;
+  const cleanUserName = (input.userName.trim() || 'Pengguna').slice(0, 80);
+
+  await ensureTakeItemMultiClaimSchemaDb();
+  return await db.transaction(async (tx) => {
+    const listRows = await tx
+      .select()
+      .from(takeItemLists)
+      .where(eq(takeItemLists.id, input.listId))
+      .limit(1);
+    const list = listRows[0];
+    if (!list || list.listMode !== 'multi_claim') {
+      throw new AppHttpError(400, 'Daftar item bukan mode multi-klaim.');
+    }
+
+    const itemRows = await tx
+      .select()
+      .from(takeItems)
+      .where(and(eq(takeItems.id, input.itemId), eq(takeItems.listId, input.listId)))
+      .for('update');
+    const item = itemRows[0];
+    if (!item) {
+      throw new AppHttpError(404, 'Item tidak ditemukan.');
+    }
+
+    if (qty === 0) {
+      await tx
+        .delete(takeItemClaims)
+        .where(
+          and(
+            eq(takeItemClaims.itemId, input.itemId),
+            eq(takeItemClaims.userId, input.userId),
+          ),
+        );
+      return { ok: true, quantity: 0 };
+    }
+
+    if (item.maxPerUser !== null && qty > item.maxPerUser) {
+      throw new AppHttpError(
+        400,
+        `Maksimal pengambilan per user adalah ${item.maxPerUser} unit.`,
+      );
+    }
+
+    const allClaims = await tx
+      .select({ quantity: takeItemClaims.quantity, userId: takeItemClaims.userId })
+      .from(takeItemClaims)
+      .where(eq(takeItemClaims.itemId, input.itemId));
+
+    const totalTakenByOthers = allClaims
+      .filter((c) => c.userId !== input.userId)
+      .reduce((sum, c) => sum + c.quantity, 0);
+
+    if (item.totalStock !== null && totalTakenByOthers + qty > item.totalStock) {
+      const remainingStock = Math.max(0, item.totalStock - totalTakenByOthers);
+      throw new AppHttpError(
+        400,
+        `Stok tidak mencukupi. Sisa stok tersedia: ${remainingStock} unit.`,
+      );
+    }
+
+    const existingClaimRows = await tx
+      .select()
+      .from(takeItemClaims)
+      .where(
+        and(
+          eq(takeItemClaims.itemId, input.itemId),
+          eq(takeItemClaims.userId, input.userId),
+        ),
+      )
+      .limit(1);
+    const existingClaim = existingClaimRows[0];
+    const now = new Date();
+
+    if (existingClaim) {
+      await tx
+        .update(takeItemClaims)
+        .set({
+          quantity: qty,
+          userName: cleanUserName,
+          updatedAt: now,
+        })
+        .where(eq(takeItemClaims.id, existingClaim.id));
+    } else {
+      await tx.insert(takeItemClaims).values({
+        id: generateId(),
+        itemId: input.itemId,
+        userId: input.userId,
+        userName: cleanUserName,
+        quantity: qty,
+        claimedAt: now,
+        updatedAt: now,
+      });
+    }
+
+    return { ok: true, quantity: qty };
+  });
+}
+
+export async function releaseMultiTakeItemDb(input: {
+  listId: string;
+  itemId: string;
+  userId: string;
+}) {
+  if (!isSafeId(input.listId) || !isSafeId(input.itemId)) {
+    throw new AppHttpError(400, 'Parameter tidak valid.');
+  }
+
+  await ensureTakeItemMultiClaimSchemaDb();
+  return await db.transaction(async (tx) => {
+    await tx
+      .delete(takeItemClaims)
+      .where(
+        and(
+          eq(takeItemClaims.itemId, input.itemId),
+          eq(takeItemClaims.userId, input.userId),
+        ),
+      );
+    return { ok: true };
+  });
 }
 
 export async function deleteTakeItemListWithItemsDb(listId: string, ownerId: string) {
@@ -274,18 +578,44 @@ export async function addTakeItemsDb(
   ownerId: string,
   labels: unknown[],
   startOrder: number,
+  ownerEmail = '',
+  isImport = false,
 ) {
   const cleanLabels = labels
     .map((l) =>
       typeof l === 'string' ? l.trim().slice(0, TAKE_ITEM_LABEL_MAX_LENGTH) : '',
     )
     .filter((l) => l.length > 0)
-    .slice(0, 1000);
+    .slice(0, 5000);
 
   if (cleanLabels.length === 0) return;
 
   try {
     await assertTakeItemListOwner(listId, ownerId);
+    const entitlement = await getEffectiveEntitlementForUser(ownerId, ownerEmail);
+    if (isImport && !entitlement.limits.allowTakeItemImport) {
+      throw new AppHttpError(
+        403,
+        'Impor CSV/Excel tersedia mulai paket Plus.',
+        'QUOTA_EXCEEDED',
+      );
+    }
+
+    const maxItems = entitlement.limits.maxItemsPerTakeList;
+    const countRows = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(takeItems)
+      .where(eq(takeItems.listId, listId));
+    const currentCount = Math.max(0, countRows[0]?.count ?? 0);
+    if (currentCount + cleanLabels.length > maxItems) {
+      const remaining = Math.max(0, maxItems - currentCount);
+      throw new AppHttpError(
+        403,
+        `Jumlah item melebihi batas paket (${maxItems.toLocaleString('id-ID')} item/daftar, tersisa ${remaining} slot).`,
+        'QUOTA_EXCEEDED',
+      );
+    }
+
     const now = new Date();
     const baseOrder = Math.max(0, Math.floor(Number(startOrder) || 0));
 
@@ -824,11 +1154,23 @@ export async function getLiveSheetSecretDb(formId: string, ownerId: string) {
 export async function enableLiveSheetShareDb(input: {
   formId: string;
   ownerId: string;
+  ownerEmail?: string;
   formTitle: string;
   target?: 'public' | 'client' | 'partner';
 }) {
   try {
     await assertShareTargetOwnership(input.formId, input.ownerId);
+    const entitlement = await getEffectiveEntitlementForUser(
+      input.ownerId,
+      input.ownerEmail ?? '',
+    );
+    if (!entitlement.limits.allowLiveSheetShare) {
+      throw new AppHttpError(
+        403,
+        'Bagikan Live Sheet ke penonton eksternal tersedia mulai paket Plus.',
+        'QUOTA_EXCEEDED',
+      );
+    }
     const cleanTitle = (input.formTitle.trim() || 'Formulir Tanpa Judul').slice(0, 150);
     const target: 'public' | 'client' | 'partner' =
       input.target === 'client'
@@ -984,11 +1326,23 @@ export async function disableLiveSheetShareDb(
 export async function regenerateLiveSheetShareDb(input: {
   formId: string;
   ownerId: string;
+  ownerEmail?: string;
   formTitle: string;
   target?: 'public' | 'client' | 'partner';
 }) {
   try {
     await assertShareTargetOwnership(input.formId, input.ownerId);
+    const entitlement = await getEffectiveEntitlementForUser(
+      input.ownerId,
+      input.ownerEmail ?? '',
+    );
+    if (!entitlement.limits.allowLiveSheetShare) {
+      throw new AppHttpError(
+        403,
+        'Bagikan Live Sheet ke penonton eksternal tersedia mulai paket Plus.',
+        'QUOTA_EXCEEDED',
+      );
+    }
     const cleanTitle = (input.formTitle.trim() || 'Formulir Tanpa Judul').slice(0, 150);
     const target: 'public' | 'client' | 'partner' =
       input.target === 'client'
@@ -1256,9 +1610,9 @@ export async function getSharedFormQuestionsDb(
       .orderBy(asc(formQuestions.order));
     const activeRows = rows.filter(
       (row) =>
-        row.type !== 'read_only_text' &&
-        row.type !== 'content_block' &&
-        row.type !== 'separator',
+        !isNonInputQuestionType(row.type) ||
+        (row.type === 'page_break' &&
+          (row.pageBreakSettings as { mode?: string } | null)?.mode === 'stage'),
     );
     const filteredRows =
       accessMode === 'client'
@@ -1316,10 +1670,7 @@ export async function getSharedFormSubmissionsDb(
           ...serialized,
           answers: maskSensitiveAnswersMap(serialized.answers, sensitiveQuestionIds),
           questionSnapshots: rawSnapshots.filter(
-            (snap) =>
-              snap?.type !== 'read_only_text' &&
-              snap?.type !== 'content_block' &&
-              snap?.type !== 'separator',
+            (snap) => !snap?.type || !isNonInputQuestionType(snap.type),
           ),
         };
       });
@@ -1333,9 +1684,7 @@ export async function getSharedFormSubmissionsDb(
           eq(formQuestions.formId, formId),
           or(
             eq(formQuestions.type, 'choice_team'),
-            eq(formQuestions.type, 'read_only_text'),
-            eq(formQuestions.type, 'content_block'),
-            eq(formQuestions.type, 'separator'),
+            inArray(formQuestions.type, Array.from(NON_INPUT_QUESTION_TYPES)),
           ),
         ),
       );
@@ -1350,9 +1699,7 @@ export async function getSharedFormSubmissionsDb(
       for (const snap of rawSnapshots) {
         if (
           (snap?.type === 'choice_team' ||
-            snap?.type === 'read_only_text' ||
-            snap?.type === 'content_block' ||
-            snap?.type === 'separator') &&
+            (typeof snap?.type === 'string' && isNonInputQuestionType(snap.type))) &&
           typeof snap.id === 'string'
         ) {
           hiddenIds.add(snap.id);
@@ -1375,9 +1722,7 @@ export async function getSharedFormSubmissionsDb(
         questionSnapshots: rawSnapshots.filter(
           (snap) =>
             snap?.type !== 'choice_team' &&
-            snap?.type !== 'read_only_text' &&
-            snap?.type !== 'content_block' &&
-            snap?.type !== 'separator',
+            (!snap?.type || !isNonInputQuestionType(snap.type)),
         ),
       };
     });
@@ -1393,6 +1738,7 @@ export async function updateSharedSubmissionApprovalDb(input: {
   submissionId: string;
   decision: unknown;
   note?: unknown;
+  stageId?: unknown;
   actorUid?: string;
   actorName?: string;
 }) {
@@ -1412,6 +1758,7 @@ export async function updateSharedSubmissionApprovalDb(input: {
     submissionId: input.submissionId,
     decision: input.decision,
     note: input.note,
+    stageId: input.stageId,
     actorRole: accessMode,
     actorUid: accessMode === 'partner' ? input.actorUid : null,
     actorName: accessMode === 'partner' ? input.actorName : 'Klien',
@@ -1428,12 +1775,28 @@ async function assertSharedTakeItemListAccess(
     throw new AppHttpError(400, 'ID daftar item tidak valid.');
   }
   const { allowedFormIds } = await resolveAuthorizedSharedSheet(shareToken, viewerUid);
+  const allowedIds = Array.from(allowedFormIds);
   const formRows = await db
     .select()
     .from(forms)
-    .where(inArray(forms.id, Array.from(allowedFormIds)));
+    .where(inArray(forms.id, allowedIds));
 
-  const linked = formRows.some((f) => f.takeItemListId === listId);
+  let linked = formRows.some((f) => f.takeItemListId === listId);
+  if (!linked && allowedIds.length > 0) {
+    const stageBreakRows = await db
+      .select({ pageBreakSettings: formQuestions.pageBreakSettings })
+      .from(formQuestions)
+      .where(
+        and(
+          inArray(formQuestions.formId, allowedIds),
+          eq(formQuestions.type, 'page_break'),
+        ),
+      );
+    linked = stageBreakRows.some((row) => {
+      const settings = row.pageBreakSettings as { mode?: string; takeItemListId?: string | null } | null;
+      return settings?.mode === 'stage' && settings.takeItemListId === listId;
+    });
+  }
   if (!linked) {
     throw new AppHttpError(403, 'Daftar item tidak termasuk dalam tautan ini.', 'PERMISSION_DENIED');
   }
@@ -1445,6 +1808,7 @@ export async function getSharedTakeItemListDb(
   viewerUid?: string,
 ) {
   try {
+    await ensureTakeItemMultiClaimSchemaDb();
     await assertSharedTakeItemListAccess(shareToken, listId, viewerUid);
     const rows = await db
       .select()
@@ -1465,13 +1829,34 @@ export async function getSharedTakeItemsDb(
   viewerUid?: string,
 ) {
   try {
+    await ensureTakeItemMultiClaimSchemaDb();
     await assertSharedTakeItemListAccess(shareToken, listId, viewerUid);
     const rows = await db
       .select()
       .from(takeItems)
       .where(eq(takeItems.listId, listId))
       .orderBy(asc(takeItems.order));
-    return rows.map(serializeTakeItem);
+
+    const itemIds = rows.map((r) => r.id);
+    const claimsMap = new Map<
+      string,
+      Array<{ userId: string; userName: string; quantity: number; claimedAt: Date }>
+    >();
+
+    if (itemIds.length > 0) {
+      const claimsRows = await db
+        .select()
+        .from(takeItemClaims)
+        .where(inArray(takeItemClaims.itemId, itemIds));
+
+      for (const c of claimsRows) {
+        const list = claimsMap.get(c.itemId) ?? [];
+        list.push(c);
+        claimsMap.set(c.itemId, list);
+      }
+    }
+
+    return rows.map((row) => serializeTakeItem(row, claimsMap.get(row.id)));
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     logDbError('getSharedTakeItemsDb', error);
@@ -1874,17 +2259,7 @@ function serializeRecap(row: typeof recaps.$inferSelect) {
     ...(row.ownerName ? { ownerName: row.ownerName } : {}),
     title: row.title,
     selectedFormIds: row.selectedFormIds ?? [],
-    summaryData: row.summaryData as {
-      recapBasis?: RecapBasis;
-      totalForms: number;
-      totalSubmissions: number;
-      totalQuota?: number;
-      submissionsByForm: Record<
-        string,
-        { formTitle: string; count: number; quota?: number | null }
-      >;
-      submissions: RecapSubmissionItem[];
-    },
+    summaryData: row.summaryData as RecapRecord['summaryData'],
     ...(row.feeConfig ? { feeConfig: row.feeConfig as RecapFeeConfig } : {}),
     ...(row.paymentStatuses
       ? {
@@ -2655,6 +3030,7 @@ const VALID_RECAP_APPROVAL_FILTERS = new Set<RecapApprovalFilter>([
 
 export async function createRecapDb(input: {
   ownerId: string;
+  ownerEmail?: string;
   ownerName?: string;
   title: string;
   selectedFormIds: unknown[];
@@ -2667,11 +3043,11 @@ export async function createRecapDb(input: {
     throw new AppHttpError(400, 'Judul rekap wajib diisi.');
   }
 
-  const selectedFormIds = Array.from(
+  const rawUniqueFormIds = Array.from(
     new Set(input.selectedFormIds.filter(isSafeId)),
-  ).slice(0, 50);
+  );
 
-  if (selectedFormIds.length === 0) {
+  if (rawUniqueFormIds.length === 0) {
     throw new AppHttpError(400, 'Pilih minimal satu formulir untuk direkap.');
   }
 
@@ -2688,6 +3064,46 @@ export async function createRecapDb(input: {
       : 'all';
 
   try {
+    const entitlement = await getEffectiveEntitlementForUser(
+      input.ownerId,
+      input.ownerEmail ?? '',
+    );
+    const maxRecaps = entitlement.limits.maxRecaps;
+    if (maxRecaps === 0) {
+      throw new AppHttpError(
+        403,
+        'Fitur Rekapitulasi tersedia mulai paket Plus.',
+        'QUOTA_EXCEEDED',
+      );
+    }
+    if (maxRecaps !== null) {
+      const countRows = await db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(recaps)
+        .where(eq(recaps.ownerId, input.ownerId));
+      const existingCount = Math.max(0, countRows[0]?.count ?? 0);
+      if (existingCount >= maxRecaps) {
+        const planName = PLAN_DEFINITIONS[entitlement.effectiveTier].name;
+        throw new AppHttpError(
+          403,
+          `Batas maksimal ${maxRecaps} rekap pada ${planName} telah tercapai.`,
+          'QUOTA_EXCEEDED',
+        );
+      }
+    }
+
+    const maxFormsPerRecap = Math.max(1, entitlement.limits.maxFormsPerRecap || 1);
+    if (rawUniqueFormIds.length > maxFormsPerRecap) {
+      const planName = PLAN_DEFINITIONS[entitlement.effectiveTier].name;
+      throw new AppHttpError(
+        403,
+        `Maksimal ${maxFormsPerRecap} formulir per rekap pada ${planName}.`,
+        'QUOTA_EXCEEDED',
+      );
+    }
+
+    const selectedFormIds = rawUniqueFormIds.slice(0, maxFormsPerRecap);
+
     await ensureRecapCompletionColumnsDb();
     const ownedForms = await db
       .select()
@@ -2707,16 +3123,44 @@ export async function createRecapDb(input: {
       );
     }
 
+    const allQuestionRows = await db
+      .select({
+        id: formQuestions.id,
+        formId: formQuestions.formId,
+        type: formQuestions.type,
+        title: formQuestions.title,
+        description: formQuestions.description,
+        order: formQuestions.order,
+        pageBreakSettings: formQuestions.pageBreakSettings,
+      })
+      .from(formQuestions)
+      .where(inArray(formQuestions.formId, selectedFormIds))
+      .orderBy(asc(formQuestions.order));
+
+    const questionsByFormId = new Map<string, typeof allQuestionRows>();
+    for (const q of allQuestionRows) {
+      const list = questionsByFormId.get(q.formId) ?? [];
+      list.push(q);
+      questionsByFormId.set(q.formId, list);
+    }
+
     const formMap: Record<string, string> = {};
     const formFeeMap: Record<string, number> = {};
     const formQuotaMap: Record<string, number> = {};
     const formApprovementMap: Record<string, boolean> = {};
+    const formStagesMap: Record<string, FormStageDefinition[]> = {};
     let hasApprovement = false;
+    let hasStagedForms = false;
     let totalQuota = 0;
 
     for (const f of ownedForms) {
       formMap[f.id] = f.title || 'Formulir Tanpa Judul';
-      if (f.approvementEnabled) {
+      const stages = extractFormStages(f, questionsByFormId.get(f.id) ?? []);
+      formStagesMap[f.id] = stages;
+      if (stages.length > 1) {
+        hasStagedForms = true;
+      }
+      if (f.approvementEnabled || stages.some((s) => s.approvementEnabled)) {
         formApprovementMap[f.id] = true;
         hasApprovement = true;
       }
@@ -2802,6 +3246,11 @@ export async function createRecapDb(input: {
         submissionsByForm[row.formId].count += 1;
       }
       const approvalStatus = (row.approvalStatus || 'pending') as ApprovalStatus;
+      const stages = formStagesMap[row.formId] ?? [];
+      const stageProgress =
+        stages.length > 1
+          ? buildRecapStageProgress(stages, hydrateStageStatesWithFallback(row, stages))
+          : undefined;
       return {
         submissionId: row.id,
         formId: row.formId,
@@ -2818,6 +3267,7 @@ export async function createRecapDb(input: {
               approvalByName: row.approvalByName ?? null,
             }
           : {}),
+        ...(stageProgress ? { stageProgress } : {}),
         questionSnapshots:
           (row.questionSnapshots as RecapSubmissionItem['questionSnapshots']) ?? [],
         takeItems: (row.takeItems as RecapSubmissionItem['takeItems']) ?? [],
@@ -2860,6 +3310,7 @@ export async function createRecapDb(input: {
         ...(hasApprovement
           ? { hasApprovement: true, approvalFilter: effectiveFilter }
           : {}),
+        ...(hasStagedForms ? { hasStagedForms: true } : {}),
         totalForms: selectedFormIds.length,
         totalSubmissions: allSubmissions.length,
         submissionsByForm,
@@ -2967,6 +3418,14 @@ export async function getRecapByIdDb(recapId: string, viewerUid: string) {
         (share.paymentStatuses as Record<string, RecapPaymentStatusEntry> | null) ??
         undefined,
       summaryData: {
+        ...(serialized.summaryData?.hasApprovement ? { hasApprovement: true } : {}),
+        ...(serialized.summaryData?.approvalFilter
+          ? { approvalFilter: serialized.summaryData.approvalFilter }
+          : {}),
+        ...(serialized.summaryData?.hasStagedForms &&
+        filteredSubs.some((s) => Boolean(s.stageProgress && s.stageProgress.totalStages > 1))
+          ? { hasStagedForms: true }
+          : {}),
         totalForms: Object.keys(partnerSubmissionsByForm).length,
         totalSubmissions: filteredSubs.length,
         submissionsByForm: partnerSubmissionsByForm,
@@ -2986,6 +3445,7 @@ export async function deleteRecapRecordDb(recapId: string, ownerId: string) {
   }
   try {
     await ensureRecapCompletionColumnsDb();
+    let deletedShareIds: string[] = [];
     await db.transaction(async (tx) => {
       const rows = await tx
         .select()
@@ -3006,6 +3466,8 @@ export async function deleteRecapRecordDb(recapId: string, ownerId: string) {
         .from(recapShares)
         .where(eq(recapShares.recapId, recapId));
 
+      deletedShareIds = shareRows.map((s) => s.shareId);
+
       for (const sh of shareRows) {
         if (sh.status === 'accepted') {
           await upsertPartnerEarningsLedger(sh, { markDeleted: true, tx });
@@ -3015,6 +3477,7 @@ export async function deleteRecapRecordDb(recapId: string, ownerId: string) {
       await tx.delete(recapShares).where(eq(recapShares.recapId, recapId));
       await tx.delete(recaps).where(eq(recaps.id, recapId));
     });
+    await deletePaymentProofsForRecapCascadeDb(recapId, deletedShareIds);
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     logDbError('deleteRecapRecordDb', error);

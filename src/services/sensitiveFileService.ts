@@ -119,9 +119,27 @@ export async function setFormSensitiveVaultPassword(
   return res;
 }
 
+export async function requestFormSensitiveVaultResetOtp(
+  formId: string,
+): Promise<{
+  ok: boolean;
+  maskedEmail: string;
+  cooldownSeconds: number;
+  expiresInSeconds: number;
+}> {
+  return apiFetch<{
+    ok: boolean;
+    maskedEmail: string;
+    cooldownSeconds: number;
+    expiresInSeconds: number;
+  }>(`/api/forms/${encodeURIComponent(formId)}/sensitive-vault/reset/request-otp`, {
+    method: 'POST',
+  });
+}
+
 export async function resetFormSensitiveVaultPassword(
   formId: string,
-  input: { newPassword: string; confirmEmail: string },
+  input: { otp: string; newPassword: string },
 ): Promise<{ hasSensitiveVaultPassword: boolean; sensitiveVaultUpdatedAt: string | null }> {
   const res = await apiFetch<{
     hasSensitiveVaultPassword: boolean;

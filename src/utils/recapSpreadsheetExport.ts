@@ -15,6 +15,7 @@ export interface RecapSpreadsheetExportInput {
   teamFilterLabel?: string;
   rows: Array<{
     label: string;
+    supportingText?: string;
     count: number;
     unitFee: number;
     subtotal: number;
@@ -89,7 +90,10 @@ export function exportRecapToSpreadsheet(
 
   // Detail Rows
   input.rows.forEach((row) => {
-    const r: Array<string | number> = [row.label, row.count];
+    const labelCell = row.supportingText
+      ? `${row.label} (${row.supportingText})`
+      : row.label;
+    const r: Array<string | number> = [labelCell, row.count];
     if (input.includePayment) {
       r.push(row.unitFee, row.subtotal, row.paymentStatusText || 'Belum Dibayar');
     }
