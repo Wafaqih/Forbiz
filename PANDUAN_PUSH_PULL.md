@@ -6,6 +6,8 @@ Panduan ini disusun untuk memastikan proses kolaborasi dan sinkronisasi kode ant
 3. Menimbulkan konflik (*merge conflict*) yang sulit diperbaiki.
 4. Mendorong kode yang *error* atau mematahkan proses build.
 
+> **Untuk deploy ke VPS Produksi (`/var/www/forbuz`):** Ikuti panduan khusus pada [`PANDUAN_DEPLOY_VPS.md`](./PANDUAN_DEPLOY_VPS.md) yang mencakup backup PostgreSQL (`pg_dump`), `git pull --ff-only`, migrasi skema Drizzle, penambahan secret baru, restart PM2, serta *Do & Don't*.
+
 ---
 
 ## 1. Prinsip Utama (Golden Rules)
