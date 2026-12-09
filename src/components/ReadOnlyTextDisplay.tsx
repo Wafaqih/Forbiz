@@ -27,9 +27,9 @@ export function ReadOnlyTextDisplay({
   }
 
   return (
-    <div className="bg-white border border-slate-200 border-l-4 border-l-brand-600 rounded-xl p-5 sm:p-6 space-y-2.5">
+    <div className="w-full min-w-0 bg-white border border-slate-200 border-l-4 border-l-brand-600 rounded-xl p-5 sm:p-6 space-y-2.5">
       {cleanTitle && (
-        <h3 className="text-base sm:text-lg font-semibold text-slate-900 break-words">
+        <h3 className="text-base sm:text-lg font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
           {cleanTitle}
         </h3>
       )}

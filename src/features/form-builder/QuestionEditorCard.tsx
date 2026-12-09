@@ -60,6 +60,7 @@ interface QuestionEditorCardProps {
   question: FormQuestion;
   formId?: string;
   disabled: boolean;
+  isActive?: boolean;
   ownerTeam?: { uid: string; name: string };
   partnerTeams?: TeamConnection[];
   maxUploadSizeMB?: number;
@@ -110,6 +111,53 @@ const INPUT_QUESTION_TYPE_LABELS: Record<
   whatsapp: 'WhatsApp',
   social_media: 'Media Sosial',
 };
+
+export function getQuestionPreviewLabel(question: FormQuestion): string {
+  const title = question.title?.trim();
+  switch (question.type) {
+    case 'separator':
+      return 'Separator';
+    case 'page_break':
+      return title || 'Halaman Baru';
+    case 'section':
+      return title || 'Section';
+    case 'content_block':
+      return (
+        question.contentBlockSettings?.title?.trim() || title || 'Content Block'
+      );
+    case 'image':
+      return question.imageSettings?.caption?.trim() || title || 'Gambar';
+    case 'copy_snippet':
+      return (
+        question.copySnippetSettings?.title?.trim() || title || 'Teks Salin Cepat'
+      );
+    case 'file_attachment':
+      return (
+        question.fileAttachmentSettings?.title?.trim() ||
+        question.fileAttachmentSettings?.fileName?.trim() ||
+        title ||
+        'File Unduhan'
+      );
+    case 'video_embed':
+      return (
+        question.videoEmbedSettings?.title?.trim() || title || 'Video / Media'
+      );
+    case 'link_card':
+      return question.linkCardSettings?.title?.trim() || title || 'Kartu Tautan';
+    case 'read_only_text': {
+      if (title) return title;
+      const plain = stripRichHtmlToPlainText(
+        getCanonicalRichHtmlFromSettings(
+          question.readOnlyTextSettings,
+          question.description,
+        ),
+      ).trim();
+      return plain || 'Teks Informasi';
+    }
+    default:
+      return title || INPUT_QUESTION_TYPE_LABELS[question.type] || 'Pertanyaan';
+  }
+}
 
 const WHATSAPP_COUNTRY_CODES = [
   { code: '+62', label: '+62 (Indonesia)' },
@@ -199,6 +247,7 @@ export function QuestionEditorCard({
   question,
   formId,
   disabled,
+  isActive = false,
   ownerTeam,
   partnerTeams = [],
   maxUploadSizeMB = 25,
@@ -491,6 +540,7 @@ export function QuestionEditorCard({
       <PageBreakEditor
         question={question}
         disabled={disabled}
+        isActive={isActive}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}
         takeItemLists={takeItemLists}
@@ -506,7 +556,13 @@ export function QuestionEditorCard({
 
   if (question.type === 'separator') {
     return (
-      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl px-5 py-3.5 flex items-center justify-between gap-3">
+      <div
+        className={`fb-finance-surface border rounded-2xl px-5 py-3.5 flex items-center justify-between gap-3 transition-all ${
+          isActive
+            ? 'border-brand-500 dark:border-brand-400 ring-2 ring-brand-500/15 dark:ring-brand-400/20'
+            : 'border-slate-200/80'
+        }`}
+      >
         <div className="flex items-center gap-3 flex-1 min-w-0">
           {!disabled && (
             <div className="flex flex-col items-center shrink-0">
@@ -572,6 +628,7 @@ export function QuestionEditorCard({
       <SectionEditor
         question={question}
         disabled={disabled}
+        isActive={isActive}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}
         onChange={onChange}
@@ -588,6 +645,7 @@ export function QuestionEditorCard({
       <ContentBlockEditor
         question={question}
         disabled={disabled}
+        isActive={isActive}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}
         onChange={onChange}
@@ -605,6 +663,7 @@ export function QuestionEditorCard({
         question={question}
         formId={formId}
         disabled={disabled}
+        isActive={isActive}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}
         onChange={onChange}
@@ -622,6 +681,7 @@ export function QuestionEditorCard({
         question={question}
         formId={formId}
         disabled={disabled}
+        isActive={isActive}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}
         onChange={onChange}
@@ -639,6 +699,7 @@ export function QuestionEditorCard({
         question={question}
         formId={formId}
         disabled={disabled}
+        isActive={isActive}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}
         onChange={onChange}
@@ -656,6 +717,7 @@ export function QuestionEditorCard({
         question={question}
         formId={formId}
         disabled={disabled}
+        isActive={isActive}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}
         onChange={onChange}
@@ -673,6 +735,7 @@ export function QuestionEditorCard({
         question={question}
         formId={formId}
         disabled={disabled}
+        isActive={isActive}
         canMoveUp={canMoveUp}
         canMoveDown={canMoveDown}
         onChange={onChange}
@@ -783,7 +846,13 @@ export function QuestionEditorCard({
     };
 
     return (
-      <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 transition-colors">
+      <div
+        className={`fb-finance-surface border rounded-3xl p-5 sm:p-6 transition-all ${
+          isActive
+            ? 'border-brand-500 dark:border-brand-400 ring-2 ring-brand-500/15 dark:ring-brand-400/20'
+            : 'border-slate-200/80'
+        }`}
+      >
         <div className="flex items-start gap-2.5">
           {!disabled && (
             <div className="flex flex-col items-center shrink-0 pt-1">
@@ -1017,7 +1086,13 @@ export function QuestionEditorCard({
   }
 
   return (
-    <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 transition-colors">
+    <div
+      className={`fb-finance-surface border rounded-3xl p-5 sm:p-6 transition-all ${
+        isActive
+          ? 'border-brand-500 dark:border-brand-400 ring-2 ring-brand-500/15 dark:ring-brand-400/20'
+          : 'border-slate-200/80'
+      }`}
+    >
       {/* Top Row: Reorder buttons, Title, Type selector */}
       <div className="flex flex-col sm:flex-row sm:items-start gap-3">
         <div className="flex items-center gap-2 flex-1 min-w-0">

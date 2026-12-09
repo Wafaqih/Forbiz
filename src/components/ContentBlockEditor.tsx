@@ -28,6 +28,7 @@ import {
 interface ContentBlockEditorProps {
   question: FormQuestion;
   disabled: boolean;
+  isActive?: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   onChange: (updated: FormQuestion) => void;
@@ -229,6 +230,7 @@ function ImageInputSection({
 export function ContentBlockEditor({
   question,
   disabled,
+  isActive = false,
   canMoveUp,
   canMoveDown,
   onChange,
@@ -305,7 +307,13 @@ export function ContentBlockEditor({
   };
 
   return (
-    <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 transition-colors">
+    <div
+      className={`fb-finance-surface border rounded-3xl p-5 sm:p-6 transition-all ${
+        isActive
+          ? 'border-brand-500 dark:border-brand-400 ring-2 ring-brand-500/15 dark:ring-brand-400/20'
+          : 'border-slate-200/80'
+      }`}
+    >
       <div className="flex items-start gap-2.5">
         {!disabled && (
           <div className="flex flex-col items-center shrink-0 pt-1">

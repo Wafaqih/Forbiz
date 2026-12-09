@@ -316,3 +316,50 @@ export async function updateSharedSubmissionApproval(
   );
   return hydrated;
 }
+
+export async function bulkUpdateSharedSubmissionApproval(
+  shareToken: string,
+  input: {
+    submissionIds: string[];
+    decision: 'approved' | 'revision' | 'rejected';
+    note?: string;
+    stageId?: string;
+  },
+): Promise<{
+  updated: SubmissionRecord[];
+  failed: { submissionId: string; message: string }[];
+}> {
+  const res = await apiFetch<{
+    updated: SubmissionRecord[];
+    failed: { submissionId: string; message: string }[];
+  }>(`/api/shared-sheets/${encodeURIComponent(shareToken)}/submissions/bulk-approval`, {
+    method: 'PATCH',
+    authMode: 'optional',
+    body: {
+      submissionIds: input.submissionIds,
+      decision: input.decision,
+      note: (input.note ?? '').trim().slice(0, 500),
+      ...(input.stageId ? { stageId: input.stageId } : {}),
+    },
+  });
+  const hydrated = (res.updated ?? []).map((item) => hydrateTimestamps(item));
+  if (hydrated.length > 0) {
+    const sharedTopics = Array.from(
+      new Set(hydrated.map((item) => `shared-submissions:${shareToken}:${item.formId}`)),
+    );
+    const formTopics = Array.from(
+      new Set(hydrated.map((item) => `submissions:form:${item.formId}`)),
+    );
+    notifyTopic(
+      ...sharedTopics,
+      ...formTopics,
+      'submissions:form',
+      'submissions:mine',
+      'forms:mine',
+    );
+  }
+  return {
+    updated: hydrated,
+    failed: res.failed ?? [],
+  };
+}

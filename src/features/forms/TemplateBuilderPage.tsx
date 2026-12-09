@@ -27,7 +27,10 @@ import {
   ComponentCategoryDock,
   type ComponentCategory,
 } from '@/src/features/form-builder/ComponentPickerModal';
-import { QuestionEditorCard } from '@/src/features/form-builder/QuestionEditorCard';
+import {
+  getQuestionPreviewLabel,
+  QuestionEditorCard,
+} from '@/src/features/form-builder/QuestionEditorCard';
 import {
   createCustomFormTemplate,
   FORM_DESC_MAX_LENGTH,
@@ -466,9 +469,14 @@ export function TemplateBuilderPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [activeComponentModal, setActiveComponentModal] =
     useState<ComponentCategory | null>(null);
+  const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
 
   const bannerFileInputRef = useRef<HTMLInputElement | null>(null);
   const descriptionTextAreaRef = useRef<HTMLTextAreaElement | null>(null);
+  const activeQuestionIdRef = useRef<string | null>(null);
+  activeQuestionIdRef.current = activeQuestionId;
+  const pendingFocusQuestionIdRef = useRef<string | null>(null);
+  const questionCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const maxAllowedResponses = Math.min(
     FORM_RESPONSE_LIMIT_MAX,
@@ -560,6 +568,9 @@ export function TemplateBuilderPage() {
             : null,
         );
 
+        setActiveQuestionId(null);
+        activeQuestionIdRef.current = null;
+        pendingFocusQuestionIdRef.current = null;
         setQuestions(fromTemplateSnapshots(tpl.questions ?? []));
       })
       .catch((err) => {
@@ -579,13 +590,62 @@ export function TemplateBuilderPage() {
     };
   }, [isEditMode, profile?.uid, templateId]);
 
+  useEffect(() => {
+    setActiveQuestionId(null);
+    activeQuestionIdRef.current = null;
+    pendingFocusQuestionIdRef.current = null;
+  }, [templateId]);
+
+  useEffect(() => {
+    if (!activeQuestionId) return;
+    if (pendingFocusQuestionIdRef.current === activeQuestionId) return;
+    if (!loading && !questions.some((q) => q.id === activeQuestionId)) {
+      setActiveQuestionId(null);
+      activeQuestionIdRef.current = null;
+    }
+  }, [activeQuestionId, questions, loading]);
+
+  useEffect(() => {
+    const pendingId = pendingFocusQuestionIdRef.current;
+    if (!pendingId) return;
+    if (!questions.some((q) => q.id === pendingId)) return;
+    pendingFocusQuestionIdRef.current = null;
+    window.requestAnimationFrame(() => {
+      const cardEl = questionCardRefs.current[pendingId];
+      if (!cardEl) return;
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      cardEl.scrollIntoView({
+        behavior: prefersReduced ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
+    });
+  }, [questions]);
+
   const handleAddQuestion = useCallback(
     async (type: QuestionType): Promise<boolean> => {
       const defaultUploadSize = Math.min(5, entitlement.limits.maxUploadSizeMB);
-      setQuestions((prev) => [
-        ...prev,
-        buildDefaultTemplateQuestion(type, prev.length, defaultUploadSize),
-      ]);
+      const newQuestion = buildDefaultTemplateQuestion(
+        type,
+        0,
+        defaultUploadSize,
+      );
+      const targetActiveId = activeQuestionIdRef.current;
+
+      setQuestions((prev) => {
+        const activeIdx = targetActiveId
+          ? prev.findIndex((q) => q.id === targetActiveId)
+          : -1;
+        const insertIdx = activeIdx !== -1 ? activeIdx + 1 : prev.length;
+        const next = [...prev];
+        next.splice(insertIdx, 0, newQuestion);
+        return next.map((item, idx) => ({ ...item, order: idx }));
+      });
+
+      activeQuestionIdRef.current = newQuestion.id;
+      setActiveQuestionId(newQuestion.id);
+      pendingFocusQuestionIdRef.current = newQuestion.id;
       return true;
     },
     [entitlement.limits.maxUploadSizeMB],
@@ -617,9 +677,19 @@ export function TemplateBuilderPage() {
       next.splice(index + 1, 0, duplicated);
       return next.map((item, idx) => ({ ...item, order: idx }));
     });
+    activeQuestionIdRef.current = duplicated.id;
+    setActiveQuestionId(duplicated.id);
+    pendingFocusQuestionIdRef.current = duplicated.id;
   };
 
   const handleDeleteQuestion = (questionId: string) => {
+    if (activeQuestionIdRef.current === questionId) {
+      activeQuestionIdRef.current = null;
+      setActiveQuestionId(null);
+    }
+    if (pendingFocusQuestionIdRef.current === questionId) {
+      pendingFocusQuestionIdRef.current = null;
+    }
     setQuestions((prev) =>
       prev
         .filter((q) => q.id !== questionId)
@@ -1361,38 +1431,82 @@ export function TemplateBuilderPage() {
           </div>
         ) : (
           questions.map((question, index) => (
-            <QuestionEditorCard
+            <div
               key={question.id}
-              question={question}
-              disabled={saving}
-              ownerTeam={{ uid: profile.uid, name: profile.name }}
-              partnerTeams={partnerTeams}
-              maxUploadSizeMB={entitlement.limits.maxUploadSizeMB}
-              hasVaultPassword={false}
-              takeItemLists={takeItemLists}
-              onCreateTakeItemList={handleCreateStageTakeItem}
-              canMoveUp={index > 0}
-              canMoveDown={index < questions.length - 1}
-              onChange={handleQuestionChange}
-              onDuplicate={() => handleDuplicateQuestion(question, index)}
-              onDelete={() => handleDeleteQuestion(question.id)}
-              onMoveUp={() => handleMoveQuestion(index, 'up')}
-              onMoveDown={() => handleMoveQuestion(index, 'down')}
-            />
+              ref={(node) => {
+                if (node) {
+                  questionCardRefs.current[question.id] = node;
+                } else {
+                  delete questionCardRefs.current[question.id];
+                }
+              }}
+              onPointerDownCapture={() => {
+                if (!saving && activeQuestionIdRef.current !== question.id) {
+                  activeQuestionIdRef.current = question.id;
+                  setActiveQuestionId(question.id);
+                }
+              }}
+              onFocusCapture={() => {
+                if (!saving && activeQuestionIdRef.current !== question.id) {
+                  activeQuestionIdRef.current = question.id;
+                  setActiveQuestionId(question.id);
+                }
+              }}
+              className="scroll-mt-6 scroll-mb-24"
+            >
+              <QuestionEditorCard
+                question={question}
+                disabled={saving}
+                isActive={!saving && activeQuestionId === question.id}
+                ownerTeam={{ uid: profile.uid, name: profile.name }}
+                partnerTeams={partnerTeams}
+                maxUploadSizeMB={entitlement.limits.maxUploadSizeMB}
+                hasVaultPassword={false}
+                takeItemLists={takeItemLists}
+                onCreateTakeItemList={handleCreateStageTakeItem}
+                canMoveUp={index > 0}
+                canMoveDown={index < questions.length - 1}
+                onChange={handleQuestionChange}
+                onDuplicate={() => handleDuplicateQuestion(question, index)}
+                onDelete={() => handleDeleteQuestion(question.id)}
+                onMoveUp={() => handleMoveQuestion(index, 'up')}
+                onMoveDown={() => handleMoveQuestion(index, 'down')}
+              />
+            </div>
           ))
         )}
       </section>
 
       {/* Sticky Bottom Component Category Toolbar + Floating Picker */}
-      <ComponentCategoryDock
-        activeCategory={activeComponentModal}
-        disabled={saving}
-        busy={saving || actionBusy}
-        sectionAriaLabel="Tambah komponen template"
-        toolbarAriaLabel="Kategori komponen template"
-        onChangeCategory={setActiveComponentModal}
-        onConfirmAdd={handleAddQuestion}
-      />
+      {(() => {
+        const activeIndex = activeQuestionId
+          ? questions.findIndex((q) => q.id === activeQuestionId)
+          : -1;
+        const activeQuestion = activeIndex !== -1 ? questions[activeIndex] : null;
+        return (
+          <ComponentCategoryDock
+            activeCategory={activeComponentModal}
+            disabled={saving}
+            busy={saving || actionBusy}
+            insertTarget={
+              activeQuestion
+                ? {
+                    position: activeIndex + 1,
+                    label: getQuestionPreviewLabel(activeQuestion),
+                  }
+                : null
+            }
+            onClearInsertTarget={() => {
+              activeQuestionIdRef.current = null;
+              setActiveQuestionId(null);
+            }}
+            sectionAriaLabel="Tambah komponen template"
+            toolbarAriaLabel="Kategori komponen template"
+            onChangeCategory={setActiveComponentModal}
+            onConfirmAdd={handleAddQuestion}
+          />
+        );
+      })()}
 
       {/* Settings Modals */}
       {activeSettingModal === 'quota' && (

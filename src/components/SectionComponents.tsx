@@ -13,6 +13,7 @@ import type { FormQuestion, SectionSettings } from '@/src/types/form';
 interface SectionEditorProps {
   question: FormQuestion;
   disabled: boolean;
+  isActive?: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   onChange: (updated: FormQuestion) => void;
@@ -31,6 +32,7 @@ const DEFAULT_SECTION_SETTINGS: SectionSettings = {
 export function SectionEditor({
   question,
   disabled,
+  isActive = false,
   canMoveUp,
   canMoveDown,
   onChange,
@@ -57,7 +59,13 @@ export function SectionEditor({
   };
 
   return (
-    <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 transition-colors">
+    <div
+      className={`fb-finance-surface border rounded-3xl p-5 sm:p-6 transition-all ${
+        isActive
+          ? 'border-brand-500 dark:border-brand-400 ring-2 ring-brand-500/15 dark:ring-brand-400/20'
+          : 'border-slate-200/80'
+      }`}
+    >
       <div className="flex items-start gap-2.5">
         {!disabled && (
           <div className="flex flex-col items-center shrink-0 pt-1">
@@ -305,7 +313,7 @@ export function SectionGroupDisplay({
   }
 
   return (
-    <section aria-labelledby={headerId} className="pt-2">
+    <section aria-labelledby={headerId} className="pt-2 w-full min-w-0">
       {showDivider && (
         <div className="pb-4">
           <hr className="border-t border-slate-200 dark:border-slate-800" />
@@ -319,18 +327,18 @@ export function SectionGroupDisplay({
           aria-expanded={isOpen}
           aria-controls={panelId}
           onClick={() => setIsOpen((prev) => !prev)}
-          className={`w-full text-left bg-white dark:bg-slate-900 border rounded-xl px-5 py-4 min-h-[52px] flex items-start justify-between gap-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+          className={`w-full min-w-0 text-left bg-white dark:bg-slate-900 border rounded-xl px-5 py-4 min-h-[52px] flex items-start justify-between gap-4 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
             hasError && !isOpen
               ? 'border-red-300 dark:border-red-700 hover:border-red-400'
               : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
           }`}
         >
           <div className="min-w-0 flex-1 space-y-1">
-            <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100 leading-snug break-words">
+            <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100 leading-snug break-words [overflow-wrap:anywhere]">
               {cleanTitle}
             </h2>
             {cleanDesc && (
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed">
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere]">
                 {cleanDesc}
               </p>
             )}
@@ -367,13 +375,13 @@ export function SectionGroupDisplay({
       ) : (
         <div
           id={headerId}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-4"
+          className="w-full min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-5 py-4"
         >
-          <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100 leading-snug break-words">
+          <h2 className="text-base sm:text-lg font-semibold text-slate-900 dark:text-slate-100 leading-snug break-words [overflow-wrap:anywhere]">
             {cleanTitle}
           </h2>
           {cleanDesc && (
-            <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed">
+            <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere]">
               <LinkifiedText text={cleanDesc} />
             </p>
           )}
@@ -385,7 +393,7 @@ export function SectionGroupDisplay({
         role={collapsible ? 'region' : undefined}
         aria-labelledby={collapsible ? headerId : undefined}
         hidden={collapsible && !isOpen}
-        className={collapsible && !isOpen ? 'hidden' : 'mt-4 space-y-4'}
+        className={collapsible && !isOpen ? 'hidden' : 'mt-4 space-y-4 min-w-0'}
       >
         {itemCount > 0 ? (
           children

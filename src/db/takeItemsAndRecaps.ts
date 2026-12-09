@@ -16,6 +16,7 @@ import {
   serializeFormQuestion,
   serializeFormSummary,
   serializeSubmission,
+  bulkUpdateSubmissionApprovalDb,
   updateSubmissionApprovalDb,
 } from './formsAndSubmissions.ts';
 import {
@@ -1756,6 +1757,39 @@ export async function updateSharedSubmissionApprovalDb(input: {
 
   return updateSubmissionApprovalDb({
     submissionId: input.submissionId,
+    decision: input.decision,
+    note: input.note,
+    stageId: input.stageId,
+    actorRole: accessMode,
+    actorUid: accessMode === 'partner' ? input.actorUid : null,
+    actorName: accessMode === 'partner' ? input.actorName : 'Klien',
+    allowedFormIds,
+  });
+}
+
+export async function bulkUpdateSharedSubmissionApprovalDb(input: {
+  shareToken: string;
+  submissionIds: unknown;
+  decision: unknown;
+  note?: unknown;
+  stageId?: unknown;
+  actorUid?: string;
+  actorName?: string;
+}) {
+  const { accessMode, allowedFormIds } = await resolveAuthorizedSharedSheet(
+    input.shareToken,
+    input.actorUid,
+  );
+  if (accessMode === 'public') {
+    throw new AppHttpError(
+      403,
+      'Tautan publik hanya bersifat hanya-baca.',
+      'PERMISSION_DENIED',
+    );
+  }
+
+  return bulkUpdateSubmissionApprovalDb({
+    submissionIds: input.submissionIds,
     decision: input.decision,
     note: input.note,
     stageId: input.stageId,

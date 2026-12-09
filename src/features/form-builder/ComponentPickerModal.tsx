@@ -28,6 +28,7 @@ import {
   Upload,
   Users,
   Video,
+  X,
 } from 'lucide-react';
 import type { QuestionType } from '@/src/types/form';
 
@@ -258,11 +259,18 @@ export const COMPONENT_CATEGORIES: ComponentCategoryConfig[] = [
   },
 ];
 
+export interface InsertTargetInfo {
+  position: number;
+  label?: string;
+}
+
 interface ComponentCategoryDockProps {
   activeCategory: ComponentCategory | null;
   disabled?: boolean;
   busy: boolean;
   lockedTypes?: Set<string>;
+  insertTarget?: InsertTargetInfo | null;
+  onClearInsertTarget?: () => void;
   sectionAriaLabel: string;
   toolbarAriaLabel: string;
   onChangeCategory: (category: ComponentCategory | null) => void;
@@ -472,6 +480,8 @@ export function ComponentCategoryDock({
   disabled = false,
   busy,
   lockedTypes,
+  insertTarget = null,
+  onClearInsertTarget,
   sectionAriaLabel,
   toolbarAriaLabel,
   onChangeCategory,
@@ -563,9 +573,9 @@ export function ComponentCategoryDock({
       {/* Sticky Bottom Component Category Toolbar + Anchored Floating Picker */}
       <section
         aria-label={sectionAriaLabel}
-        className="sticky bottom-4 z-40 flex justify-center pointer-events-none"
+        className="sticky bottom-4 z-40 max-w-3xl mx-auto flex justify-center pointer-events-none"
       >
-        <div className="relative inline-flex flex-col pointer-events-auto max-w-full">
+        <div className="relative inline-flex flex-col items-center pointer-events-auto max-w-full">
           {/* Anchored Floating Options Container */}
           <AnimatePresence mode="wait">
             {categoryConfig && (
@@ -580,6 +590,37 @@ export function ComponentCategoryDock({
               />
             )}
           </AnimatePresence>
+
+          {/* Active Insertion Position Indicator */}
+          {insertTarget && !disabled && (
+            <div className="mb-1.5 flex justify-center max-w-full">
+              <div className="inline-flex items-center gap-1.5 max-w-[min(calc(100vw-2rem),22rem)] px-3 py-1 rounded-full bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-brand-200 dark:border-brand-700/60 shadow-sm text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-brand-600 dark:bg-brand-400 shrink-0"
+                />
+                <span className="truncate">
+                  Disisipkan di bawah{' '}
+                  <strong className="font-semibold text-brand-700 dark:text-brand-300">
+                    #{insertTarget.position}
+                    {insertTarget.label ? ` · ${insertTarget.label}` : ''}
+                  </strong>
+                </span>
+                {onClearInsertTarget && (
+                  <button
+                    type="button"
+                    disabled={isActionLocked}
+                    onClick={onClearInsertTarget}
+                    title="Reset ke paling bawah"
+                    aria-label="Reset posisi tambah ke paling bawah"
+                    className="ml-0.5 p-0.5 rounded-full text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Bottom Category Toolbar */}
           <div

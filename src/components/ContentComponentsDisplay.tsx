@@ -89,9 +89,9 @@ export function ImageContentDisplay({
 
   return (
     <>
-      <figure className={`bg-white border border-slate-200 rounded-xl p-4 sm:p-5 ${className}`}>
-        <div className={`flex ${alignClass}`}>
-          <div className={`relative group ${sizeClass} w-full`}>
+      <figure className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 ${className}`}>
+        <div className={`flex min-w-0 ${alignClass}`}>
+          <div className={`relative group ${sizeClass} w-full min-w-0`}>
             {allowZoom ? (
               <button
                 type="button"
@@ -226,9 +226,9 @@ export function CopySnippetDisplay({
   };
 
   return (
-    <div className={`bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+    <div className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
             <Copy className="w-4 h-4" />
           </div>
@@ -242,7 +242,7 @@ export function CopySnippetDisplay({
           disabled={!content}
           onClick={() => void handleCopy()}
           aria-live="polite"
-          className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-xl border transition-colors cursor-pointer disabled:opacity-50 ${
+          className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-xl border transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${
             copied
               ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
               : 'bg-brand-600 hover:bg-brand-700 border-brand-600 text-white'
@@ -264,7 +264,7 @@ export function CopySnippetDisplay({
 
       {content && (
         <div
-          className={`rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-3 text-slate-800 whitespace-pre-wrap break-words select-all leading-relaxed ${
+          className={`min-w-0 rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-3 text-slate-800 whitespace-pre-wrap break-words [overflow-wrap:anywhere] select-all leading-relaxed ${
             settings?.monospace ? 'font-mono text-xs sm:text-sm' : 'text-sm'
           }`}
         >
@@ -273,7 +273,7 @@ export function CopySnippetDisplay({
       )}
 
       {helperText && (
-        <p className="text-xs text-slate-500 leading-relaxed">{helperText}</p>
+        <p className="text-xs text-slate-500 leading-relaxed break-words [overflow-wrap:anywhere]">{helperText}</p>
       )}
     </div>
   );
@@ -333,32 +333,32 @@ export function FileAttachmentDisplay({
   const FileIcon = getAttachmentIcon(fileName, settings?.contentType);
 
   return (
-    <div className={`bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
+    <div className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
       {(displayTitle || description) && (
-        <div className="space-y-1">
+        <div className="space-y-1 min-w-0">
           {displayTitle && (
-            <h3 className="text-sm sm:text-base font-semibold text-slate-900 break-words">
+            <h3 className="text-sm sm:text-base font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
               {displayTitle}
             </h3>
           )}
           {description && (
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words [overflow-wrap:anywhere]">
               {description}
             </p>
           )}
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 min-w-0">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
             <FileIcon className="w-5 h-5" />
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-slate-900 truncate">
               {fileName}
             </p>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-slate-500 truncate">
               {sizeLabel || extractDisplayHostname(fileUrl) || 'Siap diunduh'}
             </p>
           </div>
@@ -369,7 +369,7 @@ export function FileAttachmentDisplay({
           download={isDataUrl ? fileName : undefined}
           target={isDataUrl ? undefined : '_blank'}
           rel={isDataUrl ? undefined : 'noopener noreferrer'}
-          className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors sm:whitespace-nowrap shrink-0 text-center"
         >
           <Download className="w-4 h-4 shrink-0" />
           <span>{buttonLabel}</span>
@@ -410,9 +410,9 @@ export function VideoEmbedDisplay({
         : 'aspect-video w-full';
 
   return (
-    <div className={`bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
+    <div className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
           <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
             <Video className="w-4 h-4" />
           </div>
@@ -425,7 +425,7 @@ export function VideoEmbedDisplay({
           href={parsed.originalUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700 whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-brand-600 hover:text-brand-700 whitespace-nowrap shrink-0"
         >
           <span>Buka di {parsed.provider}</span>
           <ExternalLink className="w-3.5 h-3.5" />
@@ -453,12 +453,12 @@ export function VideoEmbedDisplay({
           />
         </div>
       ) : (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
               <PlayCircle className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-slate-900 truncate">
                 {displayTitle || 'Tonton Video Panduan'}
               </p>
@@ -469,7 +469,7 @@ export function VideoEmbedDisplay({
             href={parsed.originalUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors sm:whitespace-nowrap shrink-0 text-center"
           >
             <PlayCircle className="w-4 h-4 shrink-0" />
             <span>Tonton Video</span>
@@ -478,7 +478,7 @@ export function VideoEmbedDisplay({
       )}
 
       {caption && (
-        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">{caption}</p>
+        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words [overflow-wrap:anywhere]">{caption}</p>
       )}
     </div>
   );
@@ -521,18 +521,18 @@ export function LinkCardDisplay({
 
   return (
     <div
-      className={`bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${className}`}
+      className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${className}`}
     >
-      <div className="flex items-start gap-3 min-w-0">
+      <div className="flex items-start gap-3 min-w-0 flex-1">
         <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0 mt-0.5">
           <Icon className="w-5 h-5" />
         </div>
-        <div className="min-w-0 space-y-1">
-          <h3 className="text-sm sm:text-base font-semibold text-slate-900 break-words">
+        <div className="min-w-0 flex-1 space-y-1">
+          <h3 className="text-sm sm:text-base font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
             {displayTitle}
           </h3>
           {description && (
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words">
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words [overflow-wrap:anywhere]">
               {description}
             </p>
           )}
@@ -546,9 +546,9 @@ export function LinkCardDisplay({
         href={url}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors whitespace-nowrap shrink-0"
+        className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors sm:whitespace-nowrap shrink-0 text-center"
       >
-        <span>{buttonLabel}</span>
+        <span className="break-words">{buttonLabel}</span>
         <ExternalLink className="w-4 h-4 shrink-0" />
       </a>
     </div>

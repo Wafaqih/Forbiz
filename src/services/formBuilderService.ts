@@ -261,18 +261,6 @@ export async function updateFormApprovement(
   notifyTopic(`form:${formId}`, 'forms:mine');
 }
 
-export async function updateFormEditAnswers(
-  formId: string,
-  allowEditAnswers: boolean,
-): Promise<void> {
-  await apiFetch<{ ok: true }>(`/api/forms/${encodeURIComponent(formId)}/edit-answers`, {
-    method: 'PATCH',
-    body: { allowEditAnswers: Boolean(allowEditAnswers) },
-  });
-
-  notifyTopic(`form:${formId}`, 'forms:mine');
-}
-
 export async function updateFormSubmissionTargetConfig(
   formId: string,
   config: {

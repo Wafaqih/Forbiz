@@ -460,7 +460,6 @@ export interface FormTemplateSettingsSnapshot {
   submissionTargetDeadlineEnabled?: boolean;
   submissionTargetDeadlineMode?: 'respondent' | 'owner';
   submissionTargetFixedDeadlineAt?: string | null;
-  allowEditAnswers?: boolean;
   bannerUrl?: string;
 }
 

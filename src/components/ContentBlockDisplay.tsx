@@ -92,12 +92,12 @@ export function ContentBlockDisplay({
 
   return (
     <div
-      className={`rounded-xl border transition-colors ${
+      className={`w-full min-w-0 rounded-xl border transition-colors ${
         isCollapsed ? 'px-4 py-3 sm:px-6 sm:py-4' : 'p-4 sm:p-6'
       } ${style.wrapper} ${className}`}
     >
       <div
-        className={`flex ${
+        className={`flex min-w-0 ${
           isCollapsed ? 'items-center' : 'items-start'
         } gap-3 sm:gap-3.5`}
       >
@@ -112,13 +112,13 @@ export function ContentBlockDisplay({
 
         <div className="flex-1 min-w-0 space-y-3">
           <div
-            className={`flex ${
+            className={`flex min-w-0 ${
               isCollapsed ? 'items-center' : 'items-start'
             } justify-between gap-2`}
           >
             {displayTitle ? (
               <h3
-                className={`text-base sm:text-lg font-semibold text-slate-900 break-words leading-snug ${
+                className={`min-w-0 flex-1 text-base sm:text-lg font-semibold text-slate-900 break-words [overflow-wrap:anywhere] leading-snug ${
                   isCollapsed ? '' : 'pt-0.5'
                 }`}
               >
@@ -191,7 +191,7 @@ export function ContentBlockDisplay({
                       return (
                         <li
                           key={step.id || idx}
-                          className={`rounded-lg border p-3.5 sm:p-4 flex items-start gap-3 ${style.stepBorder}`}
+                          className={`min-w-0 rounded-lg border p-3.5 sm:p-4 flex items-start gap-3 ${style.stepBorder}`}
                         >
                           <span
                             className={`w-6 h-6 rounded-full flex items-center justify-center font-semibold text-xs shrink-0 mt-0.5 tabular-nums ${style.stepBadge}`}
@@ -200,7 +200,7 @@ export function ContentBlockDisplay({
                           </span>
                           <div className="flex-1 min-w-0 space-y-2">
                             {step.title?.trim() && (
-                              <h4 className="text-sm font-semibold text-slate-900 break-words">
+                              <h4 className="text-sm font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
                                 {step.title.trim()}
                               </h4>
                             )}

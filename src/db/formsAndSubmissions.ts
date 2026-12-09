@@ -229,7 +229,6 @@ export function serializeFormSummary(row: typeof forms.$inferSelect) {
     sensitiveVaultUpdatedAt: row.sensitiveVaultUpdatedAt
       ? row.sensitiveVaultUpdatedAt.toISOString()
       : null,
-    allowEditAnswers: Boolean(row.allowEditAnswers),
     bannerUrl: row.bannerUrl ?? '',
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -891,7 +890,6 @@ function sanitizePageBreakSettings(
     s.takeItemListTitle.trim()
       ? s.takeItemListTitle.trim().slice(0, 200)
       : null;
-  const allowEditAnswers = Boolean(s?.allowEditAnswers);
   const rawBannerUrl = typeof s?.bannerUrl === 'string' ? s.bannerUrl.trim() : '';
   const bannerUrl =
     rawBannerUrl && isValidContentBlockImageUrl(rawBannerUrl) ? rawBannerUrl : '';
@@ -907,7 +905,6 @@ function sanitizePageBreakSettings(
     nextButtonLabel: rawButtonLabel || 'Kirim Halaman',
     takeItemListId,
     takeItemListTitle,
-    allowEditAnswers,
     bannerUrl,
   };
 }
@@ -1467,7 +1464,7 @@ export async function listFormQuestionsDb(formId: string) {
       .select()
       .from(formQuestions)
       .where(eq(formQuestions.formId, formId))
-      .orderBy(asc(formQuestions.order));
+      .orderBy(asc(formQuestions.order), asc(formQuestions.createdAt));
     return rows.map(serializeFormQuestion);
   } catch (error) {
     logDbError('listFormQuestionsDb', error);
@@ -1683,29 +1680,6 @@ export async function updateFormApprovementDb(
     if (isAppHttpError(error)) throw error;
     logDbError('updateFormApprovementDb', error);
     throw new Error('Gagal memperbarui pengaturan Approvement formulir.', {
-      cause: error,
-    });
-  }
-}
-
-export async function updateFormEditAnswersDb(
-  formId: string,
-  ownerId: string,
-  allowEditAnswers: boolean,
-) {
-  try {
-    await assertFormEditable(formId, ownerId);
-    await db
-      .update(forms)
-      .set({
-        allowEditAnswers: Boolean(allowEditAnswers),
-        updatedAt: new Date(),
-      })
-      .where(eq(forms.id, formId));
-  } catch (error) {
-    if (isAppHttpError(error)) throw error;
-    logDbError('updateFormEditAnswersDb', error);
-    throw new Error('Gagal memperbarui pengaturan edit jawaban formulir.', {
       cause: error,
     });
   }
@@ -2481,44 +2455,70 @@ export async function addFormQuestionDb(
     const defaults = getDefaultQuestionPayload(type as QuestionType, clampedUploadMB);
     const id = generateId();
     const now = new Date();
+    const requestedOrder = Math.max(0, Math.floor(Number(order) || 0));
 
-    await db.insert(formQuestions).values({
-      id,
-      formId,
-      type,
-      title: defaults.title,
-      description: '',
-      required: false,
-      order: Math.max(0, Math.floor(Number(order) || 0)),
-      choiceSettings: defaults.choiceSettings ?? null,
-      uploadSettings: defaults.uploadSettings ?? null,
-      numberSettings: 'numberSettings' in defaults ? defaults.numberSettings ?? null : null,
-      dateSettings: 'dateSettings' in defaults ? defaults.dateSettings ?? null : null,
-      metricsSettings: 'metricsSettings' in defaults ? defaults.metricsSettings ?? null : null,
-      consentSettings: 'consentSettings' in defaults ? defaults.consentSettings ?? null : null,
-      whatsappSettings: 'whatsappSettings' in defaults ? defaults.whatsappSettings ?? null : null,
-      teamChoiceSettings: defaults.teamChoiceSettings ?? null,
-      socialMediaSettings: defaults.socialMediaSettings ?? null,
-      readOnlyTextSettings:
-        'readOnlyTextSettings' in defaults ? defaults.readOnlyTextSettings ?? null : null,
-      contentBlockSettings:
-        'contentBlockSettings' in defaults ? defaults.contentBlockSettings ?? null : null,
-      imageSettings:
-        'imageSettings' in defaults ? defaults.imageSettings ?? null : null,
-      copySnippetSettings:
-        'copySnippetSettings' in defaults ? defaults.copySnippetSettings ?? null : null,
-      fileAttachmentSettings:
-        'fileAttachmentSettings' in defaults ? defaults.fileAttachmentSettings ?? null : null,
-      videoEmbedSettings:
-        'videoEmbedSettings' in defaults ? defaults.videoEmbedSettings ?? null : null,
-      linkCardSettings:
-        'linkCardSettings' in defaults ? defaults.linkCardSettings ?? null : null,
-      sectionSettings:
-        'sectionSettings' in defaults ? defaults.sectionSettings ?? null : null,
-      pageBreakSettings:
-        'pageBreakSettings' in defaults ? defaults.pageBreakSettings ?? null : null,
-      createdAt: now,
-      updatedAt: now,
+    await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select({ id: formQuestions.id, order: formQuestions.order })
+        .from(formQuestions)
+        .where(eq(formQuestions.formId, formId))
+        .orderBy(asc(formQuestions.order), asc(formQuestions.createdAt));
+
+      const clampedOrder = Math.min(existingRows.length, requestedOrder);
+
+      for (let i = 0; i < existingRows.length; i += 1) {
+        const expectedOrder = i < clampedOrder ? i : i + 1;
+        if (existingRows[i].order !== expectedOrder) {
+          await tx
+            .update(formQuestions)
+            .set({ order: expectedOrder, updatedAt: now })
+            .where(
+              and(
+                eq(formQuestions.id, existingRows[i].id),
+                eq(formQuestions.formId, formId),
+              ),
+            );
+        }
+      }
+
+      await tx.insert(formQuestions).values({
+        id,
+        formId,
+        type,
+        title: defaults.title,
+        description: '',
+        required: false,
+        order: clampedOrder,
+        choiceSettings: defaults.choiceSettings ?? null,
+        uploadSettings: defaults.uploadSettings ?? null,
+        numberSettings: 'numberSettings' in defaults ? defaults.numberSettings ?? null : null,
+        dateSettings: 'dateSettings' in defaults ? defaults.dateSettings ?? null : null,
+        metricsSettings: 'metricsSettings' in defaults ? defaults.metricsSettings ?? null : null,
+        consentSettings: 'consentSettings' in defaults ? defaults.consentSettings ?? null : null,
+        whatsappSettings: 'whatsappSettings' in defaults ? defaults.whatsappSettings ?? null : null,
+        teamChoiceSettings: defaults.teamChoiceSettings ?? null,
+        socialMediaSettings: defaults.socialMediaSettings ?? null,
+        readOnlyTextSettings:
+          'readOnlyTextSettings' in defaults ? defaults.readOnlyTextSettings ?? null : null,
+        contentBlockSettings:
+          'contentBlockSettings' in defaults ? defaults.contentBlockSettings ?? null : null,
+        imageSettings:
+          'imageSettings' in defaults ? defaults.imageSettings ?? null : null,
+        copySnippetSettings:
+          'copySnippetSettings' in defaults ? defaults.copySnippetSettings ?? null : null,
+        fileAttachmentSettings:
+          'fileAttachmentSettings' in defaults ? defaults.fileAttachmentSettings ?? null : null,
+        videoEmbedSettings:
+          'videoEmbedSettings' in defaults ? defaults.videoEmbedSettings ?? null : null,
+        linkCardSettings:
+          'linkCardSettings' in defaults ? defaults.linkCardSettings ?? null : null,
+        sectionSettings:
+          'sectionSettings' in defaults ? defaults.sectionSettings ?? null : null,
+        pageBreakSettings:
+          'pageBreakSettings' in defaults ? defaults.pageBreakSettings ?? null : null,
+        createdAt: now,
+        updatedAt: now,
+      });
     });
 
     return id;
@@ -2885,96 +2885,123 @@ export async function duplicateFormQuestionDb(
 
     const id = generateId();
     const now = new Date();
-    await db.insert(formQuestions).values({
-      id,
-      formId,
-      type: qType,
-      title: cleanTitle,
-      description: cleanDescription,
-      required: isNonInputQuestionType(qType) ? false : Boolean(source.required),
-      order: Math.min(500, Math.max(0, Math.floor(Number(newOrder) || 0))),
-      choiceSettings:
-        (qType === 'choice' || qType === 'dropdown' || qType === 'checkbox') && source.choiceSettings
-          ? sanitizeChoiceSettings(
-              qType === 'dropdown'
-                ? { ...source.choiceSettings, allowMultiple: false }
-                : source.choiceSettings,
-              qType === 'checkbox',
-            )
-          : null,
-      uploadSettings:
-        qType === 'upload_file' && source.uploadSettings
-          ? sanitizeUploadSettings(
-              source.uploadSettings,
-              entitlement?.limits.maxUploadSizeMB ?? 25,
-            )
-          : null,
-      numberSettings:
-        qType === 'number'
-          ? sanitizeNumberSettings(source.numberSettings)
-          : null,
-      dateSettings:
-        qType === 'date'
-          ? sanitizeDateSettings(source.dateSettings)
-          : null,
-      metricsSettings:
-        qType === 'metrics_row'
-          ? sanitizeMetricsSettings(source.metricsSettings)
-          : null,
-      consentSettings:
-        qType === 'consent'
-          ? sanitizeConsentSettings(source.consentSettings)
-          : null,
-      whatsappSettings:
-        qType === 'whatsapp'
-          ? sanitizeWhatsAppSettings(source.whatsappSettings)
-          : null,
-      teamChoiceSettings:
-        qType === 'choice_team' && source.teamChoiceSettings
-          ? sanitizeTeamChoiceSettings(source.teamChoiceSettings)
-          : null,
-      socialMediaSettings:
-        qType === 'social_media' && source.socialMediaSettings
-          ? sanitizeSocialMediaSettings(source.socialMediaSettings)
-          : null,
-      readOnlyTextSettings:
-        qType === 'read_only_text' && source.readOnlyTextSettings
-          ? sanitizeReadOnlyTextSettings(source.readOnlyTextSettings)
-          : null,
-      contentBlockSettings:
-        qType === 'content_block' && source.contentBlockSettings
-          ? sanitizeContentBlockSettings(source.contentBlockSettings)
-          : null,
-      imageSettings:
-        qType === 'image' && source.imageSettings
-          ? sanitizeImageContentSettings(source.imageSettings)
-          : null,
-      copySnippetSettings:
-        qType === 'copy_snippet' && source.copySnippetSettings
-          ? sanitizeCopySnippetSettings(source.copySnippetSettings)
-          : null,
-      fileAttachmentSettings:
-        qType === 'file_attachment' && source.fileAttachmentSettings
-          ? sanitizeFileAttachmentSettings(source.fileAttachmentSettings)
-          : null,
-      videoEmbedSettings:
-        qType === 'video_embed' && source.videoEmbedSettings
-          ? sanitizeVideoEmbedSettings(source.videoEmbedSettings)
-          : null,
-      linkCardSettings:
-        qType === 'link_card' && source.linkCardSettings
-          ? sanitizeLinkCardSettings(source.linkCardSettings)
-          : null,
-      sectionSettings:
-        qType === 'section' && source.sectionSettings
-          ? sanitizeSectionSettings(source.sectionSettings)
-          : null,
-      pageBreakSettings:
-        qType === 'page_break'
-          ? sanitizePageBreakSettings(source.pageBreakSettings, true)
-          : null,
-      createdAt: now,
-      updatedAt: now,
+    const requestedOrder = Math.min(500, Math.max(0, Math.floor(Number(newOrder) || 0)));
+
+    await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select({ id: formQuestions.id, order: formQuestions.order })
+        .from(formQuestions)
+        .where(eq(formQuestions.formId, formId))
+        .orderBy(asc(formQuestions.order), asc(formQuestions.createdAt));
+
+      const clampedOrder = Math.min(existingRows.length, requestedOrder);
+
+      for (let i = 0; i < existingRows.length; i += 1) {
+        const expectedOrder = i < clampedOrder ? i : i + 1;
+        if (existingRows[i].order !== expectedOrder) {
+          await tx
+            .update(formQuestions)
+            .set({ order: expectedOrder, updatedAt: now })
+            .where(
+              and(
+                eq(formQuestions.id, existingRows[i].id),
+                eq(formQuestions.formId, formId),
+              ),
+            );
+        }
+      }
+
+      await tx.insert(formQuestions).values({
+        id,
+        formId,
+        type: qType,
+        title: cleanTitle,
+        description: cleanDescription,
+        required: isNonInputQuestionType(qType) ? false : Boolean(source.required),
+        order: clampedOrder,
+        choiceSettings:
+          (qType === 'choice' || qType === 'dropdown' || qType === 'checkbox') && source.choiceSettings
+            ? sanitizeChoiceSettings(
+                qType === 'dropdown'
+                  ? { ...source.choiceSettings, allowMultiple: false }
+                  : source.choiceSettings,
+                qType === 'checkbox',
+              )
+            : null,
+        uploadSettings:
+          qType === 'upload_file' && source.uploadSettings
+            ? sanitizeUploadSettings(
+                source.uploadSettings,
+                entitlement?.limits.maxUploadSizeMB ?? 25,
+              )
+            : null,
+        numberSettings:
+          qType === 'number'
+            ? sanitizeNumberSettings(source.numberSettings)
+            : null,
+        dateSettings:
+          qType === 'date'
+            ? sanitizeDateSettings(source.dateSettings)
+            : null,
+        metricsSettings:
+          qType === 'metrics_row'
+            ? sanitizeMetricsSettings(source.metricsSettings)
+            : null,
+        consentSettings:
+          qType === 'consent'
+            ? sanitizeConsentSettings(source.consentSettings)
+            : null,
+        whatsappSettings:
+          qType === 'whatsapp'
+            ? sanitizeWhatsAppSettings(source.whatsappSettings)
+            : null,
+        teamChoiceSettings:
+          qType === 'choice_team' && source.teamChoiceSettings
+            ? sanitizeTeamChoiceSettings(source.teamChoiceSettings)
+            : null,
+        socialMediaSettings:
+          qType === 'social_media' && source.socialMediaSettings
+            ? sanitizeSocialMediaSettings(source.socialMediaSettings)
+            : null,
+        readOnlyTextSettings:
+          qType === 'read_only_text' && source.readOnlyTextSettings
+            ? sanitizeReadOnlyTextSettings(source.readOnlyTextSettings)
+            : null,
+        contentBlockSettings:
+          qType === 'content_block' && source.contentBlockSettings
+            ? sanitizeContentBlockSettings(source.contentBlockSettings)
+            : null,
+        imageSettings:
+          qType === 'image' && source.imageSettings
+            ? sanitizeImageContentSettings(source.imageSettings)
+            : null,
+        copySnippetSettings:
+          qType === 'copy_snippet' && source.copySnippetSettings
+            ? sanitizeCopySnippetSettings(source.copySnippetSettings)
+            : null,
+        fileAttachmentSettings:
+          qType === 'file_attachment' && source.fileAttachmentSettings
+            ? sanitizeFileAttachmentSettings(source.fileAttachmentSettings)
+            : null,
+        videoEmbedSettings:
+          qType === 'video_embed' && source.videoEmbedSettings
+            ? sanitizeVideoEmbedSettings(source.videoEmbedSettings)
+            : null,
+        linkCardSettings:
+          qType === 'link_card' && source.linkCardSettings
+            ? sanitizeLinkCardSettings(source.linkCardSettings)
+            : null,
+        sectionSettings:
+          qType === 'section' && source.sectionSettings
+            ? sanitizeSectionSettings(source.sectionSettings)
+            : null,
+        pageBreakSettings:
+          qType === 'page_break'
+            ? sanitizePageBreakSettings(source.pageBreakSettings, true)
+            : null,
+        createdAt: now,
+        updatedAt: now,
+      });
     });
 
     return id;
@@ -3802,7 +3829,6 @@ export async function submitFormResponseDb(input: {
           stageIndex,
           existingStates,
           now.getTime(),
-          { allowEditAnswers: Boolean(liveForm.allowEditAnswers) },
         );
         if (!access.canSubmit) {
           throw new AppHttpError(
@@ -4173,7 +4199,6 @@ export async function getUserRevisionSubmissionForFormDb(
       db
         .select({
           approvementEnabled: forms.approvementEnabled,
-          allowEditAnswers: forms.allowEditAnswers,
         })
         .from(forms)
         .where(eq(forms.id, formId))
@@ -4181,19 +4206,16 @@ export async function getUserRevisionSubmissionForFormDb(
       getSensitiveQuestionIdsForFormDb(formId),
     ]);
 
-    const allowEdit = Boolean(formRows[0]?.allowEditAnswers);
-    const condition = allowEdit
-      ? and(eq(submissions.formId, formId), eq(submissions.userId, userId))
-      : and(
-          eq(submissions.formId, formId),
-          eq(submissions.userId, userId),
-          eq(submissions.approvalStatus, 'revision'),
-        );
-
     const rows = await db
       .select()
       .from(submissions)
-      .where(condition)
+      .where(
+        and(
+          eq(submissions.formId, formId),
+          eq(submissions.userId, userId),
+          eq(submissions.approvalStatus, 'revision'),
+        ),
+      )
       .orderBy(desc(submissions.submittedAt))
       .limit(1);
 
@@ -4406,13 +4428,7 @@ export async function resubmitRevisionDb(input: {
         const existingStates = hydrateStageStatesForSubmission(sub, stages);
         const targetStage = requestedStageId
           ? stages.find((s) => s.stageId === requestedStageId)
-          : stages.find((s) => existingStates[s.stageId]?.approvalStatus === 'revision') ??
-            stages.find(
-              (s) =>
-                existingStates[s.stageId]?.status === 'submitted' &&
-                s.allowEditAnswers &&
-                !s.approvementEnabled,
-            );
+          : stages.find((s) => existingStates[s.stageId]?.approvalStatus === 'revision');
 
         if (!targetStage) {
           throw new AppHttpError(400, 'Halaman revisi tidak ditemukan.');
@@ -4421,12 +4437,11 @@ export async function resubmitRevisionDb(input: {
         const currentStageState = existingStates[targetStage.stageId];
         const canReviseStage =
           currentStageState?.status === 'submitted' &&
-          (currentStageState.approvalStatus === 'revision' ||
-            (Boolean(targetStage.allowEditAnswers) && !targetStage.approvementEnabled));
+          currentStageState.approvalStatus === 'revision';
         if (!canReviseStage) {
           throw new AppHttpError(
             400,
-            'Halaman ini tidak dalam status perlu revisi atau dapat diubah.',
+            'Halaman ini tidak dalam status perlu revisi.',
           );
         }
 
@@ -4510,7 +4525,7 @@ export async function resubmitRevisionDb(input: {
       }
 
       // Standard single-stage revision flow
-      if (sub.approvalStatus !== 'revision' && !form.allowEditAnswers) {
+      if (sub.approvalStatus !== 'revision') {
         throw new AppHttpError(
           400,
           'Respons ini tidak dalam status perlu revisi.',
@@ -5023,6 +5038,93 @@ export async function updateSubmissionApprovalDb(input: {
     logDbError('updateSubmissionApprovalDb', error);
     throw new Error('Gagal memperbarui status Approvement.', { cause: error });
   }
+}
+
+const MAX_BULK_APPROVAL_BATCH = 500;
+
+export async function bulkUpdateSubmissionApprovalDb(input: {
+  submissionIds: unknown;
+  decision: unknown;
+  note?: unknown;
+  stageId?: unknown;
+  actorRole: ApprovementRole;
+  actorUid?: string | null;
+  actorName?: string | null;
+  allowedFormIds?: Set<string>;
+}) {
+  if (!Array.isArray(input.submissionIds)) {
+    throw new AppHttpError(400, 'Daftar respons tidak valid.');
+  }
+
+  const uniqueIds: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of input.submissionIds) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    uniqueIds.push(trimmed);
+  }
+
+  if (uniqueIds.length === 0) {
+    throw new AppHttpError(400, 'Pilih minimal satu respons untuk direview.');
+  }
+  if (uniqueIds.length > MAX_BULK_APPROVAL_BATCH) {
+    throw new AppHttpError(
+      400,
+      `Maksimal ${MAX_BULK_APPROVAL_BATCH} respons dapat direview sekaligus.`,
+    );
+  }
+  if (!uniqueIds.every((id) => isSafeId(id))) {
+    throw new AppHttpError(400, 'Terdapat ID respons yang tidak valid.');
+  }
+  if (
+    typeof input.decision !== 'string' ||
+    !VALID_APPROVAL_DECISIONS.has(input.decision as Exclude<ApprovalStatus, 'pending'>)
+  ) {
+    throw new AppHttpError(400, 'Status Approvement tidak valid.');
+  }
+
+  let resolvedActorName = (input.actorName ?? '').trim().slice(0, 80);
+  if (
+    (input.actorRole === 'owner' || input.actorRole === 'partner') &&
+    !resolvedActorName &&
+    input.actorUid &&
+    isSafeId(input.actorUid)
+  ) {
+    const userRows = await db
+      .select({ name: users.name })
+      .from(users)
+      .where(eq(users.uid, input.actorUid))
+      .limit(1);
+    resolvedActorName = (userRows[0]?.name ?? '').trim().slice(0, 80);
+  }
+
+  const updated: Awaited<ReturnType<typeof updateSubmissionApprovalDb>>[] = [];
+  const failed: { submissionId: string; message: string }[] = [];
+
+  for (const submissionId of uniqueIds) {
+    try {
+      const res = await updateSubmissionApprovalDb({
+        submissionId,
+        decision: input.decision,
+        note: input.note,
+        stageId: input.stageId,
+        actorRole: input.actorRole,
+        actorUid: input.actorUid,
+        actorName: resolvedActorName || input.actorName,
+        allowedFormIds: input.allowedFormIds,
+      });
+      updated.push(res);
+    } catch (error) {
+      const message = isAppHttpError(error)
+        ? error.message
+        : 'Gagal memperbarui status Approvement.';
+      failed.push({ submissionId, message });
+    }
+  }
+
+  return { updated, failed };
 }
 
 export async function listFormSubmissionsDb(formId: string, ownerId: string) {
@@ -5936,7 +6038,6 @@ export async function createFormTemplateFromFormDb(
       submissionTargetFixedDeadlineAt: sourceForm.submissionTargetFixedDeadlineAt
         ? sourceForm.submissionTargetFixedDeadlineAt.toISOString()
         : null,
-      allowEditAnswers: Boolean(sourceForm.allowEditAnswers),
       bannerUrl: sourceForm.bannerUrl ?? '',
     };
 
@@ -6310,7 +6411,6 @@ export async function createFormFromTemplateDb(
             ? 'owner'
             : 'respondent',
         submissionTargetFixedDeadlineAt: restoredFixedDeadlineAt,
-        allowEditAnswers: Boolean(settings.allowEditAnswers),
         bannerUrl: cleanBannerUrl,
         createdAt: now,
         updatedAt: now,

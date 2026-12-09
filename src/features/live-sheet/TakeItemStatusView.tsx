@@ -324,7 +324,7 @@ export function TakeItemStatusView({
 
   if (loading) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl py-14 flex flex-col items-center justify-center gap-3">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl py-16 flex flex-col items-center justify-center gap-3">
         <Loader2 className="w-5 h-5 text-brand-600 animate-spin" />
         <p className="text-sm text-slate-600">Memuat status item...</p>
       </div>
@@ -333,16 +333,16 @@ export function TakeItemStatusView({
 
   if (!list) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl p-8 text-center text-sm text-slate-500">
         Daftar item yang terhubung tidak ditemukan atau sudah dihapus.
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Compact Metrics */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-500">
             Daftar Item · {isMulti ? 'Multi-Klaim' : 'Eksklusif'}
@@ -352,10 +352,10 @@ export function TakeItemStatusView({
           </p>
         </div>
 
-        <div className="grid grid-cols-3 sm:flex sm:items-center gap-4 sm:gap-6 text-xs">
+        <div className="grid grid-cols-3 sm:flex sm:items-center gap-4 sm:gap-7 text-xs">
           <div>
             <p className="text-slate-500">Total Item</p>
-            <p className="text-base font-semibold font-mono tabular-nums text-slate-900">
+            <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
               {counts.total}
             </p>
           </div>
@@ -363,13 +363,13 @@ export function TakeItemStatusView({
             <>
               <div>
                 <p className="text-slate-500">Unit Diklaim</p>
-                <p className="text-base font-semibold font-mono tabular-nums text-brand-600">
+                <p className="text-lg font-bold font-mono tabular-nums text-brand-600 mt-0.5">
                   {counts.totalUnits}
                 </p>
               </div>
               <div>
                 <p className="text-slate-500">Pengambil</p>
-                <p className="text-base font-semibold font-mono tabular-nums text-slate-900">
+                <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
                   {userSummary.length}
                 </p>
               </div>
@@ -378,13 +378,13 @@ export function TakeItemStatusView({
             <>
               <div>
                 <p className="text-slate-500">Tersedia</p>
-                <p className="text-base font-semibold font-mono tabular-nums text-slate-700">
+                <p className="text-lg font-bold font-mono tabular-nums text-slate-700 mt-0.5">
                   {counts.available}
                 </p>
               </div>
               <div>
                 <p className="text-slate-500">Diambil</p>
-                <p className="text-base font-semibold font-mono tabular-nums text-brand-600">
+                <p className="text-lg font-bold font-mono tabular-nums text-brand-600 mt-0.5">
                   {counts.taken}
                 </p>
               </div>
@@ -394,17 +394,17 @@ export function TakeItemStatusView({
       </div>
 
       {/* Item Status Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl overflow-hidden">
+        <div className="p-4 sm:px-5 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari item atau nama pengguna..."
               aria-label="Cari status item"
-              className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
+              className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50/90 border border-slate-200/90 rounded-xl focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all"
             />
           </div>
 
@@ -413,7 +413,7 @@ export function TakeItemStatusView({
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
               aria-label="Filter status item"
-              className="px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 cursor-pointer"
+              className="px-3.5 py-2 text-sm text-slate-900 bg-slate-50/90 border border-slate-200/90 rounded-xl focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all cursor-pointer"
             >
               <option value="all">Semua Item ({counts.total})</option>
               <option value="available">Tersedia ({counts.available})</option>
@@ -431,7 +431,7 @@ export function TakeItemStatusView({
               <button
                 type="button"
                 onClick={handleExportCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 bg-slate-50 border border-slate-200 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 min-h-10 px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-200/90 hover:bg-slate-50 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Download className="w-4 h-4" />
                 <span>Ekspor CSV</span>
@@ -441,137 +441,140 @@ export function TakeItemStatusView({
         </div>
 
         {filteredItems.length === 0 ? (
-          <div className="py-10 px-6 text-center text-sm text-slate-500">
+          <div className="py-12 px-6 text-center text-sm text-slate-500">
             Tidak ada item yang cocok dengan filter saat ini.
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-                  <th className="py-3 px-4 w-14 text-right">No</th>
-                  <th className="py-3 px-4">Item</th>
-                  {isMulti ? (
-                    <>
-                      <th className="py-3 px-4 whitespace-nowrap">
-                        Terklaim / Stok
-                      </th>
-                      <th className="py-3 px-4">Pengambil &amp; Jumlah</th>
-                    </>
-                  ) : (
-                    <>
-                      <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                      <th className="py-3 px-4 whitespace-nowrap">Pengguna</th>
-                    </>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredItems.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-xs text-slate-400 align-top">
-                      {item.number}
-                    </td>
-                    <td className="py-2.5 px-4 align-top">
-                      <p className="font-medium text-slate-900">{item.label}</p>
-                      {isMulti && item.maxPerUser !== null && (
-                        <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
-                          Maks. {item.maxPerUser}/orang
-                        </p>
-                      )}
-                    </td>
+                <thead>
+                  <tr className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4 w-14 text-right">No</th>
+                    <th className="py-3 px-4">Item</th>
                     {isMulti ? (
                       <>
-                        <td className="py-2.5 px-4 whitespace-nowrap font-mono tabular-nums text-xs align-top">
-                          <span className="font-semibold text-slate-900">
-                            {item.totalClaimed}
-                          </span>
-                          <span className="text-slate-500">
-                            {item.totalStock !== null
-                              ? ` / ${item.totalStock}`
-                              : ' / ∞'}
-                          </span>
-                          {item.totalStock !== null && (
-                            <span
-                              className={`block mt-0.5 ${
-                                item.isFull
-                                  ? 'text-red-600 font-medium'
-                                  : 'text-slate-500'
-                              }`}
-                            >
-                              {item.isFull
-                                ? 'Stok penuh'
-                                : `Sisa ${item.remaining}`}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4 text-xs text-slate-700 align-top">
-                          {item.claims.length === 0 ? (
-                            <span className="text-slate-400">-</span>
-                          ) : (
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 leading-relaxed">
-                              {item.claims.map((claim, cIdx) => (
-                                <span key={claim.userId} className="inline-flex items-baseline gap-1">
-                                  {cIdx > 0 && (
-                                    <span aria-hidden="true" className="text-slate-300 mr-1">
-                                      ·
-                                    </span>
-                                  )}
-                                  <span className="font-medium text-slate-800">
-                                    {claim.userName}
-                                  </span>
-                                  <span className="font-mono tabular-nums text-brand-600 font-semibold">
-                                    ({claim.quantity})
-                                  </span>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </td>
+                        <th className="py-3 px-4 whitespace-nowrap">
+                          Terklaim / Stok
+                        </th>
+                        <th className="py-3 px-4">Pengambil &amp; Jumlah</th>
                       </>
                     ) : (
                       <>
-                        <td className="py-2.5 px-4 whitespace-nowrap text-xs">
-                          {item.effectiveStatus === 'taken' ? (
-                            <span className="text-brand-600 font-medium">
-                              Diambil
-                            </span>
-                          ) : (
-                            <span className="text-slate-500">Tersedia</span>
-                          )}
-                        </td>
-                        <td className="py-2.5 px-4 whitespace-nowrap text-slate-700">
-                          {item.effectiveStatus === 'available' ? (
-                            <span className="text-slate-400">-</span>
-                          ) : (
-                            item.takenByName ?? '-'
-                          )}
-                        </td>
+                        <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                        <th className="py-3 px-4 whitespace-nowrap">Pengguna</th>
                       </>
                     )}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredItems.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-xs text-slate-400 align-top">
+                        {item.number}
+                      </td>
+                      <td className="py-3 px-4 align-top">
+                        <p className="font-medium text-slate-900">{item.label}</p>
+                        {isMulti && item.maxPerUser !== null && (
+                          <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
+                            Maks. {item.maxPerUser}/orang
+                          </p>
+                        )}
+                      </td>
+                      {isMulti ? (
+                        <>
+                          <td className="py-3 px-4 whitespace-nowrap font-mono tabular-nums text-xs align-top">
+                            <span className="font-semibold text-slate-900">
+                              {item.totalClaimed}
+                            </span>
+                            <span className="text-slate-500">
+                              {item.totalStock !== null
+                                ? ` / ${item.totalStock}`
+                                : ' / ∞'}
+                            </span>
+                            {item.totalStock !== null && (
+                              <span
+                                className={`block mt-0.5 ${
+                                  item.isFull
+                                    ? 'text-red-600 font-medium'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {item.isFull
+                                  ? 'Stok penuh'
+                                  : `Sisa ${item.remaining}`}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-slate-700 align-top">
+                            {item.claims.length === 0 ? (
+                              <span className="text-slate-400">-</span>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 leading-relaxed">
+                                {item.claims.map((claim, cIdx) => (
+                                  <span key={claim.userId} className="inline-flex items-baseline gap-1">
+                                    {cIdx > 0 && (
+                                      <span aria-hidden="true" className="text-slate-300 mr-1">
+                                        ·
+                                      </span>
+                                    )}
+                                    <span className="font-medium text-slate-800">
+                                      {claim.userName}
+                                    </span>
+                                    <span className="font-mono tabular-nums text-brand-600 font-semibold">
+                                      ({claim.quantity})
+                                    </span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="py-3 px-4 whitespace-nowrap text-xs">
+                            {item.effectiveStatus === 'taken' ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-brand-50 text-brand-700 border border-brand-200 font-medium">
+                                Diambil
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-slate-50 text-slate-600 border border-slate-200 font-medium">
+                                Tersedia
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap text-slate-700">
+                            {item.effectiveStatus === 'available' ? (
+                              <span className="text-slate-400">-</span>
+                            ) : (
+                              item.takenByName ?? '-'
+                            )}
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
         )}
       </div>
 
       {/* Per-user Take Item Summary */}
       {userSummary.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200 flex items-center justify-between gap-2">
+        <section className="fb-finance-surface border border-slate-200/80 rounded-2xl overflow-hidden">
+          <div className="p-4 sm:px-5 border-b border-slate-200/80 flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900">
               Ringkasan Pengambil Item
             </h2>
-            <span className="text-xs font-mono tabular-nums text-slate-500">
+            <span className="px-2.5 py-0.5 rounded-lg bg-slate-100/80 text-xs font-mono tabular-nums text-slate-600">
               {userSummary.length} pengguna
             </span>
           </div>
+
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                <tr className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-600">
                   <th className="py-3 px-4">Nama Pengguna</th>
                   <th className="py-3 px-4">Rincian Item</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">
@@ -581,11 +584,11 @@ export function TakeItemStatusView({
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {userSummary.map((row) => (
-                  <tr key={row.key} className="hover:bg-slate-50 transition-colors">
-                    <td className="py-2.5 px-4 font-medium text-slate-900 align-top whitespace-nowrap">
+                  <tr key={row.key} className="hover:bg-slate-50/80 transition-colors">
+                    <td className="py-3 px-4 font-medium text-slate-900 align-top whitespace-nowrap">
                       {row.name}
                     </td>
-                    <td className="py-2.5 px-4 text-xs text-slate-600 align-top">
+                    <td className="py-3 px-4 text-xs text-slate-600 align-top">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 leading-relaxed">
                         {row.items.map((entry, eIdx) => (
                           <span key={`${row.key}-${entry.label}-${eIdx}`}>
@@ -604,7 +607,7 @@ export function TakeItemStatusView({
                         ))}
                       </div>
                     </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 align-top">
+                    <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900 align-top">
                       {row.total}
                     </td>
                   </tr>

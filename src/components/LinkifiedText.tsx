@@ -70,7 +70,7 @@ export function LinkifiedText({ text }: { text: string }) {
                   href={safeHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-brand-600 hover:text-brand-700 underline underline-offset-2 break-words"
+                  className="text-brand-600 hover:text-brand-700 underline underline-offset-2 break-words [overflow-wrap:anywhere]"
                 >
                   {urlText}
                 </a>

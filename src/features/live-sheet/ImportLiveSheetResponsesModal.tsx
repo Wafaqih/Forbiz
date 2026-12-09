@@ -42,6 +42,17 @@ export function ImportLiveSheetResponsesModal({
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !importing) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [importing, onClose, open]);
+
   if (!open) return null;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -156,16 +167,23 @@ export function ImportLiveSheetResponsesModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="import-sheet-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop"
     >
-      <div className="w-full max-w-lg bg-white border border-slate-200 rounded-xl overflow-hidden shadow-xl">
-        <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center">
+      <div
+        className="fixed inset-0"
+        onClick={() => {
+          if (!importing) onClose();
+        }}
+        aria-hidden="true"
+      />
+      <div className="relative z-10 w-full max-w-lg bg-white border border-slate-200/80 rounded-[20px] overflow-hidden shadow-xl fb-modal-panel">
+        <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
               <FileSpreadsheet className="w-4 h-4" />
             </div>
-            <div>
-              <h2 id="import-sheet-title" className="text-base font-semibold text-slate-900">
+            <div className="min-w-0">
+              <h2 id="import-sheet-title" className="text-base font-bold text-slate-900 truncate">
                 Penyelamatan Data Respons Formulir
               </h2>
               <p className="text-xs text-slate-500">Impor & pulihkan respons dari file ekspor Live Sheet (.xlsx / .csv)</p>
@@ -173,9 +191,10 @@ export function ImportLiveSheetResponsesModal({
           </div>
           <button
             type="button"
+            disabled={importing}
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="p-1.5 text-slate-400 hover:text-slate-900 rounded-lg cursor-pointer"
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer disabled:opacity-50 shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
@@ -183,7 +202,7 @@ export function ImportLiveSheetResponsesModal({
 
         <div className="p-6 space-y-4">
           {errorMsg && (
-            <div role="alert" className="flex items-start gap-2 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
+            <div role="alert" className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
               <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
               <span>{errorMsg}</span>
             </div>
@@ -191,17 +210,17 @@ export function ImportLiveSheetResponsesModal({
 
           {successCount !== null ? (
             <div className="text-center py-6 space-y-3">
-              <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-600 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-6 h-6" />
               </div>
-              <h3 className="text-base font-semibold text-slate-900">Penyelamatan Data Berhasil!</h3>
+              <h3 className="text-base font-bold text-slate-900">Penyelamatan Data Berhasil!</h3>
               <p className="text-sm text-slate-600">
                 Berhasil memulihkan dan mengimpor <span className="font-semibold text-slate-900">{successCount} respons</span> ke Live Sheet formulir ini.
               </p>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer"
+                className="min-h-10 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors cursor-pointer"
               >
                 Tutup & Lihat Data
               </button>
@@ -211,7 +230,7 @@ export function ImportLiveSheetResponsesModal({
               {!file ? (
                 <div
                   onClick={() => fileInputRef.current?.click()}
-                  className="border-2 border-dashed border-slate-200 hover:border-brand-500 rounded-xl p-8 text-center cursor-pointer transition-colors bg-slate-50/50"
+                  className="border-2 border-dashed border-slate-200/90 hover:border-brand-500 rounded-2xl p-8 text-center cursor-pointer transition-colors bg-slate-50/70"
                 >
                   <Upload className="w-8 h-8 text-slate-400 mx-auto mb-2" />
                   <p className="text-sm font-semibold text-slate-900">Pilih file ekspor Live Sheet</p>
@@ -226,23 +245,24 @@ export function ImportLiveSheetResponsesModal({
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                  <div className="flex items-center justify-between p-3.5 bg-slate-50/90 border border-slate-200/90 rounded-xl">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <FileSpreadsheet className="w-5 h-5 text-brand-600 shrink-0" />
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-slate-900 truncate">{file.name}</p>
-                        <p className="text-[11px] text-slate-500">
+                        <p className="text-[11px] text-slate-500 font-mono tabular-nums">
                           {sheets.length} sheet · {currentSheet ? currentSheet.rows.length - 1 : 0} baris data
                         </p>
                       </div>
                     </div>
                     <button
                       type="button"
+                      disabled={importing}
                       onClick={() => {
                         setFile(null);
                         setSheets([]);
                       }}
-                      className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer shrink-0"
+                      className="text-xs font-medium text-slate-600 hover:text-slate-900 underline cursor-pointer disabled:opacity-50 shrink-0"
                     >
                       Ganti File
                     </button>
@@ -250,11 +270,11 @@ export function ImportLiveSheetResponsesModal({
 
                   {sheets.length > 1 && (
                     <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">Pilih Sheet:</label>
+                      <label className="block text-xs font-medium text-slate-700 mb-1.5">Pilih Sheet:</label>
                       <select
                         value={selectedSheetIndex}
                         onChange={(e) => setSelectedSheetIndex(Number(e.target.value))}
-                        className="w-full px-3 py-2 text-xs text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 cursor-pointer"
+                        className="w-full px-3.5 py-2 text-xs text-slate-900 bg-slate-50/90 border border-slate-200/90 rounded-xl focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 cursor-pointer transition-all"
                       >
                         {sheets.map((s, idx) => (
                           <option key={idx} value={idx}>
@@ -266,7 +286,7 @@ export function ImportLiveSheetResponsesModal({
                   )}
 
                   {currentSheet && (
-                    <div className="p-3 bg-brand-50/50 border border-brand-100 rounded-lg text-xs text-brand-900 space-y-1">
+                    <div className="p-3.5 bg-brand-50/60 border border-brand-100 rounded-xl text-xs text-brand-900 space-y-1">
                       <p className="font-semibold">Informasi Pemetaan Kolom:</p>
                       <p className="text-slate-600">
                         Sistem akan otomatis mencocokkan kolom <strong className="text-slate-900">Nama Pengguna</strong>, <strong className="text-slate-900">Waktu Pengiriman</strong>, serta kolom pertanyaan formulir ({questions.length} pertanyaan aktif).
@@ -277,8 +297,9 @@ export function ImportLiveSheetResponsesModal({
                   <div className="flex items-center justify-end gap-2 pt-2">
                     <button
                       type="button"
+                      disabled={importing}
                       onClick={onClose}
-                      className="px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
+                      className="min-h-9 px-4 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-200/90 rounded-xl transition-colors cursor-pointer disabled:opacity-50"
                     >
                       Batal
                     </button>
@@ -286,7 +307,7 @@ export function ImportLiveSheetResponsesModal({
                       type="button"
                       disabled={importing || loading || sheets.length === 0}
                       onClick={() => void handleImport()}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1.5 min-h-9 px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-xl transition-colors cursor-pointer"
                     >
                       {importing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                       Mulai Penyelamatan Data

@@ -159,7 +159,6 @@ export interface PageBreakSettings {
   nextButtonLabel?: string;
   takeItemListId?: string | null;
   takeItemListTitle?: string | null;
-  allowEditAnswers?: boolean;
   bannerUrl?: string;
 }
 
@@ -293,7 +292,6 @@ export interface FormSummary {
   submissionTargetFixedDeadlineAt?: Timestamp | null;
   hasSensitiveVaultPassword?: boolean;
   sensitiveVaultUpdatedAt?: Timestamp | null;
-  allowEditAnswers?: boolean;
   bannerUrl?: string;
   stageCount?: number;
   hasStageApprovement?: boolean;
@@ -538,7 +536,6 @@ export interface FormTemplateSettingsSnapshot {
   submissionTargetDeadlineEnabled?: boolean;
   submissionTargetDeadlineMode?: SubmissionTargetDeadlineMode;
   submissionTargetFixedDeadlineAt?: string | null;
-  allowEditAnswers?: boolean;
   bannerUrl?: string;
 }
 

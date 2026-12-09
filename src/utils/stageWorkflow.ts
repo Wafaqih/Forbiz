@@ -31,7 +31,6 @@ export interface StageSourceForm {
   approvementRoles?: unknown;
   submissionOpenAt?: unknown;
   submissionCloseAt?: unknown;
-  allowEditAnswers?: boolean | null;
   takeItemListId?: string | null;
   takeItemListTitle?: string | null;
   bannerUrl?: string | null;
@@ -59,7 +58,6 @@ export interface FormStageDefinition<Q extends StageSourceQuestion = StageSource
   nextButtonLabel: string;
   takeItemListId: string | null;
   takeItemListTitle: string | null;
-  allowEditAnswers: boolean;
   bannerUrl: string;
   breakQuestion: Q | null;
   questions: Q[];
@@ -70,7 +68,6 @@ export type StageAccessReason =
   | 'ready'
   | 'already_submitted'
   | 'revision_requested'
-  | 'editable'
   | 'rejected_self'
   | 'rejected_previous'
   | 'requires_stage_1'
@@ -169,7 +166,6 @@ export function extractFormStages<Q extends StageSourceQuestion>(
         typeof form?.takeItemListTitle === 'string' && form.takeItemListTitle.trim()
           ? form.takeItemListTitle.trim()
           : null,
-      allowEditAnswers: Boolean(form?.allowEditAnswers),
       bannerUrl: typeof form?.bannerUrl === 'string' ? form.bannerUrl : '',
       breakQuestion: null,
       questions: stage1Questions,
@@ -218,7 +214,6 @@ export function extractFormStages<Q extends StageSourceQuestion>(
             : `Kirim Halaman ${nextIndex + 1}`,
         takeItemListId,
         takeItemListTitle,
-        allowEditAnswers: Boolean(settings.allowEditAnswers),
         bannerUrl: typeof settings.bannerUrl === 'string' ? settings.bannerUrl : '',
         breakQuestion: q,
         questions: [],
@@ -316,7 +311,6 @@ export function evaluateStageAccess<Q extends StageSourceQuestion>(
   stageIndex: number,
   stageStates: Record<string, SubmissionStageState> | null | undefined,
   nowMs: number = Date.now(),
-  options?: { allowEditAnswers?: boolean },
 ): StageAccessResult {
   const stage = stages[stageIndex];
   if (!stage) {
@@ -359,19 +353,6 @@ export function evaluateStageAccess<Q extends StageSourceQuestion>(
         approvalStatus,
         reason: 'rejected_self',
         message: 'Pengajuan pada halaman ini ditolak.',
-      };
-    }
-    const stageAllowsEdit = Boolean(stage.allowEditAnswers || (stageIndex === 0 && options?.allowEditAnswers));
-    if (stageAllowsEdit && !stage.approvementEnabled) {
-      return {
-        isSubmitted: true,
-        isLocked: false,
-        canSubmit: false,
-        canRevise: true,
-        isReadOnly: false,
-        approvalStatus,
-        reason: 'editable',
-        message: 'Jawaban pada halaman ini dapat diperbarui.',
       };
     }
     return {
@@ -543,7 +524,6 @@ export function computeStageProgressSummary<Q extends StageSourceQuestion>(
   stages: FormStageDefinition<Q>[],
   stageStates: Record<string, SubmissionStageState> | null | undefined,
   nowMs: number = Date.now(),
-  options?: { allowEditAnswers?: boolean },
 ): StageProgressSummary {
   const states = stageStates ?? {};
   let submittedCount = 0;
@@ -573,7 +553,7 @@ export function computeStageProgressSummary<Q extends StageSourceQuestion>(
         pendingReviewCount += 1;
       }
     } else if (firstReadyIdx === -1) {
-      const access = evaluateStageAccess(stages, idx, states, nowMs, options);
+      const access = evaluateStageAccess(stages, idx, states, nowMs);
       if (access.canSubmit) {
         firstReadyIdx = idx;
       }

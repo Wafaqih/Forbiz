@@ -23,7 +23,6 @@ import {
   Target,
   Users,
   X,
-  FileEdit,
   Image as ImageIcon,
 } from 'lucide-react';
 import { QrCodeModal } from '@/src/components/QrCodeModal';
@@ -49,7 +48,10 @@ import {
   ComponentCategoryDock,
   type ComponentCategory,
 } from '@/src/features/form-builder/ComponentPickerModal';
-import { QuestionEditorCard } from '@/src/features/form-builder/QuestionEditorCard';
+import {
+  getQuestionPreviewLabel,
+  QuestionEditorCard,
+} from '@/src/features/form-builder/QuestionEditorCard';
 import { FormBriefModal } from '@/src/features/forms/FormBriefModal';
 import {
   addFormQuestion,
@@ -68,7 +70,6 @@ import {
   subscribeForm,
   subscribeFormQuestions,
   updateFormApprovement,
-  updateFormEditAnswers,
   updateFormMetadata,
   updateFormPerUserResponseLimit,
   updateFormResponseLimit,
@@ -152,13 +153,8 @@ export function FormBuilderPage() {
     | 'approvement'
     | 'target'
     | 'vault'
-    | 'edit-answers'
     | null
   >(null);
-  const [allowEditAnswersDraft, setAllowEditAnswersDraft] = useState(false);
-  const [savingEditAnswers, setSavingEditAnswers] = useState(false);
-  const [editAnswersError, setEditAnswersError] = useState<string | null>(null);
-  const [confirmEditAnswersSave, setConfirmEditAnswersSave] = useState(false);
   const [scheduleOpenInput, setScheduleOpenInput] = useState('');
   const [scheduleCloseInput, setScheduleCloseInput] = useState('');
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -194,6 +190,7 @@ export function FormBuilderPage() {
   const [briefOpen, setBriefOpen] = useState(false);
   const [activeComponentModal, setActiveComponentModal] =
     useState<ComponentCategory | null>(null);
+  const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
 
   const metaTimerRef = useRef<number | null>(null);
   const limitTimerRef = useRef<number | null>(null);
@@ -204,6 +201,11 @@ export function FormBuilderPage() {
   const isLocalPerUserLimitDirtyRef = useRef(false);
   const dirtyQuestionIdsRef = useRef<Set<string>>(new Set());
   const addQuestionLockRef = useRef(false);
+  const activeQuestionIdRef = useRef<string | null>(null);
+  activeQuestionIdRef.current = activeQuestionId;
+  const pendingFocusQuestionIdRef = useRef<string | null>(null);
+  const pendingInsertOrderRef = useRef<number | null>(null);
+  const questionCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const titleRef = useRef(title);
   titleRef.current = title;
@@ -275,16 +277,18 @@ export function FormBuilderPage() {
 
     const unsubQuestions = subscribeFormQuestions(formId, (nextQuestions) => {
       setQuestions((prev) => {
-        if (dirtyQuestionIdsRef.current.size === 0) {
-          return nextQuestions;
-        }
-        return nextQuestions.map((remoteQ) => {
-          if (dirtyQuestionIdsRef.current.has(remoteQ.id)) {
-            const localQ = prev.find((p) => p.id === remoteQ.id);
-            return localQ ?? remoteQ;
-          }
-          return remoteQ;
-        });
+        const next =
+          dirtyQuestionIdsRef.current.size === 0
+            ? nextQuestions
+            : nextQuestions.map((remoteQ) => {
+                if (dirtyQuestionIdsRef.current.has(remoteQ.id)) {
+                  const localQ = prev.find((p) => p.id === remoteQ.id);
+                  return localQ ? { ...localQ, order: remoteQ.order } : remoteQ;
+                }
+                return remoteQ;
+              });
+        questionsRef.current = next;
+        return next;
       });
       setQuestionsLoaded(true);
     });
@@ -298,6 +302,41 @@ export function FormBuilderPage() {
       Object.values(questionTimersRef.current).forEach((t) => window.clearTimeout(t));
     };
   }, [formId, profileUid]);
+
+  useEffect(() => {
+    setActiveQuestionId(null);
+    activeQuestionIdRef.current = null;
+    pendingFocusQuestionIdRef.current = null;
+    pendingInsertOrderRef.current = null;
+  }, [formId]);
+
+  useEffect(() => {
+    if (!activeQuestionId) return;
+    if (pendingFocusQuestionIdRef.current === activeQuestionId) return;
+    if (questionsLoaded && !questions.some((q) => q.id === activeQuestionId)) {
+      setActiveQuestionId(null);
+      activeQuestionIdRef.current = null;
+    }
+  }, [activeQuestionId, questions, questionsLoaded]);
+
+  useEffect(() => {
+    const pendingId = pendingFocusQuestionIdRef.current;
+    if (!pendingId) return;
+    if (!questions.some((q) => q.id === pendingId)) return;
+    pendingFocusQuestionIdRef.current = null;
+    pendingInsertOrderRef.current = null;
+    window.requestAnimationFrame(() => {
+      const cardEl = questionCardRefs.current[pendingId];
+      if (!cardEl) return;
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      cardEl.scrollIntoView({
+        behavior: prefersReduced ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
+    });
+  }, [questions]);
 
   useEffect(() => {
     if (!profileUid) return;
@@ -490,12 +529,30 @@ export function FormBuilderPage() {
       setActionError(null);
       try {
         const defaultUploadSize = Math.min(5, entitlement.limits.maxUploadSizeMB);
-        await addFormQuestion(
+        const currentQuestions = questionsRef.current;
+        const currentActiveId = activeQuestionIdRef.current;
+        const activeIndex = currentActiveId
+          ? currentQuestions.findIndex((q) => q.id === currentActiveId)
+          : -1;
+        const insertOrder =
+          activeIndex !== -1
+            ? activeIndex + 1
+            : pendingFocusQuestionIdRef.current === currentActiveId &&
+                pendingInsertOrderRef.current !== null
+              ? pendingInsertOrderRef.current + 1
+              : currentQuestions.length;
+
+        const newQuestionId = await addFormQuestion(
           formId,
           type,
-          questionsRef.current.length,
+          insertOrder,
           defaultUploadSize,
         );
+        activeQuestionIdRef.current = newQuestionId;
+        setActiveQuestionId(newQuestionId);
+        pendingFocusQuestionIdRef.current = newQuestionId;
+        pendingInsertOrderRef.current = insertOrder;
+
         const latestForm = formRef.current;
         if (latestForm?.status === 'Published') {
           await updateFormMetadata(formId, {
@@ -554,7 +611,11 @@ export function FormBuilderPage() {
     setSaveState('saving');
     setActionError(null);
     try {
-      await duplicateFormQuestion(formId, question, index + 1);
+      const duplicatedId = await duplicateFormQuestion(formId, question, index + 1);
+      activeQuestionIdRef.current = duplicatedId;
+      setActiveQuestionId(duplicatedId);
+      pendingFocusQuestionIdRef.current = duplicatedId;
+      pendingInsertOrderRef.current = index + 1;
       setSaveState('saved');
     } catch (error) {
       setSaveState('idle');
@@ -601,6 +662,14 @@ export function FormBuilderPage() {
       delete questionTimersRef.current[questionId];
     }
     dirtyQuestionIdsRef.current.delete(questionId);
+    if (activeQuestionIdRef.current === questionId) {
+      activeQuestionIdRef.current = null;
+      setActiveQuestionId(null);
+    }
+    if (pendingFocusQuestionIdRef.current === questionId) {
+      pendingFocusQuestionIdRef.current = null;
+      pendingInsertOrderRef.current = null;
+    }
     const remainingIds = questionsRef.current
       .filter((q) => q.id !== questionId)
       .map((q) => q.id);
@@ -1423,33 +1492,6 @@ export function FormBuilderPage() {
     }
   };
 
-  const handleOpenEditAnswersModal = () => {
-    setAllowEditAnswersDraft(Boolean(form?.allowEditAnswers));
-    setEditAnswersError(null);
-    setConfirmEditAnswersSave(false);
-    setActiveSettingModal('edit-answers');
-  };
-
-  const handleSaveEditAnswers = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formId || isClosed || savingEditAnswers) return;
-    if (!confirmEditAnswersSave) {
-      setConfirmEditAnswersSave(true);
-      return;
-    }
-    setSavingEditAnswers(true);
-    setEditAnswersError(null);
-    try {
-      await updateFormEditAnswers(formId, allowEditAnswersDraft);
-      setActiveSettingModal(null);
-      setConfirmEditAnswersSave(false);
-    } catch (err: any) {
-      setEditAnswersError(err?.message || 'Gagal menyimpan pengaturan edit jawaban.');
-    } finally {
-      setSavingEditAnswers(false);
-    }
-  };
-
   const handleOpenTargetModal = () => {
     const enabled = Boolean(form?.submissionTargetEnabled);
     setTargetEnabledDraft(enabled);
@@ -1655,7 +1697,7 @@ export function FormBuilderPage() {
         />
       </svg>
 
-      <div className="max-w-3xl mx-auto relative z-10 space-y-6 fb-panel-enter">
+      <div className="max-w-3xl mx-auto relative z-10 space-y-6 pb-6 fb-panel-enter">
       {/* Top Action Bar */}
       <div className="flex flex-col gap-3.5 pb-5 border-b border-slate-200/80">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
@@ -2044,32 +2086,6 @@ export function FormBuilderPage() {
                 })()}
 
                 {(() => {
-                  const hasEditAnswers = Boolean(form.allowEditAnswers);
-                  return (
-                    <button
-                      type="button"
-                      onClick={handleOpenEditAnswersModal}
-                      aria-label="Edit Jawaban"
-                      title={hasEditAnswers ? 'Edit Jawaban: Diizinkan' : 'Edit Jawaban'}
-                      className={
-                        hasEditAnswers
-                          ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer'
-                          : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-xl transition-colors cursor-pointer'
-                      }
-                    >
-                      <FileEdit
-                        className={`w-4 h-4 shrink-0 ${
-                          hasEditAnswers ? 'text-brand-600' : ''
-                        }`}
-                      />
-                      {hasEditAnswers && (
-                        <span className="whitespace-nowrap">Edit Jawaban</span>
-                      )}
-                    </button>
-                  );
-                })()}
-
-                {(() => {
                   const hasSensitiveQuestions = questions.some(
                     (q) => q.type === 'upload_file' && Boolean(q.uploadSettings?.isSensitive),
                   );
@@ -2352,50 +2368,90 @@ export function FormBuilderPage() {
           </div>
         ) : (
           questions.map((question, index) => (
-            <QuestionEditorCard
+            <div
               key={question.id}
-              question={question}
-              formId={form.id}
-              disabled={isClosed}
-              ownerTeam={
-                profile ? { uid: profile.uid, name: profile.name } : undefined
-              }
-              partnerTeams={partnerTeams}
-              maxUploadSizeMB={entitlement.limits.maxUploadSizeMB}
-              hasVaultPassword={Boolean(form.hasSensitiveVaultPassword)}
-              allowSensitiveVault={entitlement.limits.allowSensitiveVault}
-              onRequireVaultUpgrade={() => {
-                setUpgradeInitialTier('creator');
-                setUpgradeInitialTab('payg');
-                setUpgradeInitialPaygItem('feature_vault_30d');
-                setUpgradeReason(
-                  'Fitur Brankas Sensitif tersedia mulai paket Pro atau Ketengan Brankas Sensitif (30 hari).',
-                );
-                setUpgradeModalOpen(true);
+              ref={(node) => {
+                if (node) {
+                  questionCardRefs.current[question.id] = node;
+                } else {
+                  delete questionCardRefs.current[question.id];
+                }
               }}
-              onOpenVaultSettings={() => setActiveSettingModal('vault')}
-              takeItemLists={takeItemLists}
-              onCreateTakeItemList={handleCreateStageTakeItem}
-              canMoveUp={index > 0}
-              canMoveDown={index < questions.length - 1}
-              onChange={handleQuestionChange}
-              onDuplicate={() => void handleDuplicateQuestion(question, index)}
-              onDelete={() => void handleDeleteQuestion(question.id)}
-              onMoveUp={() => void handleMoveQuestion(index, 'up')}
-              onMoveDown={() => void handleMoveQuestion(index, 'down')}
-            />
+              onPointerDownCapture={() => {
+                if (!isClosed && activeQuestionIdRef.current !== question.id) {
+                  activeQuestionIdRef.current = question.id;
+                  setActiveQuestionId(question.id);
+                }
+              }}
+              onFocusCapture={() => {
+                if (!isClosed && activeQuestionIdRef.current !== question.id) {
+                  activeQuestionIdRef.current = question.id;
+                  setActiveQuestionId(question.id);
+                }
+              }}
+              className="scroll-mt-6 scroll-mb-24"
+            >
+              <QuestionEditorCard
+                question={question}
+                formId={form.id}
+                disabled={isClosed}
+                isActive={!isClosed && activeQuestionId === question.id}
+                ownerTeam={
+                  profile ? { uid: profile.uid, name: profile.name } : undefined
+                }
+                partnerTeams={partnerTeams}
+                maxUploadSizeMB={entitlement.limits.maxUploadSizeMB}
+                hasVaultPassword={Boolean(form.hasSensitiveVaultPassword)}
+                allowSensitiveVault={entitlement.limits.allowSensitiveVault}
+                onRequireVaultUpgrade={() => {
+                  setUpgradeInitialTier('creator');
+                  setUpgradeInitialTab('payg');
+                  setUpgradeInitialPaygItem('feature_vault_30d');
+                  setUpgradeReason(
+                    'Fitur Brankas Sensitif tersedia mulai paket Pro atau Ketengan Brankas Sensitif (30 hari).',
+                  );
+                  setUpgradeModalOpen(true);
+                }}
+                onOpenVaultSettings={() => setActiveSettingModal('vault')}
+                takeItemLists={takeItemLists}
+                onCreateTakeItemList={handleCreateStageTakeItem}
+                canMoveUp={index > 0}
+                canMoveDown={index < questions.length - 1}
+                onChange={handleQuestionChange}
+                onDuplicate={() => void handleDuplicateQuestion(question, index)}
+                onDelete={() => void handleDeleteQuestion(question.id)}
+                onMoveUp={() => void handleMoveQuestion(index, 'up')}
+                onMoveDown={() => void handleMoveQuestion(index, 'down')}
+              />
+            </div>
           ))
         )}
       </section>
       </div>
 
       {/* Sticky Bottom Component Category Toolbar + Floating Picker */}
-      {!isClosed && (
-        <div className="max-w-3xl mx-auto relative z-30 mt-6">
+      {!isClosed && (() => {
+        const activeIndex = activeQuestionId
+          ? questions.findIndex((q) => q.id === activeQuestionId)
+          : -1;
+        const activeQuestion = activeIndex !== -1 ? questions[activeIndex] : null;
+        return (
           <ComponentCategoryDock
             activeCategory={activeComponentModal}
             disabled={isClosed}
             busy={actionBusy}
+            insertTarget={
+              activeQuestion
+                ? {
+                    position: activeIndex + 1,
+                    label: getQuestionPreviewLabel(activeQuestion),
+                  }
+                : null
+            }
+            onClearInsertTarget={() => {
+              activeQuestionIdRef.current = null;
+              setActiveQuestionId(null);
+            }}
             lockedTypes={
               new Set(
                 PREMIUM_COMPONENT_TYPES.filter(
@@ -2408,8 +2464,8 @@ export function FormBuilderPage() {
             onChangeCategory={setActiveComponentModal}
             onConfirmAdd={handleAddQuestion}
           />
-        </div>
-      )}
+        );
+      })()}
     </div>
 
       {/* Form Settings Modals (Quota, Item) */}
@@ -2884,96 +2940,6 @@ export function FormBuilderPage() {
                 >
                   {savingTargetConfig && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>Simpan</span>
-                </button>
-              )}
-            </div>
-          </form>
-        </div>
-      )}
-
-      {activeSettingModal === 'edit-answers' && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
-          <div
-            className="fixed inset-0"
-            onClick={() => setActiveSettingModal(null)}
-            aria-hidden="true"
-          />
-          <form
-            onSubmit={(e) => void handleSaveEditAnswers(e)}
-            className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-[0_16px_48px_rgba(20,35,65,0.16)] max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">Pengaturan Edit Jawaban</h2>
-              <button
-                type="button"
-                onClick={() => setActiveSettingModal(null)}
-                aria-label="Tutup pengaturan edit jawaban"
-                className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <label className="flex items-center justify-between gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl cursor-pointer">
-                <div>
-                  <span className="block text-sm font-medium text-slate-900">
-                    Izinkan Responden Mengedit Jawaban
-                  </span>
-                  <span className="block text-xs text-slate-500 mt-0.5">
-                    Responden dapat mengubah atau memperbarui jawaban mereka setelah dikirim.
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  disabled={isClosed || savingEditAnswers}
-                  checked={allowEditAnswersDraft}
-                  onChange={(e) => {
-                    setAllowEditAnswersDraft(e.target.checked);
-                    setEditAnswersError(null);
-                    setConfirmEditAnswersSave(false);
-                  }}
-                  className="w-4 h-4 accent-brand-600 rounded cursor-pointer shrink-0"
-                />
-              </label>
-
-              {confirmEditAnswersSave && (
-                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-2xl space-y-2">
-                  <p className="text-xs font-semibold text-amber-900">
-                    Konfirmasi Eksekusi Perubahan
-                  </p>
-                  <p className="text-xs text-amber-800">
-                    Apakah Anda yakin ingin menyimpan pengaturan edit jawaban ini? Perubahan akan langsung diterapkan pada formulir.
-                  </p>
-                </div>
-              )}
-
-              {editAnswersError && (
-                <p role="alert" className="text-xs text-red-600">
-                  {editAnswersError}
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSettingModal(null);
-                  setConfirmEditAnswersSave(false);
-                }}
-                className="min-h-10 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
-              >
-                Batal
-              </button>
-              {!isClosed && (
-                <button
-                  type="submit"
-                  disabled={savingEditAnswers}
-                  className="inline-flex items-center gap-1.5 min-h-10 px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer"
-                >
-                  {savingEditAnswers && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{confirmEditAnswersSave ? 'Ya, Simpan & Eksekusi' : 'Simpan'}</span>
                 </button>
               )}
             </div>

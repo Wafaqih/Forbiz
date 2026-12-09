@@ -396,18 +396,14 @@ export function FormFillPage() {
     : 0;
   const activeStage = stages[safeStageIndex] ?? stages[0];
   const stageAccess = isStagedForm
-    ? evaluateStageAccess(stages, safeStageIndex, stageProgressSubmission?.stageStates, nowMs, {
-        allowEditAnswers: Boolean(form?.allowEditAnswers),
-      })
+    ? evaluateStageAccess(stages, safeStageIndex, stageProgressSubmission?.stageStates, nowMs)
     : null;
   const activeStageState =
     isStagedForm && activeStage
       ? stageProgressSubmission?.stageStates?.[activeStage.stageId] ?? null
       : null;
   const stageProgressSummary = isStagedForm
-    ? computeStageProgressSummary(stages, stageProgressSubmission?.stageStates, nowMs, {
-        allowEditAnswers: Boolean(form?.allowEditAnswers),
-      })
+    ? computeStageProgressSummary(stages, stageProgressSubmission?.stageStates, nowMs)
     : null;
 
   const activeStageTakeItemListId =
@@ -1489,7 +1485,6 @@ export function FormFillPage() {
           idx,
           stageProgressSubmission?.stageStates,
           nowMs,
-          { allowEditAnswers: Boolean(form?.allowEditAnswers) },
         );
         const stState = stageProgressSubmission?.stageStates?.[st.stageId];
         let statusTone: PageStepMeta['statusTone'] = 'neutral';
@@ -1978,7 +1973,6 @@ export function FormFillPage() {
                   nextStageIdx,
                   stageProgressSubmission?.stageStates,
                   Date.now(),
-                  { allowEditAnswers: Boolean(form.allowEditAnswers) },
                 )
               : null;
 
@@ -2409,32 +2403,23 @@ export function FormFillPage() {
             )}
 
             {isStagedForm && stageAccess?.canRevise && activeStageState && (
-              stageAccess.reason === 'editable' ? (
-                <div className="bg-sky-50 border border-sky-200 rounded-xl p-4 flex items-start gap-3">
-                  <Pencil className="w-4 h-4 text-sky-700 mt-0.5 shrink-0" />
-                  <p className="text-sm font-medium text-sky-900">
-                    {stageAccess.message}
-                  </p>
-                </div>
-              ) : (
-                <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
-                  <Pencil className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
-                  <div className="text-sm text-amber-900 space-y-0.5">
-                    <p className="font-semibold">
-                      {formatApprovalActionLabel(
-                        activeStageState.approvalStatus,
-                        activeStageState.approvalByRole,
-                        activeStageState.approvalByName,
-                      )}
-                    </p>
-                    {activeStageState.approvalNote?.trim() && (
-                      <p className="text-xs text-amber-800">
-                        Catatan: {activeStageState.approvalNote.trim()}
-                      </p>
+              <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
+                <Pencil className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
+                <div className="text-sm text-amber-900 space-y-0.5">
+                  <p className="font-semibold">
+                    {formatApprovalActionLabel(
+                      activeStageState.approvalStatus,
+                      activeStageState.approvalByRole,
+                      activeStageState.approvalByName,
                     )}
-                  </div>
+                  </p>
+                  {activeStageState.approvalNote?.trim() && (
+                    <p className="text-xs text-amber-800">
+                      Catatan: {activeStageState.approvalNote.trim()}
+                    </p>
+                  )}
                 </div>
-              )
+              </div>
             )}
 
             {isStagedForm && stageAccess?.isReadOnly && !stageAccess.isLocked && (
@@ -2546,18 +2531,18 @@ export function FormFillPage() {
               return (
                 <div
                   key={q.id}
-                  className={`bg-white border rounded-xl p-6 space-y-3 ${
+                  className={`w-full min-w-0 bg-white border rounded-xl p-5 sm:p-6 space-y-3 ${
                     errorMsg ? 'border-red-300' : 'border-slate-200'
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-slate-900">
+                  <div className="flex flex-wrap items-start justify-between gap-2.5 sm:gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
                         {q.title}
                         {q.required && <span className="text-red-600 ml-1">*</span>}
                       </p>
                       {q.description && (
-                        <p className="mt-1 text-xs text-slate-500 whitespace-pre-line">
+                        <p className="mt-1 text-xs text-slate-500 whitespace-pre-line break-words [overflow-wrap:anywhere]">
                           <LinkifiedText text={q.description} />
                         </p>
                       )}
@@ -2675,7 +2660,7 @@ export function FormFillPage() {
                           clearFieldError(q.id);
                           setAnswers((prev) => ({ ...prev, [q.id]: val }));
                         }}
-                        className="w-full sm:w-auto min-w-[220px] px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 font-mono tabular-nums"
+                        className="w-full sm:w-auto sm:min-w-[220px] max-w-full px-3.5 py-2.5 text-sm text-slate-900 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600 focus:border-brand-600 font-mono tabular-nums"
                       />
                     );
                   })()}
@@ -2737,14 +2722,14 @@ export function FormFillPage() {
                           const isCurrency = field.type === 'currency';
                           const isNum = field.type === 'number' || isCurrency;
                           return (
-                            <div key={field.id} className="space-y-1">
-                              <label className="block text-xs font-medium text-slate-700">
+                            <div key={field.id} className="space-y-1 min-w-0">
+                              <label className="block text-xs font-medium text-slate-700 break-words">
                                 {field.label}
                                 {(field.required || q.required) && (
                                   <span className="text-red-600 ml-0.5">*</span>
                                 )}
                               </label>
-                              <div className="flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-brand-600 focus-within:border-brand-600">
+                              <div className="flex items-center min-w-0 border border-slate-300 rounded-lg bg-white overflow-hidden focus-within:ring-2 focus-within:ring-brand-600 focus-within:border-brand-600">
                                 {isCurrency && (
                                   <span className="px-2.5 py-2 text-xs font-mono font-semibold text-slate-600 bg-slate-50 border-r border-slate-200 shrink-0">
                                     Rp
@@ -2776,7 +2761,7 @@ export function FormFillPage() {
                                     });
                                   }}
                                   placeholder={isCurrency ? '0' : isNum ? '0' : 'Isi nilai'}
-                                  className={`w-full px-3 py-2 text-sm text-slate-900 bg-transparent focus:outline-none ${
+                                  className={`w-full min-w-0 px-3 py-2 text-sm text-slate-900 bg-transparent focus:outline-none ${
                                     isNum ? 'font-mono tabular-nums' : ''
                                   }`}
                                 />
@@ -2895,7 +2880,7 @@ export function FormFillPage() {
                           return (
                             <label
                               key={idx}
-                              className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer"
+                              className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer min-w-0"
                             >
                               <input
                                 type={isMultiple ? 'checkbox' : 'radio'}
@@ -2909,16 +2894,18 @@ export function FormFillPage() {
                                     setAnswers((prev) => ({ ...prev, [q.id]: opt }));
                                   }
                                 }}
-                                className="text-brand-600 focus:ring-brand-600"
+                                className="mt-1 shrink-0 text-brand-600 focus:ring-brand-600"
                               />
-                              <span>{opt}</span>
+                              <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                                {opt}
+                              </span>
                             </label>
                           );
                         })}
 
                         {allowOther && (
                           <div className="space-y-2">
-                            <label className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer">
+                            <label className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer min-w-0">
                               <input
                                 type={isMultiple ? 'checkbox' : 'radio'}
                                 name={`question-${q.id}`}
@@ -2931,7 +2918,7 @@ export function FormFillPage() {
                                     setAnswers((prev) => ({ ...prev, [q.id]: '__other__' }));
                                   }
                                 }}
-                                className="text-brand-600 focus:ring-brand-600"
+                                className="mt-1 shrink-0 text-brand-600 focus:ring-brand-600"
                               />
                               <span>Lainnya</span>
                             </label>
@@ -2972,7 +2959,7 @@ export function FormFillPage() {
                             {teamOptions.map((team) => (
                               <label
                                 key={team.connectionId}
-                                className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer"
+                                className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer min-w-0"
                               >
                                 <input
                                   type="radio"
@@ -2985,15 +2972,17 @@ export function FormFillPage() {
                                       [q.id]: team.connectionId,
                                     }));
                                   }}
-                                  className="text-brand-600 focus:ring-brand-600"
+                                  className="mt-1 shrink-0 text-brand-600 focus:ring-brand-600"
                                 />
-                                <span>{team.teamName}</span>
+                                <span className="min-w-0 break-words [overflow-wrap:anywhere]">
+                                  {team.teamName}
+                                </span>
                               </label>
                             ))}
 
                             {allowOther && (
                               <div className="space-y-2">
-                                <label className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer">
+                                <label className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer min-w-0">
                                   <input
                                     type="radio"
                                     name={`question-${q.id}`}
@@ -3005,7 +2994,7 @@ export function FormFillPage() {
                                         [q.id]: '__other__',
                                       }));
                                     }}
-                                    className="text-brand-600 focus:ring-brand-600"
+                                    className="mt-1 shrink-0 text-brand-600 focus:ring-brand-600"
                                   />
                                   <span>Lainnya</span>
                                 </label>
@@ -3237,7 +3226,7 @@ export function FormFillPage() {
                             return (
                               <div
                                 key={platform}
-                                className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5"
+                                className="p-3.5 bg-slate-50 border border-slate-200 rounded-lg space-y-2.5 min-w-0"
                               >
                                 <p className="text-xs font-semibold text-slate-800">
                                   {platform}
@@ -3252,7 +3241,7 @@ export function FormFillPage() {
                                     </p>
                                   )
                                 ) : (
-                                  <div className="space-y-2">
+                                  <div className="space-y-2 min-w-0">
                                     {matchingAccounts.map((acc) => {
                                       const isSelected =
                                         !isManualSelected &&
@@ -3263,7 +3252,7 @@ export function FormFillPage() {
                                       return (
                                         <label
                                           key={acc.id}
-                                          className="flex items-center gap-2.5 text-sm text-slate-800 cursor-pointer"
+                                          className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-slate-800 cursor-pointer min-w-0"
                                         >
                                           <input
                                             type="radio"
@@ -3301,9 +3290,9 @@ export function FormFillPage() {
                                                 };
                                               });
                                             }}
-                                            className="text-brand-600 focus:ring-brand-600"
+                                            className="shrink-0 text-brand-600 focus:ring-brand-600"
                                           />
-                                          <span className="font-medium">@{acc.username}</span>
+                                          <span className="font-medium break-words">@{acc.username}</span>
                                           {acc.followersCount !== null &&
                                             acc.followersCount !== undefined && (
                                               <span className="text-xs text-slate-500 tabular-nums">
@@ -3311,7 +3300,7 @@ export function FormFillPage() {
                                               </span>
                                             )}
                                           {acc.accountUrl && (
-                                            <span className="text-xs text-slate-500 truncate max-w-[200px]">
+                                            <span className="text-xs text-slate-500 truncate max-w-full sm:max-w-[200px]">
                                               ({acc.accountUrl})
                                             </span>
                                           )}
@@ -3354,28 +3343,28 @@ export function FormFillPage() {
                     const totalMultiCount = existingMulti.length + pendingMulti.length;
 
                     return (
-                      <div className="space-y-2">
+                      <div className="space-y-2 min-w-0">
                         {q.uploadSettings.isSensitive && (
-                          <div className="flex items-start gap-2 px-3 py-2 bg-amber-50/80 border border-amber-200 rounded-lg text-xs text-amber-900">
+                          <div className="flex items-start gap-2 px-3 py-2 bg-amber-50/80 border border-amber-200 rounded-lg text-xs text-amber-900 min-w-0">
                             <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                            <span>
+                            <span className="min-w-0 break-words">
                               Sensitif content dienkripsi dan hanya dapat dilihat oleh pemilik formulir.
                             </span>
                           </div>
                         )}
 
                         {isMultiUpload ? (
-                          <div className="space-y-2">
+                          <div className="space-y-2 min-w-0">
                             {existingMulti.map((fileAns, idx) => (
                               <div
                                 key={`existing-${idx}-${fileAns.fileName}`}
-                                className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                                className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg min-w-0"
                               >
-                                <div className="min-w-0">
+                                <div className="min-w-0 flex-1">
                                   {isSensitiveFileAnswer(fileAns) ? (
-                                    <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 truncate max-w-full">
+                                    <span className="flex items-center gap-1.5 text-sm font-medium text-slate-700 min-w-0 max-w-full">
                                       <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                      <span className="truncate">
+                                      <span className="truncate min-w-0">
                                         Sensitif content tersimpan · {fileAns.fileName}
                                       </span>
                                     </span>
@@ -3384,9 +3373,9 @@ export function FormFillPage() {
                                       href={fileAns.downloadURL}
                                       target="_blank"
                                       rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 truncate max-w-full"
+                                      className="flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 min-w-0 max-w-full"
                                     >
-                                      <span className="truncate">{fileAns.fileName}</span>
+                                      <span className="truncate min-w-0">{fileAns.fileName}</span>
                                       <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                                     </a>
                                   )}
@@ -3408,9 +3397,9 @@ export function FormFillPage() {
                             {pendingMulti.map((file, idx) => (
                               <div
                                 key={`pending-${idx}-${file.name}`}
-                                className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg"
+                                className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg min-w-0"
                               >
-                                <div className="min-w-0">
+                                <div className="min-w-0 flex-1">
                                   <p className="text-sm font-medium text-slate-900 truncate">
                                     {file.name}
                                   </p>
@@ -3430,10 +3419,10 @@ export function FormFillPage() {
                             ))}
 
                             {totalMultiCount < maxFiles && (
-                              <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border border-dashed border-slate-300 hover:border-brand-400 rounded-lg bg-slate-50 cursor-pointer transition-colors">
-                                <div className="flex items-center gap-3 text-xs text-slate-600">
-                                  <FileUp className="w-4 h-4 text-slate-500 shrink-0" />
-                                  <span>
+                              <label className="w-full min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border border-dashed border-slate-300 hover:border-brand-400 rounded-lg bg-slate-50 cursor-pointer transition-colors">
+                                <div className="flex items-start sm:items-center gap-3 text-xs text-slate-600 min-w-0">
+                                  <FileUp className="w-4 h-4 text-slate-500 shrink-0 mt-0.5 sm:mt-0" />
+                                  <span className="min-w-0 break-words">
                                     Tambah file ({totalMultiCount}/{maxFiles} file ·{' '}
                                     {q.uploadSettings.acceptedTypes
                                       .map((t) => UPLOAD_CATEGORY_LABELS[t])
@@ -3458,8 +3447,8 @@ export function FormFillPage() {
                             )}
                           </div>
                         ) : selectedFile ? (
-                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
-                            <div className="min-w-0">
+                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg min-w-0">
+                            <div className="min-w-0 flex-1">
                               <p className="text-sm font-medium text-slate-900 truncate">
                                 {selectedFile.name}
                               </p>
@@ -3477,12 +3466,12 @@ export function FormFillPage() {
                             </button>
                           </div>
                         ) : existingFileAnswers[q.id] ? (
-                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg">
-                            <div className="min-w-0">
+                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg min-w-0">
+                            <div className="min-w-0 flex-1">
                               {isSensitiveFileAnswer(existingFileAnswers[q.id]) ? (
-                                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 truncate max-w-full">
+                                <span className="flex items-center gap-1.5 text-sm font-medium text-slate-700 min-w-0 max-w-full">
                                   <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                  <span className="truncate">
+                                  <span className="truncate min-w-0">
                                     Sensitif content tersimpan · {existingFileAnswers[q.id].fileName}
                                   </span>
                                 </span>
@@ -3491,9 +3480,9 @@ export function FormFillPage() {
                                   href={existingFileAnswers[q.id].downloadURL}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 truncate max-w-full"
+                                  className="flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700 min-w-0 max-w-full"
                                 >
-                                  <span className="truncate">
+                                  <span className="truncate min-w-0">
                                     {existingFileAnswers[q.id].fileName}
                                   </span>
                                   <ExternalLink className="w-3.5 h-3.5 shrink-0" />
@@ -3513,10 +3502,10 @@ export function FormFillPage() {
                             </button>
                           </div>
                         ) : (
-                          <label className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border border-dashed border-slate-300 hover:border-brand-400 rounded-lg bg-slate-50 cursor-pointer transition-colors">
-                            <div className="flex items-center gap-3 text-xs text-slate-600">
-                              <FileUp className="w-4 h-4 text-slate-500 shrink-0" />
-                              <span>
+                          <label className="w-full min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border border-dashed border-slate-300 hover:border-brand-400 rounded-lg bg-slate-50 cursor-pointer transition-colors">
+                            <div className="flex items-start sm:items-center gap-3 text-xs text-slate-600 min-w-0">
+                              <FileUp className="w-4 h-4 text-slate-500 shrink-0 mt-0.5 sm:mt-0" />
+                              <span className="min-w-0 break-words">
                                 Pilih file ({q.uploadSettings.acceptedTypes
                                   .map((t) => UPLOAD_CATEGORY_LABELS[t])
                                   .join(', ')}{' '}
@@ -3608,7 +3597,7 @@ export function FormFillPage() {
                   )}
                   <fieldset
                     disabled={isStageFieldsReadOnly}
-                    className={`space-y-4 ${isStageFieldsReadOnly ? 'opacity-90' : ''}`}
+                    className={`min-w-0 w-full space-y-4 ${isStageFieldsReadOnly ? 'opacity-90' : ''}`}
                   >
                     {leadingItems.map((q) => renderFillQuestionItem(q))}
                     {sections.map((group) => {
@@ -3719,7 +3708,7 @@ export function FormFillPage() {
                         setSubmitError(null);
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer sm:whitespace-nowrap text-center"
                     >
                       Lanjut ke {stages[nextIdx]?.title ?? `Halaman ${nextIdx + 1}`}
                     </button>
@@ -3728,16 +3717,14 @@ export function FormFillPage() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-lg transition-colors cursor-pointer sm:whitespace-nowrap text-center"
                   >
                     {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
                     {submitting
                       ? 'Mengirim...'
                       : isStagedForm
                         ? stageAccess?.canRevise
-                          ? stageAccess.reason === 'editable'
-                            ? `Simpan Perubahan ${activeStage?.title ?? ''}`.trim()
-                            : `Kirim Ulang Revisi ${activeStage?.title ?? ''}`.trim()
+                          ? `Kirim Ulang Revisi ${activeStage?.title ?? ''}`.trim()
                           : activeStage?.nextButtonLabel || `Kirim ${activeStage?.title ?? 'Halaman'}`
                         : revisionTarget
                           ? 'Kirim Ulang Revisi'

@@ -48,6 +48,7 @@ import {
 } from '@/src/services/liveSheetService';
 import { SocialAccountConfirmModal } from '@/src/components/SocialAccountConfirmModal';
 import {
+  bulkUpdateSharedSubmissionApproval,
   getSharedLiveSheetInfo,
   registerSharedLiveSheetViewer,
   resolveShareAccessMode,
@@ -86,6 +87,7 @@ type SortField = 'submittedAt' | 'userName';
 type SortDirection = 'asc' | 'desc';
 
 const ROWS_PER_PAGE = 100;
+const MAX_BULK_APPROVAL_BATCH = 500;
 
 export function SharedLiveSheetPage() {
   const { shareToken } = useParams<{ shareToken: string }>();
@@ -118,12 +120,19 @@ export function SharedLiveSheetPage() {
   );
   const [summaryFilter, setSummaryFilter] = useState<SummaryCrossFilter | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
+  const [showAllRows, setShowAllRows] = useState(false);
   const [selectedSubmission, setSelectedSubmission] =
     useState<SubmissionRecord | null>(null);
   const [reviewTarget, setReviewTarget] = useState<{
     submission: SubmissionRecord;
     stageId?: string;
     stageTitle?: string;
+  } | null>(null);
+  const [selectedReviewIds, setSelectedReviewIds] = useState<string[]>([]);
+  const [bulkReviewOpen, setBulkReviewOpen] = useState(false);
+  const [bulkReviewFeedback, setBulkReviewFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
   } | null>(null);
   const [reviewSaving, setReviewSaving] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -136,6 +145,7 @@ export function SharedLiveSheetPage() {
 
   const batchTabListRef = useRef<HTMLDivElement | null>(null);
   const batchTabButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const headerReviewCheckboxRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!shareToken) {
@@ -588,13 +598,129 @@ export function SharedLiveSheetPage() {
     summaryFilter,
   ]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredAndSorted.length / ROWS_PER_PAGE));
+  const hasMoreThanPage = filteredAndSorted.length > ROWS_PER_PAGE;
+  const isPaginated = !showAllRows && hasMoreThanPage;
+  const totalPages = isPaginated
+    ? Math.max(1, Math.ceil(filteredAndSorted.length / ROWS_PER_PAGE))
+    : 1;
   const safePage = Math.min(currentPage, totalPages);
-  const pageStartIndex = (safePage - 1) * ROWS_PER_PAGE;
+  const pageStartIndex = isPaginated ? (safePage - 1) * ROWS_PER_PAGE : 0;
   const paginatedRows = useMemo(
-    () => filteredAndSorted.slice(pageStartIndex, pageStartIndex + ROWS_PER_PAGE),
-    [filteredAndSorted, pageStartIndex],
+    () =>
+      isPaginated
+        ? filteredAndSorted.slice(pageStartIndex, pageStartIndex + ROWS_PER_PAGE)
+        : filteredAndSorted,
+    [filteredAndSorted, isPaginated, pageStartIndex],
   );
+
+  const isRowReviewable = useCallback(
+    (sub: SubmissionRecord) => {
+      if (!canReview) return false;
+      if (activeStage) {
+        return sub.stageStates?.[activeStage.stageId]?.status === 'submitted';
+      }
+      return true;
+    },
+    [activeStage, canReview],
+  );
+
+  const reviewableFilteredIds = useMemo(
+    () => filteredAndSorted.filter(isRowReviewable).map((sub) => sub.id),
+    [filteredAndSorted, isRowReviewable],
+  );
+
+  const reviewablePageIds = useMemo(
+    () => paginatedRows.filter(isRowReviewable).map((sub) => sub.id),
+    [isRowReviewable, paginatedRows],
+  );
+
+  const selectedReviewSet = useMemo(
+    () => new Set(selectedReviewIds),
+    [selectedReviewIds],
+  );
+
+  const selectedBulkSubmissions = useMemo(
+    () =>
+      visibleSubmissions.filter(
+        (sub) => selectedReviewSet.has(sub.id) && isRowReviewable(sub),
+      ),
+    [isRowReviewable, selectedReviewSet, visibleSubmissions],
+  );
+
+  const allPageReviewableSelected =
+    reviewablePageIds.length > 0 &&
+    reviewablePageIds.every((id) => selectedReviewSet.has(id));
+  const somePageReviewableSelected =
+    !allPageReviewableSelected &&
+    reviewablePageIds.some((id) => selectedReviewSet.has(id));
+
+  useEffect(() => {
+    if (headerReviewCheckboxRef.current) {
+      headerReviewCheckboxRef.current.indeterminate = somePageReviewableSelected;
+    }
+  }, [somePageReviewableSelected]);
+
+  useEffect(() => {
+    setSelectedReviewIds([]);
+    setBulkReviewOpen(false);
+    setBulkReviewFeedback(null);
+    setShowAllRows(false);
+  }, [activeFormId, activeStageKey]);
+
+  useEffect(() => {
+    const allowed = new Set(reviewableFilteredIds);
+    setSelectedReviewIds((prev) => {
+      const next = prev.filter((id) => allowed.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [reviewableFilteredIds]);
+
+  const handleToggleReviewSelection = (submissionId: string) => {
+    setBulkReviewFeedback(null);
+    setSelectedReviewIds((prev) => {
+      if (prev.includes(submissionId)) {
+        return prev.filter((id) => id !== submissionId);
+      }
+      if (prev.length >= MAX_BULK_APPROVAL_BATCH) {
+        setBulkReviewFeedback({
+          type: 'error',
+          message: `Maksimal ${MAX_BULK_APPROVAL_BATCH} respons dapat dipilih per batch review.`,
+        });
+        return prev;
+      }
+      return [...prev, submissionId];
+    });
+  };
+
+  const handleTogglePageReviewSelection = () => {
+    if (reviewablePageIds.length === 0) return;
+    setBulkReviewFeedback(null);
+    setSelectedReviewIds((prev) => {
+      const prevSet = new Set(prev);
+      const selectedOnPage = reviewablePageIds.filter((id) => prevSet.has(id));
+      const reachedBatchCap =
+        reviewablePageIds.length > MAX_BULK_APPROVAL_BATCH &&
+        selectedOnPage.length >= MAX_BULK_APPROVAL_BATCH;
+      if (selectedOnPage.length === reviewablePageIds.length || reachedBatchCap) {
+        const pageSet = new Set(reviewablePageIds);
+        return prev.filter((id) => !pageSet.has(id));
+      }
+      const next = [...prev];
+      for (const id of reviewablePageIds) {
+        if (next.length >= MAX_BULK_APPROVAL_BATCH) break;
+        if (!prevSet.has(id)) {
+          next.push(id);
+          prevSet.add(id);
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllFilteredForReview = () => {
+    setBulkReviewFeedback(null);
+    setSelectedReviewIds(reviewableFilteredIds.slice(0, MAX_BULK_APPROVAL_BATCH));
+  };
 
   const handleToggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -610,7 +736,69 @@ export function SharedLiveSheetPage() {
     note: string,
     stageId?: string,
   ) => {
-    if (!shareToken || !reviewTarget || reviewSaving) return;
+    if (!shareToken || reviewSaving) return;
+
+    if (bulkReviewOpen) {
+      if (selectedBulkSubmissions.length === 0) {
+        setBulkReviewOpen(false);
+        return;
+      }
+      setReviewSaving(true);
+      setReviewError(null);
+      setBulkReviewFeedback(null);
+      try {
+        const targetStageId = stageId ?? activeStage?.stageId;
+        const result = await bulkUpdateSharedSubmissionApproval(shareToken, {
+          submissionIds: selectedBulkSubmissions.map((item) => item.id),
+          decision,
+          note,
+          ...(targetStageId ? { stageId: targetStageId } : {}),
+        });
+        if (result.updated.length > 0) {
+          const updatedMap = new Map(
+            result.updated.map((item) => [item.id, item]),
+          );
+          setSubmissions((prev) =>
+            prev.map((item) => updatedMap.get(item.id) ?? item),
+          );
+          setSelectedSubmission((prev) =>
+            prev ? (updatedMap.get(prev.id) ?? prev) : null,
+          );
+        }
+
+        if (result.failed.length === 0) {
+          setBulkReviewOpen(false);
+          setSelectedReviewIds([]);
+          setBulkReviewFeedback({
+            type: 'success',
+            message: `${result.updated.length} respons berhasil diperbarui.`,
+          });
+        } else if (result.updated.length > 0) {
+          setBulkReviewOpen(false);
+          setSelectedReviewIds(result.failed.map((item) => item.submissionId));
+          setBulkReviewFeedback({
+            type: 'error',
+            message: `${result.updated.length} respons berhasil diperbarui, ${result.failed.length} gagal: ${result.failed[0].message}`,
+          });
+        } else {
+          setReviewError(
+            result.failed[0]?.message ||
+              'Gagal memperbarui status Review & Approval massal.',
+          );
+        }
+      } catch (error) {
+        setReviewError(
+          error instanceof Error
+            ? error.message
+            : 'Gagal memperbarui status Review & Approval massal.',
+        );
+      } finally {
+        setReviewSaving(false);
+      }
+      return;
+    }
+
+    if (!reviewTarget) return;
     setReviewSaving(true);
     setReviewError(null);
     try {
@@ -647,12 +835,12 @@ export function SharedLiveSheetPage() {
   const partnerAuthLoading = isPartnerMode && authStatus === 'loading';
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="bg-white border-b border-slate-200">
-        <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between">
+    <div className="min-h-screen fb-finance-canvas">
+      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-slate-200/80">
+        <div className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
           <Link
             to="/"
-            className="flex items-center"
+            className="flex items-center shrink-0"
           >
             <img
               src="/assets/logo/Forbuz-logo-new.png"
@@ -662,24 +850,24 @@ export function SharedLiveSheetPage() {
           </Link>
           <Link
             to="/"
-            className="text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center min-h-9 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-50/90 hover:bg-slate-100 border border-slate-200/80 rounded-xl transition-colors whitespace-nowrap"
           >
             {isLoggedIn ? 'Ke Dashboard' : 'Masuk'}
           </Link>
         </div>
       </header>
 
-      <main className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-8">
         {status === 'loading' ||
         partnerAuthLoading ||
         (status === 'active' && !partnerNeedsAuth && !batchGroupReady) ? (
-          <div className="py-16 flex flex-col items-center justify-center gap-3">
+          <div className="py-16 flex flex-col items-center justify-center gap-3 fb-panel-enter">
             <Loader2 className="w-6 h-6 text-brand-600 animate-spin" />
             <p className="text-sm text-slate-600">Memuat Live Sheet...</p>
           </div>
         ) : status === 'revoked' ? (
-          <div className="bg-white border border-slate-200 rounded-xl p-8 text-center max-w-md mx-auto">
-            <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center mx-auto mb-3">
+          <div className="fb-finance-surface border border-slate-200/80 rounded-2xl p-8 text-center max-w-md mx-auto fb-panel-enter">
+            <div className="w-12 h-12 rounded-2xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center mx-auto mb-4">
               <Lock className="w-5 h-5" />
             </div>
             <h1 className="text-lg font-semibold text-slate-900">
@@ -690,40 +878,45 @@ export function SharedLiveSheetPage() {
             </p>
             <Link
               to="/"
-              className="inline-block mt-6 px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg"
+              className="inline-flex items-center justify-center min-h-10 mt-6 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors"
             >
               {isLoggedIn ? 'Kembali ke Dashboard' : 'Masuk ke Forbuz'}
             </Link>
           </div>
         ) : partnerNeedsAuth ? (
-          <div className="max-w-md mx-auto py-4">
+          <div className="max-w-md mx-auto py-4 fb-panel-enter">
             <AuthFormCard reason="Masuk ke Forbuz untuk mengakses Live Sheet Partner." />
           </div>
         ) : (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-slate-200">
-              <div className="min-w-0">
-                <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                  {batchGroup?.title || (form?.title ?? formTitleFallback)}
-                </h1>
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                  <span className="font-sans">
-                    {isPartnerMode
-                      ? 'Akses Partner'
-                      : isClientMode
-                        ? 'Akses Klien'
-                        : 'Pemantauan Realtime (Hanya Baca)'}
-                  </span>
-                  {dataReady && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {typeof form?.responseLimit === 'number' && form.responseLimit >= 1
-                          ? `${submissions.length}/${form.responseLimit} respons`
-                          : `${submissions.length} respons`}
-                      </span>
-                    </>
-                  )}
+          <div className="space-y-5 sm:space-y-6 fb-panel-enter">
+            <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-slate-200/80">
+              <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-brand-100 border border-brand-200 text-brand-600 flex items-center justify-center shrink-0 shadow-xs">
+                  <Table2 className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 truncate">
+                    {batchGroup?.title || (form?.title ?? formTitleFallback)}
+                  </h1>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 font-mono tabular-nums">
+                    <span className="font-sans font-medium text-slate-600">
+                      {isPartnerMode
+                        ? 'Akses Partner'
+                        : isClientMode
+                          ? 'Akses Klien'
+                          : 'Pemantauan Realtime (Hanya Baca)'}
+                    </span>
+                    {dataReady && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {typeof form?.responseLimit === 'number' && form.responseLimit >= 1
+                            ? `${submissions.length}/${form.responseLimit} respons`
+                            : `${submissions.length} respons`}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -778,7 +971,7 @@ export function SharedLiveSheetPage() {
                       }
                     }
                   }}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
+                  className="inline-flex items-center justify-center gap-2 min-h-10 px-4 py-2 text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-xl shadow-xs transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
                 >
                   {exportingGroup ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -792,14 +985,14 @@ export function SharedLiveSheetPage() {
                     : 'Export CSV'}
                 </button>
               )}
-            </div>
+            </header>
 
             {hasMultipleBatches && (
               <div
                 ref={batchTabListRef}
                 role="tablist"
                 aria-label="Pilih Sheet Live Sheet"
-                className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden"
+                className="inline-flex max-w-full items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl overflow-x-auto max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden"
               >
                 {batches.map((b) => {
                   const isSelected = activeFormId === b.formId;
@@ -813,10 +1006,10 @@ export function SharedLiveSheetPage() {
                       role="tab"
                       aria-selected={isSelected}
                       onClick={() => setSelectedBatchFormId(b.formId)}
-                      className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`shrink-0 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                         isSelected
-                          ? 'border-brand-600 text-brand-700'
-                          : 'border-transparent text-slate-600 hover:text-slate-900'
+                          ? 'bg-white text-brand-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
                       {b.title || `Sheet ${b.batchNumber}`}
@@ -827,7 +1020,7 @@ export function SharedLiveSheetPage() {
             )}
 
             {!dataReady ? (
-              <div className="py-16 flex flex-col items-center justify-center gap-3">
+              <div className="fb-finance-surface border border-slate-200/80 rounded-2xl py-16 flex flex-col items-center justify-center gap-3">
                 <Loader2 className="w-6 h-6 text-brand-600 animate-spin" />
                 <p className="text-sm text-slate-600">Memuat Live Sheet...</p>
               </div>
@@ -837,17 +1030,17 @@ export function SharedLiveSheetPage() {
                   <div
                     role="tablist"
                     aria-label="Tampilan Live Sheet"
-                    className="flex items-center gap-1 border-b border-slate-200 overflow-x-auto max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden"
+                    className="inline-flex max-w-full items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/80 rounded-xl overflow-x-auto max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden"
                   >
                     <button
                       type="button"
                       role="tab"
                       aria-selected={activeTab === 'responses'}
                       onClick={() => setActiveTab('responses')}
-                      className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                      className={`shrink-0 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                         activeTab === 'responses'
-                          ? 'border-brand-600 text-brand-700'
-                          : 'border-transparent text-slate-600 hover:text-slate-900'
+                          ? 'bg-white text-brand-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
                       Respons Formulir
@@ -858,10 +1051,10 @@ export function SharedLiveSheetPage() {
                         role="tab"
                         aria-selected={activeTab === 'take_item'}
                         onClick={() => setActiveTab('take_item')}
-                        className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`shrink-0 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                           activeTab === 'take_item'
-                            ? 'border-brand-600 text-brand-700'
-                            : 'border-transparent text-slate-600 hover:text-slate-900'
+                            ? 'bg-white text-brand-700 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         Status Item
@@ -873,10 +1066,10 @@ export function SharedLiveSheetPage() {
                         role="tab"
                         aria-selected={activeTab === 'targets'}
                         onClick={() => setActiveTab('targets')}
-                        className={`shrink-0 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`shrink-0 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-lg transition-all cursor-pointer whitespace-nowrap ${
                           activeTab === 'targets'
-                            ? 'border-brand-600 text-brand-700'
-                            : 'border-transparent text-slate-600 hover:text-slate-900'
+                            ? 'bg-white text-brand-700 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
                         Target Responden
@@ -895,17 +1088,17 @@ export function SharedLiveSheetPage() {
                     <div
                       role="tablist"
                       aria-label="Halaman Pengiriman Formulir"
-                      className="flex items-center gap-1.5 overflow-x-auto pb-1 max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden"
+                      className="flex items-center gap-2 overflow-x-auto pb-1 max-md:[scrollbar-width:none] max-md:[-ms-overflow-style:none] max-md:[&::-webkit-scrollbar]:hidden"
                     >
                       <button
                         type="button"
                         role="tab"
                         aria-selected={activeStageKey === 'overview'}
                         onClick={() => setActiveStageKey('overview')}
-                        className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap ${
+                        className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-xl border transition-all cursor-pointer whitespace-nowrap ${
                           activeStageKey === 'overview'
-                            ? 'bg-brand-50 text-brand-700 border-brand-200'
-                            : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
+                            ? 'bg-brand-50 text-brand-700 border-brand-200 shadow-xs font-semibold'
+                            : 'bg-white/95 text-slate-600 border-slate-200/80 hover:text-slate-900 hover:bg-white'
                         }`}
                       >
                         <span>Ringkasan Peserta</span>
@@ -925,10 +1118,10 @@ export function SharedLiveSheetPage() {
                             role="tab"
                             aria-selected={isSelected}
                             onClick={() => setActiveStageKey(st.stageId)}
-                            className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap ${
+                            className={`shrink-0 inline-flex items-center gap-2 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-xl border transition-all cursor-pointer whitespace-nowrap ${
                               isSelected
-                                ? 'bg-brand-50 text-brand-700 border-brand-200'
-                                : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
+                                ? 'bg-brand-50 text-brand-700 border-brand-200 shadow-xs font-semibold'
+                                : 'bg-white/95 text-slate-600 border-slate-200/80 hover:text-slate-900 hover:bg-white'
                             }`}
                           >
                             <span className="text-[11px] font-mono tabular-nums text-slate-400">
@@ -947,23 +1140,23 @@ export function SharedLiveSheetPage() {
                 <div
                   className={
                     showSummaryPanel && baseFilteredAndSorted.length > 0
-                      ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_360px] gap-5 items-start'
+                      ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_348px] xl:grid-cols-[minmax(0,1fr)_368px] gap-5 items-start'
                       : ''
                   }
                 >
-                  <div className="bg-white border border-slate-200 rounded-xl overflow-hidden min-w-0">
-                    <div className="p-4 border-b border-slate-200 space-y-3">
+                  <div className="fb-finance-surface border border-slate-200/80 rounded-2xl overflow-hidden min-w-0">
+                    <div className="p-4 sm:px-5 border-b border-slate-200/80 space-y-3">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
                           <div className="relative flex-1 max-w-sm">
-                            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                             <input
                               type="search"
                               value={searchQuery}
                               onChange={(e) => setSearchQuery(e.target.value)}
                               placeholder="Cari nama pengirim atau jawaban..."
                               aria-label="Cari respons"
-                              className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
+                              className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50/90 border border-slate-200/90 rounded-xl focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all"
                             />
                           </div>
 
@@ -974,7 +1167,7 @@ export function SharedLiveSheetPage() {
                                 setApprovalFilter(e.target.value as 'all' | ApprovalStatus)
                               }
                               aria-label="Filter status review & approval"
-                              className="px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 cursor-pointer"
+                              className="px-3.5 py-2 text-sm text-slate-900 bg-slate-50/90 border border-slate-200/90 rounded-xl focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all cursor-pointer"
                             >
                               <option value="all">Semua Status</option>
                               <option value="pending">Menunggu Review</option>
@@ -985,31 +1178,70 @@ export function SharedLiveSheetPage() {
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-                          <span className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
+                        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0">
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-100/80 text-xs text-slate-600 font-mono tabular-nums whitespace-nowrap">
                             {filteredAndSorted.length} dari {submissions.length}
                           </span>
+
+                          {hasMoreThanPage && (
+                            <div
+                              role="group"
+                              aria-label="Jumlah baris ditampilkan"
+                              className="inline-flex items-center p-0.5 rounded-xl bg-slate-100/90 border border-slate-200/80 shrink-0"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowAllRows(false);
+                                  setCurrentPage(1);
+                                }}
+                                aria-pressed={!showAllRows}
+                                className={`min-h-8 px-2.5 py-1 text-xs font-medium rounded-[10px] transition-colors cursor-pointer whitespace-nowrap ${
+                                  !showAllRows
+                                    ? 'bg-white text-brand-700 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                100 baris
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowAllRows(true);
+                                  setCurrentPage(1);
+                                }}
+                                aria-pressed={showAllRows}
+                                className={`min-h-8 px-2.5 py-1 text-xs font-medium rounded-[10px] transition-colors cursor-pointer whitespace-nowrap ${
+                                  showAllRows
+                                    ? 'bg-white text-brand-700 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                Semua
+                              </button>
+                            </div>
+                          )}
 
                           {baseFilteredAndSorted.length > 0 && (
                             <button
                               type="button"
                               onClick={() => setShowSummaryPanel((prev) => !prev)}
                               aria-expanded={showSummaryPanel}
-                              className={`inline-flex items-center gap-1.5 min-h-9 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                              className={`inline-flex items-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-medium rounded-xl border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                                 showSummaryPanel
-                                  ? 'bg-brand-50 text-brand-700 border-brand-200'
-                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                                  ? 'bg-brand-50 text-brand-700 border-brand-200 shadow-xs'
+                                  : 'bg-white text-slate-700 border-slate-200/90 hover:bg-slate-50'
                               }`}
                             >
                               <BarChart3 className="w-3.5 h-3.5" />
-                              <span>Ringkasan & Grafik</span>
+                              <span>Ringkasan &amp; Grafik</span>
                             </button>
                           )}
                         </div>
                       </div>
 
                       {summaryFilter && (
-                        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-brand-50 border border-brand-200 text-xs">
+                        <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl bg-brand-50/80 border border-brand-200/80 text-xs">
                           <span className="text-brand-900 truncate">
                             Filter Ringkasan ({summaryFilter.groupLabel}):{' '}
                             <span className="font-semibold">{summaryFilter.rowLabel}</span>
@@ -1024,14 +1256,75 @@ export function SharedLiveSheetPage() {
                           </button>
                         </div>
                       )}
+
+                      {bulkReviewFeedback && (
+                        <div
+                          role={bulkReviewFeedback.type === 'error' ? 'alert' : 'status'}
+                          className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs ${
+                            bulkReviewFeedback.type === 'success'
+                              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                              : 'bg-red-50 border-red-200 text-red-700'
+                          }`}
+                        >
+                          <span className="font-medium">{bulkReviewFeedback.message}</span>
+                          <button
+                            type="button"
+                            onClick={() => setBulkReviewFeedback(null)}
+                            aria-label="Tutup notifikasi review massal"
+                            className="p-0.5 opacity-70 hover:opacity-100 cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                     </div>
 
+                    {canReview && selectedBulkSubmissions.length > 0 && (
+                      <div className="px-4 sm:px-5 py-3 bg-brand-50/85 border-b border-brand-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                          <span className="font-semibold text-brand-900">
+                            {selectedBulkSubmissions.length} respons dipilih
+                          </span>
+                          {reviewableFilteredIds.length > selectedBulkSubmissions.length &&
+                            selectedBulkSubmissions.length < MAX_BULK_APPROVAL_BATCH && (
+                            <button
+                              type="button"
+                              onClick={handleSelectAllFilteredForReview}
+                              className="font-semibold text-brand-700 hover:text-brand-900 underline underline-offset-2 cursor-pointer"
+                            >
+                              Pilih semua terfilter (
+                              {Math.min(reviewableFilteredIds.length, MAX_BULK_APPROVAL_BATCH)})
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setSelectedReviewIds([])}
+                            className="font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+                          >
+                            Batal pilih
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReviewTarget(null);
+                            setReviewError(null);
+                            setBulkReviewOpen(true);
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 min-h-9 px-4 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                        >
+                          <ClipboardCheck className="w-3.5 h-3.5" />
+                          <span>Review Massal ({selectedBulkSubmissions.length})</span>
+                        </button>
+                      </div>
+                    )}
+
                     {submissions.length === 0 ? (
-                      <div className="py-14 px-6 text-center max-w-md mx-auto">
-                        <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center mx-auto mb-3">
+                      <div className="py-16 px-6 text-center max-w-md mx-auto">
+                        <div className="w-11 h-11 rounded-2xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center mx-auto mb-3">
                           <Table2 className="w-5 h-5" />
                         </div>
-                        <p className="text-sm font-medium text-slate-900">
+                        <p className="text-sm font-semibold text-slate-900">
                           Belum ada respons masuk
                         </p>
                         <p className="mt-1 text-sm text-slate-500">
@@ -1047,7 +1340,7 @@ export function SharedLiveSheetPage() {
                           <button
                             type="button"
                             onClick={() => setSummaryFilter(null)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer"
                           >
                             Hapus filter ringkasan
                           </button>
@@ -1055,147 +1348,23 @@ export function SharedLiveSheetPage() {
                       </div>
                     ) : (
                     <>
-                      {/* Mobile Cards View (< md) */}
-                      <div className="md:hidden divide-y divide-slate-100">
-                        {paginatedRows.map((sub) => {
-                          const isOverviewMode = isStagedForm && !activeStage;
-                          const stageState = activeStage
-                            ? sub.stageStates?.[activeStage.stageId] ?? null
-                            : null;
-                          const progress = isStagedForm
-                            ? computeStageProgressSummary(stages, sub.stageStates)
-                            : null;
-                          const rawStatus = activeStage
-                            ? stageState?.approvalStatus
-                            : sub.approvalStatus;
-                          const status = normalizeApprovalStatus(rawStatus);
-                          const statusMeta = APPROVAL_STATUS_META[status];
-                          const showStatusBadge = activeStage
-                            ? Boolean(stageState) && hasApprovementColumn
-                            : hasApprovementColumn;
-                          const canReviewRow = activeStage
-                            ? canReview && stageState?.status === 'submitted'
-                            : canReview;
-
-                          return (
-                            <div key={sub.id} className="p-4 space-y-3">
-                              <div className="flex items-start justify-between gap-2.5">
-                                <div className="min-w-0">
-                                  <p className="text-sm font-semibold text-slate-900 truncate">
-                                    {sub.userName}
-                                  </p>
-                                  <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
-                                    {activeStage
-                                      ? stageState?.submittedAt
-                                        ? formatIndonesianDateTime(stageState.submittedAt)
-                                        : 'Belum mengisi halaman ini'
-                                      : formatIndonesianDateTime(sub.submittedAt)}
-                                  </p>
-                                </div>
-                                {showStatusBadge && (
-                                  <span
-                                    className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium border rounded-md shrink-0 whitespace-nowrap ${statusMeta.badgeClass}`}
-                                  >
-                                    {statusMeta.shortLabel}
-                                  </span>
-                                )}
-                              </div>
-
-                              {isOverviewMode && progress ? (
-                                <div className="space-y-1.5">
-                                  <p className="text-xs text-slate-600 tabular-nums">
-                                    Progres: {progress.submittedCount}/{progress.totalStages} halaman
-                                  </p>
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {stages.map((st, idx) => {
-                                      const stState = sub.stageStates?.[st.stageId];
-                                      if (!stState) {
-                                        return (
-                                          <span
-                                            key={st.stageId}
-                                            className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md border bg-slate-50 text-slate-500 border-slate-200"
-                                          >
-                                            H{idx + 1}: Belum
-                                          </span>
-                                        );
-                                      }
-                                      const stNorm = normalizeApprovalStatus(stState.approvalStatus);
-                                      const stMeta = APPROVAL_STATUS_META[stNorm];
-                                      return (
-                                        <span
-                                          key={st.stageId}
-                                          className={`inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md border ${
-                                            st.approvementEnabled || stNorm !== 'pending'
-                                              ? stMeta.badgeClass
-                                              : 'bg-brand-50 text-brand-700 border-brand-200'
-                                          }`}
-                                        >
-                                          H{idx + 1}:{' '}
-                                          {st.approvementEnabled || stNorm !== 'pending'
-                                            ? stMeta.shortLabel
-                                            : 'Terkirim'}
-                                        </span>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              ) : (
-                                columns.slice(0, 2).length > 0 && (
-                                  <div className="space-y-1 text-xs text-slate-600">
-                                    {columns.slice(0, 2).map((col) => {
-                                      const text = formatAnswerAsText(sub.answers?.[col.id], col.question);
-                                      return (
-                                        <p key={col.id} className="truncate">
-                                          <span className="text-slate-400">{col.title}: </span>
-                                          <span className="text-slate-800">{text || '-'}</span>
-                                        </p>
-                                      );
-                                    })}
-                                  </div>
-                                )
-                              )}
-
-                              <div className="flex items-center justify-end gap-3 pt-1">
-                                {canReviewRow && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setReviewError(null);
-                                      setReviewTarget({
-                                        submission: sub,
-                                        ...(activeStage
-                                          ? {
-                                              stageId: activeStage.stageId,
-                                              stageTitle: activeStage.title,
-                                            }
-                                          : {}),
-                                      });
-                                    }}
-                                    className="inline-flex items-center gap-1 min-h-9 px-2.5 text-xs font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
-                                  >
-                                    <ClipboardCheck className="w-3.5 h-3.5" />
-                                    Review
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => setSelectedSubmission(sub)}
-                                  className="inline-flex items-center gap-1 min-h-9 px-2.5 text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                  Detail
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-
-                      {/* Desktop Table View (>= md) */}
-                      <div className="hidden md:block overflow-x-auto">
+                      <div className="overflow-x-auto">
                         <table className="w-full text-left border-collapse">
                           <thead>
-                            <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
+                            <tr className="border-b border-slate-200/80 bg-slate-50/90 text-xs font-semibold text-slate-600">
+                              {canReview && (
+                                <th className="py-3 pl-4 pr-2 w-10 text-center whitespace-nowrap">
+                                  <input
+                                    ref={headerReviewCheckboxRef}
+                                    type="checkbox"
+                                    checked={allPageReviewableSelected}
+                                    disabled={reviewablePageIds.length === 0}
+                                    onChange={handleTogglePageReviewSelection}
+                                    aria-label="Pilih semua respons di halaman ini untuk review massal"
+                                    className="w-4 h-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed align-middle"
+                                  />
+                                </th>
+                              )}
                               <th className="py-3 px-4 whitespace-nowrap">
                                 <button
                                   type="button"
@@ -1285,12 +1454,34 @@ export function SharedLiveSheetPage() {
                               const canReviewRow = activeStage
                                 ? canReview && stageState?.status === 'submitted'
                                 : canReview;
+                              const isRowSelected = canReviewRow && selectedReviewSet.has(sub.id);
 
                               return (
                                 <tr
                                   key={sub.id}
-                                  className="hover:bg-slate-50 transition-colors align-top"
+                                  className={`transition-colors align-top ${
+                                    isRowSelected
+                                      ? 'bg-brand-50/50 hover:bg-brand-50/75'
+                                      : 'hover:bg-slate-50/80'
+                                  }`}
                                 >
+                                  {canReview && (
+                                    <td className="py-3 pl-4 pr-2 text-center whitespace-nowrap">
+                                      <input
+                                        type="checkbox"
+                                        checked={isRowSelected}
+                                        disabled={!canReviewRow}
+                                        onChange={() => handleToggleReviewSelection(sub.id)}
+                                        title={
+                                          canReviewRow
+                                            ? `Pilih ${sub.userName}`
+                                            : 'Peserta belum mengirim halaman ini'
+                                        }
+                                        aria-label={`Pilih respons ${sub.userName}`}
+                                        className="w-4 h-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed align-middle"
+                                      />
+                                    </td>
+                                  )}
                                   <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
                                     {sub.userName}
                                   </td>
@@ -1536,7 +1727,7 @@ export function SharedLiveSheetPage() {
                                     );
                                   })()}
                                   <td className="py-3 px-4 text-right whitespace-nowrap">
-                                    <div className="inline-flex items-center gap-3">
+                                    <div className="inline-flex items-center gap-1.5">
                                       {canReviewRow && (
                                         <button
                                           type="button"
@@ -1552,7 +1743,7 @@ export function SharedLiveSheetPage() {
                                                 : {}),
                                             });
                                           }}
-                                          className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-800 cursor-pointer"
+                                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
                                         >
                                           <ClipboardCheck className="w-3.5 h-3.5" />
                                           Review
@@ -1561,7 +1752,7 @@ export function SharedLiveSheetPage() {
                                       <button
                                         type="button"
                                         onClick={() => setSelectedSubmission(sub)}
-                                        className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
+                                        className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-brand-600 hover:text-brand-700 hover:bg-brand-50 rounded-lg transition-colors cursor-pointer"
                                       >
                                         <Eye className="w-3.5 h-3.5" />
                                         Detail
@@ -1575,30 +1766,48 @@ export function SharedLiveSheetPage() {
                         </table>
                       </div>
 
-                      {totalPages > 1 && (
-                        <div className="px-4 py-3 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      {hasMoreThanPage && (
+                        <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200/80 bg-slate-50/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                           <span className="text-slate-600 font-mono tabular-nums">
-                            Menampilkan {pageStartIndex + 1}–{pageStartIndex + paginatedRows.length} dari {filteredAndSorted.length} respons
+                            {showAllRows
+                              ? `Menampilkan semua ${filteredAndSorted.length} respons`
+                              : `Menampilkan ${pageStartIndex + 1}–${pageStartIndex + paginatedRows.length} dari ${filteredAndSorted.length} respons`}
                           </span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {!showAllRows && totalPages > 1 && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={safePage <= 1}
+                                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                                  className="min-h-9 px-3.5 py-1.5 font-medium text-slate-700 bg-white border border-slate-200/90 rounded-xl hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                >
+                                  Sebelumnya
+                                </button>
+                                <span className="px-2 text-slate-600 font-mono tabular-nums whitespace-nowrap">
+                                  Hal {safePage} / {totalPages}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={safePage >= totalPages}
+                                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                                  className="min-h-9 px-3.5 py-1.5 font-medium text-slate-700 bg-white border border-slate-200/90 rounded-xl hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                                >
+                                  Berikutnya
+                                </button>
+                              </>
+                            )}
                             <button
                               type="button"
-                              disabled={safePage <= 1}
-                              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                              className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                              onClick={() => {
+                                setShowAllRows((prev) => !prev);
+                                setCurrentPage(1);
+                              }}
+                              className="min-h-9 px-3.5 py-1.5 font-medium text-brand-700 bg-brand-50/80 border border-brand-200/90 rounded-xl hover:bg-brand-100/70 cursor-pointer transition-colors whitespace-nowrap"
                             >
-                              Sebelumnya
-                            </button>
-                            <span className="px-2 text-slate-600 font-mono tabular-nums whitespace-nowrap">
-                              Hal {safePage} / {totalPages}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={safePage >= totalPages}
-                              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                              className="px-3 py-1.5 font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                            >
-                              Berikutnya
+                              {showAllRows
+                                ? 'Batasi 100 baris'
+                                : `Tampilkan semua (${filteredAndSorted.length})`}
                             </button>
                           </div>
                         </div>
@@ -1647,11 +1856,12 @@ export function SharedLiveSheetPage() {
       />
 
       <ApprovementReviewModal
-        submission={reviewTarget?.submission ?? null}
-        stageId={reviewTarget?.stageId}
-        stageTitle={reviewTarget?.stageTitle}
+        submission={bulkReviewOpen ? null : (reviewTarget?.submission ?? null)}
+        bulkSubmissions={bulkReviewOpen ? selectedBulkSubmissions : undefined}
+        stageId={bulkReviewOpen ? activeStage?.stageId : reviewTarget?.stageId}
+        stageTitle={bulkReviewOpen ? activeStage?.title : reviewTarget?.stageTitle}
         existingStageState={
-          reviewTarget?.stageId
+          !bulkReviewOpen && reviewTarget?.stageId
             ? (reviewTarget.submission.stageStates?.[reviewTarget.stageId] ?? null)
             : null
         }
@@ -1659,6 +1869,7 @@ export function SharedLiveSheetPage() {
         error={reviewError}
         onClose={() => {
           setReviewTarget(null);
+          setBulkReviewOpen(false);
           setReviewError(null);
         }}
         onSubmit={handleSubmitReview}

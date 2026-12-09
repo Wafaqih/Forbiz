@@ -49,6 +49,7 @@ export interface ContentComponentEditorProps {
   question: FormQuestion;
   formId?: string;
   disabled: boolean;
+  isActive?: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   onChange: (updated: FormQuestion) => void;
@@ -63,6 +64,7 @@ interface EditorCardShellProps {
   duplicateLabel: string;
   deleteLabel: string;
   disabled: boolean;
+  isActive?: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   onDuplicate: () => void;
@@ -78,6 +80,7 @@ function ContentEditorCardShell({
   duplicateLabel,
   deleteLabel,
   disabled,
+  isActive = false,
   canMoveUp,
   canMoveDown,
   onDuplicate,
@@ -88,7 +91,13 @@ function ContentEditorCardShell({
   children,
 }: EditorCardShellProps) {
   return (
-    <div className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 transition-colors">
+    <div
+      className={`fb-finance-surface border rounded-3xl p-5 sm:p-6 transition-all ${
+        isActive
+          ? 'border-brand-500 dark:border-brand-400 ring-2 ring-brand-500/15 dark:ring-brand-400/20'
+          : 'border-slate-200/80'
+      }`}
+    >
       <div className="flex items-start gap-2.5">
         {!disabled && (
           <div className="flex flex-col items-center shrink-0 pt-1">
@@ -176,6 +185,7 @@ const IMAGE_ALIGN_OPTIONS: {
 export function ImageContentEditor({
   question,
   disabled,
+  isActive = false,
   canMoveUp,
   canMoveDown,
   onChange,
@@ -243,6 +253,7 @@ export function ImageContentEditor({
       duplicateLabel="Gandakan Gambar"
       deleteLabel="Hapus Gambar"
       disabled={disabled}
+      isActive={isActive}
       canMoveUp={canMoveUp}
       canMoveDown={canMoveDown}
       onDuplicate={onDuplicate}
@@ -434,6 +445,7 @@ export function ImageContentEditor({
 export function CopySnippetEditor({
   question,
   disabled,
+  isActive = false,
   canMoveUp,
   canMoveDown,
   onChange,
@@ -466,6 +478,7 @@ export function CopySnippetEditor({
       duplicateLabel="Gandakan Teks Salin Cepat"
       deleteLabel="Hapus Teks Salin Cepat"
       disabled={disabled}
+      isActive={isActive}
       canMoveUp={canMoveUp}
       canMoveDown={canMoveDown}
       onDuplicate={onDuplicate}
@@ -554,6 +567,7 @@ export function FileAttachmentEditor({
   question,
   formId = '',
   disabled,
+  isActive = false,
   canMoveUp,
   canMoveDown,
   onChange,
@@ -634,6 +648,7 @@ export function FileAttachmentEditor({
       duplicateLabel="Gandakan File Unduhan"
       deleteLabel="Hapus File Unduhan"
       disabled={disabled}
+      isActive={isActive}
       canMoveUp={canMoveUp}
       canMoveDown={canMoveDown}
       onDuplicate={onDuplicate}
@@ -814,6 +829,7 @@ const VIDEO_RATIO_OPTIONS: { value: VideoAspectRatio; label: string }[] = [
 export function VideoEmbedEditor({
   question,
   disabled,
+  isActive = false,
   canMoveUp,
   canMoveDown,
   onChange,
@@ -849,6 +865,7 @@ export function VideoEmbedEditor({
       duplicateLabel="Gandakan Video"
       deleteLabel="Hapus Video"
       disabled={disabled}
+      isActive={isActive}
       canMoveUp={canMoveUp}
       canMoveDown={canMoveDown}
       onDuplicate={onDuplicate}
@@ -952,6 +969,7 @@ const LINK_ICON_OPTIONS: {
 export function LinkCardEditor({
   question,
   disabled,
+  isActive = false,
   canMoveUp,
   canMoveDown,
   onChange,
@@ -987,6 +1005,7 @@ export function LinkCardEditor({
       duplicateLabel="Gandakan Kartu Tautan"
       deleteLabel="Hapus Kartu Tautan"
       disabled={disabled}
+      isActive={isActive}
       canMoveUp={canMoveUp}
       canMoveDown={canMoveDown}
       onDuplicate={onDuplicate}

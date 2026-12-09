@@ -100,13 +100,13 @@ import {
   importFormSubmissionsDb,
   updateBatchGroupTitleDb,
   updateFormApprovementDb,
-  updateFormEditAnswersDb,
   updateFormMetadataDb,
   updateFormPrivateFeeDb,
   updateFormResponseLimitDb,
   updateFormScheduleDb,
   updateFormTakeItemConfigDb,
   updateFormTemplateDb,
+  bulkUpdateSubmissionApprovalDb,
   updateSubmissionApprovalDb,
   verifyFormSensitiveVaultPasswordDb,
   distributeFormDb,
@@ -167,6 +167,7 @@ import {
   updateRecapShareInFinanceDb,
   updateRecapSharePaymentStatusesDb,
   updateRecapTitleDb,
+  bulkUpdateSharedSubmissionApprovalDb,
   updateSharedSubmissionApprovalDb,
   updateTakeItemLabelDb,
   updateTakeItemListDb,
@@ -1329,29 +1330,6 @@ export function createAppRoutes(): Router {
   );
 
   router.patch(
-    '/forms/:formId/edit-answers',
-    requireAuth,
-    async (req: AuthRequest, res: Response) => {
-      try {
-        const formId = String(req.params.formId || '');
-        await updateFormEditAnswersDb(
-          formId,
-          req.user!.uid,
-          Boolean(req.body?.allowEditAnswers),
-        );
-        broadcastTopics(
-          `form:${formId}`,
-          `forms:mine:${req.user!.uid}`,
-          `dashboard:performance:${req.user!.uid}`,
-        );
-        res.json({ ok: true });
-      } catch (error) {
-        handleRouteError(res, error, 'Gagal memperbarui pengaturan edit jawaban formulir.');
-      }
-    },
-  );
-
-  router.patch(
     '/forms/:formId/submission-target-config',
     requireAuth,
     async (req: AuthRequest, res: Response) => {
@@ -2346,6 +2324,52 @@ export function createAppRoutes(): Router {
   );
 
   router.patch(
+    '/submissions/bulk-approval',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const result = await bulkUpdateSubmissionApprovalDb({
+          submissionIds: req.body?.submissionIds,
+          decision: req.body?.decision,
+          note: req.body?.note,
+          stageId: req.body?.stageId,
+          actorRole: 'owner',
+          actorUid: req.user!.uid,
+          actorName: req.user!.name,
+        });
+        const topicSet = new Set<string>();
+        for (const item of result.updated) {
+          topicSet.add(`submissions:form:${item.formId}`);
+          topicSet.add(`shared-form-submissions:${item.formId}`);
+          topicSet.add(`form:${item.formId}`);
+          topicSet.add(`forms:mine:${item.formOwnerId}`);
+          topicSet.add(`submissions:mine:${item.respondentUid}`);
+          topicSet.add(`dashboard:performance:${item.formOwnerId}`);
+          topicSet.add(`dashboard:performance:${item.respondentUid}`);
+          if (item.submissionTargetId) {
+            topicSet.add(`submission-targets:form:${item.formId}`);
+            topicSet.add(`shared-submission-targets:${item.formId}`);
+            topicSet.add(`submission-targets:mine:${item.respondentUid}`);
+            topicSet.add(`my-submission-target:${item.formId}:${item.respondentUid}`);
+          }
+          for (const listId of item.releasedListIds ?? []) {
+            topicSet.add(`take-item:${listId}:items`);
+          }
+        }
+        if (topicSet.size > 0) {
+          broadcastTopics(...topicSet);
+        }
+        res.json({
+          updated: result.updated.map((item) => item.submission),
+          failed: result.failed,
+        });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui status Approvement massal.');
+      }
+    },
+  );
+
+  router.patch(
     '/submissions/:submissionId/approval',
     requireAuth,
     async (req: AuthRequest, res: Response) => {
@@ -3098,6 +3122,52 @@ export function createAppRoutes(): Router {
         res.json({ submissions: items });
       } catch (error) {
         handleRouteError(res, error, 'Gagal memuat respons Live Sheet.');
+      }
+    },
+  );
+
+  router.patch(
+    '/shared-sheets/:shareToken/submissions/bulk-approval',
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const viewer = await resolveOptionalAuthUser(req);
+        const result = await bulkUpdateSharedSubmissionApprovalDb({
+          shareToken: String(req.params.shareToken || ''),
+          submissionIds: req.body?.submissionIds,
+          decision: req.body?.decision,
+          note: req.body?.note,
+          stageId: req.body?.stageId,
+          actorUid: viewer?.uid,
+          actorName: viewer?.name,
+        });
+        const topicSet = new Set<string>();
+        for (const item of result.updated) {
+          topicSet.add(`submissions:form:${item.formId}`);
+          topicSet.add(`shared-form-submissions:${item.formId}`);
+          topicSet.add(`form:${item.formId}`);
+          topicSet.add(`forms:mine:${item.formOwnerId}`);
+          topicSet.add(`submissions:mine:${item.respondentUid}`);
+          topicSet.add(`dashboard:performance:${item.formOwnerId}`);
+          topicSet.add(`dashboard:performance:${item.respondentUid}`);
+          if (item.submissionTargetId) {
+            topicSet.add(`submission-targets:form:${item.formId}`);
+            topicSet.add(`shared-submission-targets:${item.formId}`);
+            topicSet.add(`submission-targets:mine:${item.respondentUid}`);
+            topicSet.add(`my-submission-target:${item.formId}:${item.respondentUid}`);
+          }
+          for (const listId of item.releasedListIds ?? []) {
+            topicSet.add(`take-item:${listId}:items`);
+          }
+        }
+        if (topicSet.size > 0) {
+          broadcastTopics(...topicSet);
+        }
+        res.json({
+          updated: result.updated.map((item) => item.submission),
+          failed: result.failed,
+        });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal memperbarui status Approvement massal.');
       }
     },
   );

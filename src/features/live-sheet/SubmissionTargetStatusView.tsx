@@ -91,6 +91,17 @@ export function SubmissionTargetStatusView({
     };
   }, [formId, shareToken]);
 
+  useEffect(() => {
+    if (!historyTarget) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setHistoryTarget(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [historyTarget]);
+
   const counts = useMemo(() => {
     let inProgress = 0;
     let overdue = 0;
@@ -129,7 +140,7 @@ export function SubmissionTargetStatusView({
 
   if (loading) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl py-14 flex flex-col items-center justify-center gap-3">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl py-16 flex flex-col items-center justify-center gap-3">
         <Loader2 className="w-5 h-5 text-brand-600 animate-spin" />
         <p className="text-sm text-slate-600">Memuat status target responden...</p>
       </div>
@@ -138,16 +149,16 @@ export function SubmissionTargetStatusView({
 
   if (denied) {
     return (
-      <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl p-8 text-center text-sm text-slate-500">
         Anda tidak memiliki izin untuk melihat status target responden.
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 sm:space-y-6">
       {/* Compact Metrics */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-500">Pemantauan Target</p>
           <p className="text-base font-semibold text-slate-900 mt-0.5">
@@ -155,34 +166,34 @@ export function SubmissionTargetStatusView({
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:flex sm:items-center gap-4 sm:gap-6 text-xs">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-4 sm:gap-7 text-xs">
           <div>
             <p className="text-slate-500">Total Target</p>
-            <p className="text-base font-semibold font-mono tabular-nums text-slate-900">
+            <p className="text-lg font-bold font-mono tabular-nums text-slate-900 mt-0.5">
               {counts.total}
             </p>
           </div>
           <div>
             <p className="text-slate-500">In Progress</p>
-            <p className="text-base font-semibold font-mono tabular-nums text-brand-700">
+            <p className="text-lg font-bold font-mono tabular-nums text-brand-700 mt-0.5">
               {counts.inProgress}
             </p>
           </div>
           <div>
             <p className="text-slate-500">Overdue</p>
-            <p className="text-base font-semibold font-mono tabular-nums text-red-600">
+            <p className="text-lg font-bold font-mono tabular-nums text-red-600 mt-0.5">
               {counts.overdue}
             </p>
           </div>
           <div>
             <p className="text-slate-500">Completed</p>
-            <p className="text-base font-semibold font-mono tabular-nums text-emerald-700">
+            <p className="text-lg font-bold font-mono tabular-nums text-emerald-700 mt-0.5">
               {counts.completed}
             </p>
           </div>
           <div>
             <p className="text-slate-500">Completed Late</p>
-            <p className="text-base font-semibold font-mono tabular-nums text-amber-700">
+            <p className="text-lg font-bold font-mono tabular-nums text-amber-700 mt-0.5">
               {counts.completedLate}
             </p>
           </div>
@@ -190,17 +201,17 @@ export function SubmissionTargetStatusView({
       </div>
 
       {/* Table Card */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="fb-finance-surface border border-slate-200/80 rounded-2xl overflow-hidden">
+        <div className="p-4 sm:px-5 border-b border-slate-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama responden..."
               aria-label="Cari target responden"
-              className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600"
+              className="w-full pl-9 pr-3.5 py-2 text-sm text-slate-900 bg-slate-50/90 border border-slate-200/90 rounded-xl focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all"
             />
           </div>
 
@@ -208,7 +219,7 @@ export function SubmissionTargetStatusView({
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
             aria-label="Filter status target"
-            className="px-3 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 cursor-pointer"
+            className="px-3.5 py-2 text-sm text-slate-900 bg-slate-50/90 border border-slate-200/90 rounded-xl focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all cursor-pointer"
           >
             <option value="all">Semua Status ({counts.total})</option>
             <option value="in_progress">In Progress ({counts.inProgress})</option>
@@ -232,88 +243,96 @@ export function SubmissionTargetStatusView({
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
-                  <th className="py-3 px-4 whitespace-nowrap">Responden</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Progres</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Status</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Deadline</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Dibuat</th>
-                  <th className="py-3 px-4 whitespace-nowrap">Selesai</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap">Riwayat</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {filteredTargets.map((item) => {
-                  const statusMeta = SUBMISSION_TARGET_STATUS_META[item.status];
-                  return (
-                    <tr key={item.id} className="hover:bg-slate-50 transition-colors">
-                      <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
-                        {item.userName}
-                      </td>
-                      <td className="py-3 px-4 min-w-[190px]">
-                        <div className="flex items-center justify-between gap-3 text-xs font-mono tabular-nums">
-                          <span className="font-semibold text-slate-900">
-                            {item.completedQuantity}/{item.targetQuantity}
+                <thead>
+                  <tr className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-4 whitespace-nowrap">Responden</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Progres</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Status</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Deadline</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Dibuat</th>
+                    <th className="py-3 px-4 whitespace-nowrap">Selesai</th>
+                    <th className="py-3 px-4 text-right whitespace-nowrap">Riwayat</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {filteredTargets.map((item) => {
+                    const statusMeta = SUBMISSION_TARGET_STATUS_META[item.status];
+                    return (
+                      <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                          {item.userName}
+                        </td>
+                        <td className="py-3 px-4 min-w-[190px]">
+                          <div className="flex items-center justify-between gap-3 text-xs font-mono tabular-nums">
+                            <span className="font-semibold text-slate-900">
+                              {item.completedQuantity}/{item.targetQuantity}
+                            </span>
+                            <span className="text-slate-500">
+                              {item.remainingQuantity > 0
+                                ? `Sisa ${item.remainingQuantity} · ${item.progressPercent}%`
+                                : `${item.progressPercent}%`}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${getProgressBarClass(item.status)}`}
+                              style={{ width: `${item.progressPercent}%` }}
+                            />
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap text-xs">
+                          <span className={`font-medium ${statusMeta.textClass}`}>
+                            {statusMeta.label}
                           </span>
-                          <span className="text-slate-500">
-                            {item.remainingQuantity > 0
-                              ? `Sisa ${item.remainingQuantity} · ${item.progressPercent}%`
-                              : `${item.progressPercent}%`}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all duration-300 ${getProgressBarClass(item.status)}`}
-                            style={{ width: `${item.progressPercent}%` }}
-                          />
-                        </div>
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap text-xs">
-                        <span className={`font-medium ${statusMeta.textClass}`}>
-                          {statusMeta.label}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap font-mono tabular-nums">
-                        {item.deadlineAt ? formatIndonesianDateTime(item.deadlineAt) : '-'}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap font-mono tabular-nums">
-                        {formatIndonesianDateTime(item.createdAt)}
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap font-mono tabular-nums">
-                        {item.completedAt ? formatIndonesianDateTime(item.completedAt) : '-'}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setHistoryTarget(item)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700 cursor-pointer"
-                        >
-                          <History className="w-3.5 h-3.5" />
-                          Riwayat
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap font-mono tabular-nums">
+                          {item.deadlineAt ? formatIndonesianDateTime(item.deadlineAt) : '-'}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap font-mono tabular-nums">
+                          {formatIndonesianDateTime(item.createdAt)}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap font-mono tabular-nums">
+                          {item.completedAt ? formatIndonesianDateTime(item.completedAt) : '-'}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setHistoryTarget(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-brand-600 hover:text-brand-700 hover:bg-brand-50 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                            Riwayat
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
         )}
       </div>
 
       {/* History Modal */}
       {historyTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="target-history-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop"
+        >
           <div
             className="fixed inset-0"
             onClick={() => setHistoryTarget(null)}
             aria-hidden="true"
           />
-          <div className="relative z-10 bg-white rounded-2xl shadow-xl max-w-md w-full border border-slate-200 max-h-[80vh] flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div className="relative z-10 bg-white rounded-[20px] shadow-xl max-w-md w-full border border-slate-200/80 max-h-[80vh] flex flex-col overflow-hidden fb-modal-panel">
+            <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="text-base font-bold text-slate-900 truncate">
+                <h2
+                  id="target-history-modal-title"
+                  className="text-base font-bold text-slate-900 truncate"
+                >
                   Riwayat Target · {historyTarget.userName}
                 </h2>
                 <p className="text-xs text-slate-500 font-mono tabular-nums mt-0.5">
@@ -325,7 +344,7 @@ export function SubmissionTargetStatusView({
                 type="button"
                 onClick={() => setHistoryTarget(null)}
                 aria-label="Tutup riwayat target"
-                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg transition-colors cursor-pointer shrink-0"
+                className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>

@@ -378,6 +378,42 @@ export async function updateSubmissionApproval(
   return hydrated;
 }
 
+export interface BulkApprovalFailure {
+  submissionId: string;
+  message: string;
+}
+
+export async function bulkUpdateSubmissionApproval(input: {
+  submissionIds: string[];
+  decision: 'approved' | 'revision' | 'rejected';
+  note?: string;
+  stageId?: string;
+}): Promise<{ updated: SubmissionRecord[]; failed: BulkApprovalFailure[] }> {
+  const res = await apiFetch<{
+    updated: SubmissionRecord[];
+    failed: BulkApprovalFailure[];
+  }>('/api/submissions/bulk-approval', {
+    method: 'PATCH',
+    body: {
+      submissionIds: input.submissionIds,
+      decision: input.decision,
+      note: (input.note ?? '').trim().slice(0, 500),
+      ...(input.stageId ? { stageId: input.stageId } : {}),
+    },
+  });
+  const hydrated = (res.updated ?? []).map((item) => hydrateTimestamps(item));
+  if (hydrated.length > 0) {
+    const formTopics = Array.from(
+      new Set(hydrated.map((item) => `submissions:form:${item.formId}`)),
+    );
+    notifyTopic(...formTopics, 'submissions:form', 'submissions:mine', 'forms:mine');
+  }
+  return {
+    updated: hydrated,
+    failed: res.failed ?? [],
+  };
+}
+
 export function buildDynamicSheetColumns(
   currentQuestions: FormQuestion[],
   submissions: SubmissionRecord[],

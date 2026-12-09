@@ -43,7 +43,7 @@ function renderInlineParts(
           href={part.href}
           target="_blank"
           rel="noopener noreferrer"
-          className={`${sizeClass} text-brand-600 hover:text-brand-700 underline underline-offset-2 break-words`}
+          className={`${sizeClass} text-brand-600 hover:text-brand-700 underline underline-offset-2 break-words [overflow-wrap:anywhere]`}
         >
           {content}
         </a>
@@ -67,7 +67,7 @@ export function RichTextDisplay({
   if (blocks.length === 0) return null;
 
   return (
-    <div className={`space-y-2 text-slate-700 break-words ${className}`}>
+    <div className={`min-w-0 space-y-2 text-slate-700 break-words [overflow-wrap:anywhere] ${className}`}>
       {blocks.map((block, idx) => {
         if (block.kind === 'list') {
           const ListTag = block.ordered ? 'ol' : 'ul';
@@ -77,7 +77,7 @@ export function RichTextDisplay({
           return (
             <ListTag key={idx} className={`${listStyleClass} ${baseSizeClass}`}>
               {block.items.map((itemParts, itemIdx) => (
-                <li key={itemIdx}>
+                <li key={itemIdx} className="min-w-0">
                   <Fragment>{renderInlineParts(itemParts, baseSizeClass)}</Fragment>
                 </li>
               ))}

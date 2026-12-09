@@ -10,7 +10,6 @@ import {
   Clock,
   Copy,
   ExternalLink,
-  FileEdit,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -35,6 +34,7 @@ import { compressImageFileToDataUrl } from '@/src/utils/imageCompression';
 interface PageBreakEditorProps {
   question: FormQuestion;
   disabled: boolean;
+  isActive?: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
   takeItemLists?: TakeItemList[];
@@ -105,6 +105,7 @@ function generateLocalStageId(): string {
 export function PageBreakEditor({
   question,
   disabled,
+  isActive = false,
   canMoveUp,
   canMoveDown,
   takeItemLists = [],
@@ -130,7 +131,7 @@ export function PageBreakEditor({
   const stageBannerUrl = typeof settings.bannerUrl === 'string' ? settings.bannerUrl : '';
 
   const [activeModal, setActiveModal] = useState<
-    'item' | 'schedule' | 'approvement' | 'edit-answers' | null
+    'item' | 'schedule' | 'approvement' | null
   >(null);
   const [showBannerPlaceholder, setShowBannerPlaceholder] = useState<boolean>(
     Boolean(stageBannerUrl),
@@ -157,9 +158,6 @@ export function PageBreakEditor({
   const [gateConditionDraft, setGateConditionDraft] =
     useState<StageGateCondition>('approved');
   const [approvementError, setApprovementError] = useState<string | null>(null);
-
-  // Edit answers modal draft
-  const [allowEditAnswersDraft, setAllowEditAnswersDraft] = useState(false);
 
   useEffect(() => {
     if (stageBannerUrl) {
@@ -214,7 +212,6 @@ export function PageBreakEditor({
               : settings.nextButtonLabel,
           takeItemListId: settings.takeItemListId ?? null,
           takeItemListTitle: settings.takeItemListTitle ?? null,
-          allowEditAnswers: Boolean(settings.allowEditAnswers),
           bannerUrl: stageBannerUrl,
         },
         nextTitle,
@@ -309,18 +306,6 @@ export function PageBreakEditor({
     setActiveModal(null);
   };
 
-  const openEditAnswersModal = () => {
-    setAllowEditAnswersDraft(Boolean(settings.allowEditAnswers));
-    setActiveModal('edit-answers');
-  };
-
-  const handleSaveEditAnswers = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (disabled) return;
-    updateSettings({ allowEditAnswers: allowEditAnswersDraft });
-    setActiveModal(null);
-  };
-
   const handleCreateTakeItem = async () => {
     if (disabled || creatingTakeItem || !onCreateTakeItemList) return;
     setCreatingTakeItem(true);
@@ -350,7 +335,6 @@ export function PageBreakEditor({
     .filter(Boolean)
     .join(', ');
   const hasApprovementChip = approvementEnabled || gateCondition === 'none';
-  const hasEditAnswers = Boolean(settings.allowEditAnswers);
   const resolvedTakeItemTitle =
     takeItemLists.find((l) => l.id === settings.takeItemListId)?.title ||
     settings.takeItemListTitle ||
@@ -359,10 +343,12 @@ export function PageBreakEditor({
   return (
     <>
       <div
-        className={`fb-finance-surface rounded-3xl p-5 sm:p-6 transition-colors border ${
-          isStageMode
-            ? 'border-brand-300 dark:border-brand-700/70'
-            : 'border-slate-200/80 dark:border-slate-800'
+        className={`fb-finance-surface rounded-3xl p-5 sm:p-6 transition-all border ${
+          isActive
+            ? 'border-brand-500 dark:border-brand-400 ring-2 ring-brand-500/15 dark:ring-brand-400/20'
+            : isStageMode
+              ? 'border-brand-300 dark:border-brand-700/70'
+              : 'border-slate-200/80 dark:border-slate-800'
         }`}
       >
         <div className="flex items-start gap-2.5">
@@ -509,30 +495,6 @@ export function PageBreakEditor({
                           ? roleLabels || 'Review & Approval'
                           : 'Tanpa syarat'}
                       </span>
-                    )}
-                  </button>
-
-                  {/* Edit Jawaban */}
-                  <button
-                    type="button"
-                    onClick={openEditAnswersModal}
-                    aria-label="Edit Jawaban Halaman"
-                    title={
-                      hasEditAnswers ? 'Edit Jawaban: Diizinkan' : 'Edit Jawaban Halaman'
-                    }
-                    className={
-                      hasEditAnswers
-                        ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer'
-                        : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-xl transition-colors cursor-pointer'
-                    }
-                  >
-                    <FileEdit
-                      className={`w-4 h-4 shrink-0 ${
-                        hasEditAnswers ? 'text-brand-600' : ''
-                      }`}
-                    />
-                    {hasEditAnswers && (
-                      <span className="whitespace-nowrap">Edit Jawaban</span>
                     )}
                   </button>
 
@@ -1096,79 +1058,6 @@ export function PageBreakEditor({
           </form>
         </div>
       )}
-
-      {/* Modal: Edit Jawaban Tahap */}
-      {activeModal === 'edit-answers' && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
-          <div
-            className="fixed inset-0"
-            onClick={() => setActiveModal(null)}
-            aria-hidden="true"
-          />
-          <form
-            onSubmit={handleSaveEditAnswers}
-            className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-[0_16px_48px_rgba(20,35,65,0.16)] max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">
-                Pengaturan Edit Jawaban
-              </h2>
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                aria-label="Tutup pengaturan edit jawaban"
-                className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <label className="flex items-center justify-between gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl cursor-pointer">
-                <div>
-                  <span className="block text-sm font-medium text-slate-900">
-                    Izinkan Responden Mengedit Jawaban
-                  </span>
-                  <span className="block text-xs text-slate-500 mt-0.5">
-                    Responden dapat memperbarui jawaban halaman ini setelah dikirim.
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  disabled={disabled}
-                  checked={allowEditAnswersDraft}
-                  onChange={(e) => setAllowEditAnswersDraft(e.target.checked)}
-                  className="w-4 h-4 accent-brand-600 rounded cursor-pointer shrink-0"
-                />
-              </label>
-
-              {approvementEnabled && allowEditAnswersDraft && (
-                <p className="text-xs text-slate-500 px-1">
-                  Saat Review &amp; Approval aktif, perubahan jawaban hanya dibuka ketika status halaman Perlu Revisi.
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setActiveModal(null)}
-                className="min-h-10 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
-              >
-                Batal
-              </button>
-              {!disabled && (
-                <button
-                  type="submit"
-                  className="min-h-10 px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer"
-                >
-                  Simpan
-                </button>
-              )}
-            </div>
-          </form>
-        </div>
-      )}
     </>
   );
 }
@@ -1218,7 +1107,7 @@ export function PageStepNavigator({
     );
 
   return (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+    <div className="w-full min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
         <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
           {`Halaman ${currentPageIndex + 1} dari ${pages.length}`}
