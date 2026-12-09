@@ -1242,7 +1242,7 @@ export function MyFormsPage() {
         />
       </svg>
 
-      <div className="relative z-10 space-y-6">
+      <div className="max-w-5xl mx-auto relative z-10 space-y-6">
         {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2">
         <div>

@@ -756,6 +756,10 @@ html.theme-dark .fb-finance-canvas {
     linear-gradient(180deg, #0d162a 0%, #0b1120 42%, #0d1527 100%);
 }
 
+main > div > .fb-finance-canvas {
+  flex: 1 1 auto;
+}
+
 .fb-finance-surface {
   background-color: rgba(255, 255, 255, 0.96);
   box-shadow: 0 6px 28px rgba(20, 40, 80, 0.045);

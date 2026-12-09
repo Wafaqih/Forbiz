@@ -542,11 +542,13 @@ export function AppLayout({ children }: AppLayoutProps) {
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0">
+      <main className="flex-1 min-w-0 flex flex-col">
         <div
-          className={`mx-auto px-4 sm:px-6 lg:px-8 py-8 ${
-            isWideSheetRoute ? 'max-w-screen-2xl' : 'max-w-5xl'
-          }`}
+          className={
+            isWideSheetRoute
+              ? 'w-full max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8'
+              : 'w-full flex-1 flex flex-col px-4 sm:px-8 py-8'
+          }
         >
           {children}
         </div>
