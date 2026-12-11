@@ -3,18 +3,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArchiveRestore,
   ArrowLeft,
-  Calendar,
   Check,
-  ClipboardCheck,
   CopyPlus,
   ExternalLink,
   Eye,
-  Layers,
   Link2,
   Loader2,
   Lock,
   LockOpen,
-  Plus,
   QrCode,
   ScrollText,
   Send,
@@ -25,6 +21,12 @@ import {
   X,
   Image as ImageIcon,
 } from 'lucide-react';
+import {
+  ActivePageSettingsCard,
+  FormPageTabBar,
+  type ActivePageSettingsValue,
+  type BuilderPageTabItem,
+} from '@/src/components/PageBreakComponents';
 import { QrCodeModal } from '@/src/components/QrCodeModal';
 import { QuotaSettingsModal } from '@/src/components/QuotaSettingsModal';
 import { FormVaultSettingsModal } from '@/src/components/SensitiveVaultModals';
@@ -69,32 +71,32 @@ import {
   subscribeBatchGroup,
   subscribeForm,
   subscribeFormQuestions,
-  updateFormApprovement,
   updateFormMetadata,
   updateFormPerUserResponseLimit,
   updateFormResponseLimit,
-  updateFormSchedule,
   updateFormSubmissionTargetConfig,
-  updateFormTakeItemConfig,
 } from '@/src/services/formBuilderService';
 import {
   createTakeItemList,
   subscribeUserTakeItemLists,
 } from '@/src/services/takeItemService';
 import { subscribeMyTeamConnections } from '@/src/services/teamService';
-import type {
-  ApprovementRole,
-  BatchGroup,
-  FormQuestion,
-  FormSummary,
-  QuestionType,
-  TakeItemList,
+import {
+  isNonInputQuestionType,
+  type BatchGroup,
+  type FirstPageSettings,
+  type FormQuestion,
+  type FormSummary,
+  type PageBreakMode,
+  type PageBreakSettings,
+  type QuestionType,
+  type StageGateCondition,
+  type TakeItemList,
 } from '@/src/types/form';
 import type { TeamConnection } from '@/src/types/user';
 import type { CompatTimestamp } from '@/src/types/timestamp';
 import { ApiError } from '@/src/utils/apiClient';
-import { APPROVEMENT_ROLE_LABELS } from '@/src/utils/approvement';
-import { formatIndonesianDateTime } from '@/src/utils/date';
+import { groupItemsByPage } from '@/src/utils/sectionGrouping';
 import { buildShareUrl } from '@/src/utils/shareUrl';
 
 function toLocalDateTimeInput(ts?: CompatTimestamp | null): string {
@@ -104,20 +106,91 @@ function toLocalDateTimeInput(ts?: CompatTimestamp | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function formatScheduleChip(
-  openAt?: CompatTimestamp | null,
-  closeAt?: CompatTimestamp | null,
-): string {
-  if (openAt && closeAt) {
-    return `${formatIndonesianDateTime(openAt)} – ${formatIndonesianDateTime(closeAt)}`;
+function toIsoStringOrNull(ts?: CompatTimestamp | string | null): string | null {
+  if (!ts) return null;
+  if (typeof ts === 'string') {
+    const ms = Date.parse(ts);
+    return Number.isNaN(ms) ? null : new Date(ms).toISOString();
   }
-  if (openAt) {
-    return `Mulai ${formatIndonesianDateTime(openAt)}`;
+  if (typeof ts.toDate === 'function') {
+    const d = ts.toDate();
+    return Number.isNaN(d.getTime()) ? null : d.toISOString();
   }
-  if (closeAt) {
-    return `Hingga ${formatIndonesianDateTime(closeAt)}`;
+  return null;
+}
+
+function buildFirstPageSettingsFromForm(
+  formData?: FormSummary | null,
+  currentQuestions?: FormQuestion[],
+): FirstPageSettings {
+  const fps = formData?.firstPageSettings;
+  if (fps && typeof fps === 'object') {
+    return {
+      title: typeof fps.title === 'string' ? fps.title : 'Halaman 1',
+      description: typeof fps.description === 'string' ? fps.description : '',
+      mode: fps.mode === 'pagination' ? 'pagination' : 'stage',
+      allowSkipNextTime: Boolean(fps.allowSkipNextTime),
+      gateCondition: fps.gateCondition ?? 'approved',
+      approvementEnabled: Boolean(fps.approvementEnabled),
+      approvementRoles:
+        Array.isArray(fps.approvementRoles) && fps.approvementRoles.length > 0
+          ? fps.approvementRoles
+          : ['owner'],
+      openAt: fps.openAt ?? null,
+      closeAt: fps.closeAt ?? null,
+      nextButtonLabel:
+        typeof fps.nextButtonLabel === 'string' ? fps.nextButtonLabel : '',
+      takeItemListId: fps.takeItemListId ?? null,
+      takeItemListTitle: fps.takeItemListTitle ?? null,
+    };
   }
-  return '';
+
+  const firstBreak = (currentQuestions ?? []).find((q) => q.type === 'page_break');
+  const legacyMode: PageBreakMode = firstBreak
+    ? firstBreak.pageBreakSettings?.mode === 'stage'
+      ? 'stage'
+      : 'pagination'
+    : 'stage';
+
+  return {
+    title: 'Halaman 1',
+    description: '',
+    mode: legacyMode,
+    allowSkipNextTime: false,
+    gateCondition: 'approved',
+    approvementEnabled: Boolean(formData?.approvementEnabled),
+    approvementRoles:
+      formData?.approvementRoles && formData.approvementRoles.length > 0
+        ? formData.approvementRoles
+        : ['owner', 'partner', 'client'],
+    openAt: toIsoStringOrNull(formData?.submissionOpenAt),
+    closeAt: toIsoStringOrNull(formData?.submissionCloseAt),
+    nextButtonLabel: '',
+    takeItemListId: formData?.takeItemListId ?? null,
+    takeItemListTitle: formData?.takeItemListTitle ?? null,
+  };
+}
+
+function toActivePageSettingsValue(
+  fps: FirstPageSettings,
+): ActivePageSettingsValue {
+  return {
+    title: fps.title ?? 'Halaman 1',
+    description: fps.description ?? '',
+    mode: fps.mode === 'pagination' ? 'pagination' : 'stage',
+    allowSkipNextTime: Boolean(fps.allowSkipNextTime),
+    gateCondition: fps.gateCondition ?? 'approved',
+    approvementEnabled: Boolean(fps.approvementEnabled),
+    approvementRoles:
+      fps.approvementRoles && fps.approvementRoles.length > 0
+        ? fps.approvementRoles
+        : ['owner'],
+    openAt: fps.openAt ?? null,
+    closeAt: fps.closeAt ?? null,
+    nextButtonLabel: fps.nextButtonLabel ?? '',
+    takeItemListId: fps.takeItemListId ?? null,
+    takeItemListTitle: fps.takeItemListTitle ?? null,
+  };
 }
 
 export function FormBuilderPage() {
@@ -146,27 +219,20 @@ export function FormBuilderPage() {
     useState(false);
   const [perUserResponseLimitInput, setPerUserResponseLimitInput] =
     useState('5');
-  const [activeSettingModal, setActiveSettingModal] = useState<
-    | 'quota'
-    | 'item'
-    | 'schedule'
-    | 'approvement'
-    | 'target'
-    | 'vault'
-    | null
+  const [activePageIndex, setActivePageIndex] = useState(0);
+  const activePageIndexRef = useRef(activePageIndex);
+  activePageIndexRef.current = activePageIndex;
+  const [confirmDeletePageIndex, setConfirmDeletePageIndex] = useState<
+    number | null
   >(null);
-  const [scheduleOpenInput, setScheduleOpenInput] = useState('');
-  const [scheduleCloseInput, setScheduleCloseInput] = useState('');
-  const [scheduleError, setScheduleError] = useState<string | null>(null);
-  const [savingSchedule, setSavingSchedule] = useState(false);
-  const [approvementEnabledDraft, setApprovementEnabledDraft] = useState(false);
-  const [approvementRolesDraft, setApprovementRolesDraft] = useState<ApprovementRole[]>([
-    'owner',
-    'partner',
-    'client',
-  ]);
-  const [approvementError, setApprovementError] = useState<string | null>(null);
-  const [savingApprovement, setSavingApprovement] = useState(false);
+  const [firstPageSettings, setFirstPageSettings] =
+    useState<FirstPageSettings>(() => buildFirstPageSettingsFromForm(null));
+  const firstPageSettingsRef = useRef(firstPageSettings);
+  firstPageSettingsRef.current = firstPageSettings;
+
+  const [activeSettingModal, setActiveSettingModal] = useState<
+    'quota' | 'target' | 'vault' | null
+  >(null);
   const [targetEnabledDraft, setTargetEnabledDraft] = useState(false);
   const [targetDescriptionDraft, setTargetDescriptionDraft] = useState('');
   const [targetFixedDeadlineDraft, setTargetFixedDeadlineDraft] = useState('');
@@ -255,6 +321,12 @@ export function FormBuilderPage() {
         if (nextForm.bannerUrl) {
           setShowBannerPlaceholder(true);
         }
+        const hydratedFps = buildFirstPageSettingsFromForm(
+          nextForm,
+          questionsRef.current,
+        );
+        firstPageSettingsRef.current = hydratedFps;
+        setFirstPageSettings(hydratedFps);
       }
       if (nextForm && !isLocalLimitDirtyRef.current) {
         const hasLimit =
@@ -290,6 +362,18 @@ export function FormBuilderPage() {
         questionsRef.current = next;
         return next;
       });
+      if (
+        formRef.current &&
+        !formRef.current.firstPageSettings &&
+        !isLocalMetaDirtyRef.current
+      ) {
+        const hydratedFps = buildFirstPageSettingsFromForm(
+          formRef.current,
+          nextQuestions,
+        );
+        firstPageSettingsRef.current = hydratedFps;
+        setFirstPageSettings(hydratedFps);
+      }
       setQuestionsLoaded(true);
     });
 
@@ -308,6 +392,9 @@ export function FormBuilderPage() {
     activeQuestionIdRef.current = null;
     pendingFocusQuestionIdRef.current = null;
     pendingInsertOrderRef.current = null;
+    setActivePageIndex(0);
+    activePageIndexRef.current = 0;
+    setConfirmDeletePageIndex(null);
   }, [formId]);
 
   useEffect(() => {
@@ -369,39 +456,68 @@ export function FormBuilderPage() {
   const allowUnlimitedResponses =
     entitlement.limits.maxResponsesPerForm >= FORM_RESPONSE_LIMIT_MAX;
 
-  const scheduleMetaSave = useCallback(
-    () => {
+  const persistMetaNow = useCallback(
+    async (overrideFps?: FirstPageSettings) => {
       if (!formId || isClosed) return;
-      isLocalMetaDirtyRef.current = true;
-      setSaveState('saving');
-      setActionError(null);
-
       if (metaTimerRef.current) {
         window.clearTimeout(metaTimerRef.current);
+        metaTimerRef.current = null;
       }
-
-      metaTimerRef.current = window.setTimeout(async () => {
-        try {
-          await updateFormMetadata(formId, {
-            title: titleRef.current,
-            description: descriptionRef.current,
-            bannerUrl: bannerUrlRef.current,
-          });
-          isLocalMetaDirtyRef.current = false;
-          setSaveState('saved');
-        } catch (error) {
-          isLocalMetaDirtyRef.current = false;
-          setSaveState('idle');
-          setActionError(
-            error instanceof Error
-              ? error.message
-              : 'Gagal menyimpan perubahan formulir.',
-          );
-        }
-      }, 700);
+      isLocalMetaDirtyRef.current = false;
+      setSaveState('saving');
+      setActionError(null);
+      try {
+        await updateFormMetadata(formId, {
+          title: titleRef.current,
+          description: descriptionRef.current,
+          bannerUrl: bannerUrlRef.current,
+          firstPageSettings: overrideFps ?? firstPageSettingsRef.current,
+        });
+        setSaveState('saved');
+      } catch (error) {
+        setSaveState('idle');
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : 'Gagal menyimpan perubahan formulir.',
+        );
+        throw error;
+      }
     },
     [formId, isClosed],
   );
+
+  const scheduleMetaSave = useCallback(() => {
+    if (!formId || isClosed) return;
+    isLocalMetaDirtyRef.current = true;
+    setSaveState('saving');
+    setActionError(null);
+
+    if (metaTimerRef.current) {
+      window.clearTimeout(metaTimerRef.current);
+    }
+
+    metaTimerRef.current = window.setTimeout(async () => {
+      try {
+        await updateFormMetadata(formId, {
+          title: titleRef.current,
+          description: descriptionRef.current,
+          bannerUrl: bannerUrlRef.current,
+          firstPageSettings: firstPageSettingsRef.current,
+        });
+        isLocalMetaDirtyRef.current = false;
+        setSaveState('saved');
+      } catch (error) {
+        isLocalMetaDirtyRef.current = false;
+        setSaveState('idle');
+        setActionError(
+          error instanceof Error
+            ? error.message
+            : 'Gagal menyimpan perubahan formulir.',
+        );
+      }
+    }, 700);
+  }, [formId, isClosed]);
 
   const handleTitleChange = (value: string) => {
     titleRef.current = value;
@@ -530,17 +646,34 @@ export function FormBuilderPage() {
       try {
         const defaultUploadSize = Math.min(5, entitlement.limits.maxUploadSizeMB);
         const currentQuestions = questionsRef.current;
+        const currentPages = groupItemsByPage(currentQuestions, 'builder');
+        const safePageIdx = Math.min(
+          activePageIndexRef.current,
+          Math.max(0, currentPages.length - 1),
+        );
+        const currentActivePage = currentPages[safePageIdx] ?? currentPages[0];
         const currentActiveId = activeQuestionIdRef.current;
-        const activeIndex = currentActiveId
-          ? currentQuestions.findIndex((q) => q.id === currentActiveId)
+        const activeIndexOnPage = currentActiveId
+          ? currentActivePage.items.findIndex((q) => q.id === currentActiveId)
           : -1;
-        const insertOrder =
-          activeIndex !== -1
-            ? activeIndex + 1
-            : pendingFocusQuestionIdRef.current === currentActiveId &&
-                pendingInsertOrderRef.current !== null
-              ? pendingInsertOrderRef.current + 1
-              : currentQuestions.length;
+
+        let insertOrder: number;
+        if (activeIndexOnPage !== -1) {
+          const globalActiveIdx = currentQuestions.findIndex(
+            (q) => q.id === currentActiveId,
+          );
+          insertOrder =
+            globalActiveIdx !== -1 ? globalActiveIdx + 1 : currentQuestions.length;
+        } else if (safePageIdx < currentPages.length - 1) {
+          const nextBreakId = currentPages[safePageIdx + 1]?.breakItem?.id;
+          const nextBreakIdx = nextBreakId
+            ? currentQuestions.findIndex((q) => q.id === nextBreakId)
+            : -1;
+          insertOrder =
+            nextBreakIdx !== -1 ? nextBreakIdx : currentQuestions.length;
+        } else {
+          insertOrder = currentQuestions.length;
+        }
 
         const newQuestionId = await addFormQuestion(
           formId,
@@ -733,72 +866,325 @@ export function FormBuilderPage() {
     }
   };
 
-  const handleUpdateTakeItem = async (next: {
-    listId: string | null;
-    listTitle: string | null;
-  }) => {
+  const handleMoveQuestionToPage = async (
+    questionId: string,
+    targetPageIndex: number,
+  ) => {
     if (!formId || isClosed) return;
+    const previousQuestions = questionsRef.current;
+    const movingQuestion = previousQuestions.find((q) => q.id === questionId);
+    if (!movingQuestion) return;
+
+    const withoutMoved = previousQuestions.filter((q) => q.id !== questionId);
+    const updatedPages = groupItemsByPage(withoutMoved, 'builder');
+    const safeTargetIdx = Math.max(
+      0,
+      Math.min(targetPageIndex, updatedPages.length - 1),
+    );
+
+    let insertAt = withoutMoved.length;
+    if (safeTargetIdx < updatedPages.length - 1) {
+      const nextBreakId = updatedPages[safeTargetIdx + 1]?.breakItem?.id;
+      const nextBreakIdx = nextBreakId
+        ? withoutMoved.findIndex((q) => q.id === nextBreakId)
+        : -1;
+      if (nextBreakIdx !== -1) {
+        insertAt = nextBreakIdx;
+      }
+    }
+
+    const reordered = [...withoutMoved];
+    reordered.splice(insertAt, 0, movingQuestion);
+    const withOrder = reordered.map((q, idx) => ({ ...q, order: idx }));
+
+    questionsRef.current = withOrder;
+    setQuestions(withOrder);
+    activePageIndexRef.current = safeTargetIdx;
+    setActivePageIndex(safeTargetIdx);
+    activeQuestionIdRef.current = questionId;
+    setActiveQuestionId(questionId);
+
     setSaveState('saving');
     setActionError(null);
     try {
-      await updateFormTakeItemConfig(formId, {
-        takeItemListId: next.listId,
-        takeItemListTitle: next.listTitle,
-      });
+      await reorderFormQuestions(
+        formId,
+        withOrder.map((q) => q.id),
+      );
       setSaveState('saved');
     } catch (error) {
+      questionsRef.current = previousQuestions;
+      setQuestions(previousQuestions);
       setSaveState('idle');
       setActionError(
         error instanceof Error
           ? error.message
-          : 'Gagal memperbarui daftar item formulir.',
+          : 'Gagal memindahkan komponen ke halaman tujuan.',
       );
     }
   };
 
-  const handleCreateAndLinkTakeItem = async () => {
-    if (!formId || !profile || isClosed) return;
-    const maxLists = entitlement.limits.maxTakeItemLists;
-    if (maxLists !== null && takeItemLists.length >= maxLists) {
-      const nextTier = getNextUpgradeTier(entitlement.effectiveTier);
-      setActiveSettingModal(null);
-      setUpgradeInitialTier(nextTier);
+  const handleFirstPageSettingsChange = (nextVal: ActivePageSettingsValue) => {
+    if (!formId || isClosed) return;
+    const prevFps = firstPageSettingsRef.current;
+    const nextFps: FirstPageSettings = {
+      title: nextVal.title,
+      description: nextVal.description,
+      mode: nextVal.mode,
+      allowSkipNextTime: Boolean(nextVal.allowSkipNextTime),
+      gateCondition: nextVal.gateCondition,
+      approvementEnabled: Boolean(nextVal.approvementEnabled),
+      approvementRoles:
+        nextVal.approvementRoles && nextVal.approvementRoles.length > 0
+          ? nextVal.approvementRoles
+          : ['owner'],
+      openAt: nextVal.openAt ?? null,
+      closeAt: nextVal.closeAt ?? null,
+      nextButtonLabel: nextVal.nextButtonLabel,
+      takeItemListId: nextVal.takeItemListId ?? null,
+      takeItemListTitle: nextVal.takeItemListTitle ?? null,
+    };
+
+    const structuralChanged =
+      prevFps.mode !== nextFps.mode ||
+      Boolean(prevFps.allowSkipNextTime) !== Boolean(nextFps.allowSkipNextTime) ||
+      Boolean(prevFps.approvementEnabled) !==
+        Boolean(nextFps.approvementEnabled) ||
+      JSON.stringify(prevFps.approvementRoles ?? []) !==
+        JSON.stringify(nextFps.approvementRoles ?? []) ||
+      (prevFps.openAt ?? null) !== (nextFps.openAt ?? null) ||
+      (prevFps.closeAt ?? null) !== (nextFps.closeAt ?? null) ||
+      (prevFps.takeItemListId ?? null) !== (nextFps.takeItemListId ?? null);
+
+    firstPageSettingsRef.current = nextFps;
+    setFirstPageSettings(nextFps);
+
+    if (structuralChanged) {
+      void persistMetaNow(nextFps).catch(() => {
+        firstPageSettingsRef.current = prevFps;
+        setFirstPageSettings(prevFps);
+      });
+    } else {
+      scheduleMetaSave();
+    }
+  };
+
+  const handleActivePageSettingsChange = (nextVal: ActivePageSettingsValue) => {
+    if (!formId || isClosed) return;
+    const pagesNow = groupItemsByPage(questionsRef.current, 'builder');
+    const safeIdx = Math.min(
+      activePageIndexRef.current,
+      Math.max(0, pagesNow.length - 1),
+    );
+    if (safeIdx === 0) {
+      handleFirstPageSettingsChange(nextVal);
+      return;
+    }
+
+    const activeBreak = pagesNow[safeIdx]?.breakItem;
+    if (!activeBreak) return;
+
+    const existingSettings: PageBreakSettings =
+      activeBreak.pageBreakSettings ?? { mode: 'pagination' };
+    const updatedBreak: FormQuestion = {
+      ...activeBreak,
+      required: false,
+      title: nextVal.title,
+      description: nextVal.description,
+      pageBreakSettings: {
+        ...existingSettings,
+        mode: nextVal.mode,
+        stageId:
+          existingSettings.stageId ||
+          (nextVal.mode === 'stage' ? `stg_${activeBreak.id}` : undefined),
+        allowSkipNextTime: Boolean(nextVal.allowSkipNextTime),
+        gateCondition: nextVal.gateCondition,
+        approvementEnabled: Boolean(nextVal.approvementEnabled),
+        approvementRoles:
+          nextVal.approvementRoles && nextVal.approvementRoles.length > 0
+            ? nextVal.approvementRoles
+            : ['owner'],
+        openAt: nextVal.openAt ?? null,
+        closeAt: nextVal.closeAt ?? null,
+        nextButtonLabel: nextVal.nextButtonLabel,
+        takeItemListId: nextVal.takeItemListId ?? null,
+        takeItemListTitle: nextVal.takeItemListTitle ?? null,
+      },
+    };
+    handleQuestionChange(updatedBreak);
+  };
+
+  const handleAddPage = async () => {
+    if (!formId || isClosed || addQuestionLockRef.current) return;
+
+    if (
+      formRef.current?.status === 'Published' &&
+      !isComponentUnlockedByLimits('page_break', entitlement.limits)
+    ) {
+      setUpgradeInitialTier('pic');
       setUpgradeInitialTab('payg');
-      setUpgradeInitialPaygItem('extra_take_items_3');
+      setUpgradeInitialPaygItem(
+        PREMIUM_COMPONENT_TO_KETENGAN_ID.page_break ?? 'feature_multipage_30d',
+      );
       setUpgradeReason(
-        `Paket Anda mendukung maksimal ${maxLists} daftar item. Tambah +3 Daftar Item lewat Ketengan atau aktifkan ${PLAN_DEFINITIONS[nextTier].name}.`,
+        `Formulir berstatus Published. Untuk menambahkan halaman baru, aktifkan paket berbayar atau beli Ketengan ${PREMIUM_COMPONENT_LABELS.page_break}.`,
       );
       setUpgradeModalOpen(true);
       return;
     }
 
+    const currentBreaks = questionsRef.current.filter(
+      (q) => q.type === 'page_break',
+    ).length;
+
+    if (
+      entitlement.limits.maxPageBreaksPerForm !== null &&
+      entitlement.limits.maxPageBreaksPerForm > 0 &&
+      currentBreaks >= entitlement.limits.maxPageBreaksPerForm
+    ) {
+      const nextTier = getNextUpgradeTier(entitlement.effectiveTier);
+      setUpgradeInitialTier(nextTier);
+      setUpgradeInitialTab('payg');
+      setUpgradeInitialPaygItem('feature_multipage_30d');
+      setUpgradeReason(
+        `Batas ${entitlement.limits.maxPageBreaksPerForm} Halaman Baru per formulir telah tercapai. Upgrade paket atau aktifkan Ketengan Halaman Baru.`,
+      );
+      setUpgradeModalOpen(true);
+      return;
+    }
+
+    addQuestionLockRef.current = true;
     setActionBusy(true);
     setSaveState('saving');
     setActionError(null);
     try {
-      const currentTitle = titleRef.current.trim();
-      const defaultTitle = currentTitle
-        ? `${currentTitle.slice(0, 170)} - Item`
-        : 'Daftar Item';
-      const newListId = await createTakeItemList(
-        profile.uid,
-        profile.name,
-        defaultTitle,
+      const currentQuestions = questionsRef.current;
+      const insertOrder = currentQuestions.length;
+      const nextPageNumber = currentBreaks + 2;
+
+      // When expanding a 1-page form without Page 1 Item/Schedule/Approval,
+      // switch Page 1 to Halaman Biasa so Page 2 naturally becomes the Submit page.
+      if (currentBreaks === 0) {
+        const curFps = firstPageSettingsRef.current;
+        const hasPage1SubmitFeatures = Boolean(
+          curFps.takeItemListId ||
+            curFps.openAt ||
+            curFps.closeAt ||
+            curFps.approvementEnabled,
+        );
+        if (!hasPage1SubmitFeatures) {
+          const nextFps: FirstPageSettings = {
+            ...curFps,
+            mode: 'pagination',
+            nextButtonLabel:
+              curFps.nextButtonLabel?.trim() &&
+              curFps.nextButtonLabel.trim() !== 'Kirim Formulir'
+                ? curFps.nextButtonLabel
+                : 'Berikutnya',
+          };
+          firstPageSettingsRef.current = nextFps;
+          setFirstPageSettings(nextFps);
+          await persistMetaNow(nextFps);
+        } else if (!formRef.current?.firstPageSettings) {
+          await persistMetaNow(curFps);
+        }
+      }
+
+      const defaultUploadSize = Math.min(5, entitlement.limits.maxUploadSizeMB);
+      const newBreakId = await addFormQuestion(
+        formId,
+        'page_break',
+        insertOrder,
+        defaultUploadSize,
       );
-      await updateFormTakeItemConfig(formId, {
-        takeItemListId: newListId,
-        takeItemListTitle: defaultTitle,
+
+      const initialBreakTitle = `Halaman ${nextPageNumber}`;
+      const newBreakQuestion: FormQuestion = {
+        id: newBreakId,
+        type: 'page_break',
+        title: initialBreakTitle,
+        description: '',
+        required: false,
+        order: insertOrder,
+        pageBreakSettings: {
+          mode: 'pagination',
+          nextButtonLabel: 'Berikutnya',
+        },
+      };
+
+      setQuestions((prev) => {
+        const next = prev.some((q) => q.id === newBreakId)
+          ? prev.map((q) => (q.id === newBreakId ? newBreakQuestion : q))
+          : [...prev, newBreakQuestion];
+        questionsRef.current = next;
+        return next;
       });
+      await saveFormQuestion(formId, newBreakQuestion);
+
+      activeQuestionIdRef.current = null;
+      setActiveQuestionId(null);
+      activePageIndexRef.current = currentBreaks + 1;
+      setActivePageIndex(currentBreaks + 1);
       setSaveState('saved');
     } catch (error) {
       setSaveState('idle');
+      if (
+        error instanceof ApiError &&
+        (error.code === 'QUOTA_EXCEEDED' || error.status === 403)
+      ) {
+        setUpgradeInitialTier(getNextUpgradeTier(entitlement.effectiveTier));
+        setUpgradeInitialTab('payg');
+        setUpgradeInitialPaygItem(
+          PREMIUM_COMPONENT_TO_KETENGAN_ID.page_break ?? 'feature_multipage_30d',
+        );
+        setUpgradeReason(error.message);
+        setUpgradeModalOpen(true);
+        return;
+      }
       setActionError(
         error instanceof Error
           ? error.message
-          : 'Gagal membuat dan menautkan daftar item.',
+          : 'Gagal menambahkan halaman baru.',
       );
     } finally {
+      addQuestionLockRef.current = false;
       setActionBusy(false);
+    }
+  };
+
+  const executeDeletePageAt = async (pageIndexToDelete: number) => {
+    if (!formId || isClosed || pageIndexToDelete <= 0) return;
+    const pagesNow = groupItemsByPage(questionsRef.current, 'builder');
+    const targetSlice = pagesNow[pageIndexToDelete];
+    if (!targetSlice?.breakItem) return;
+
+    const targetBreakId = targetSlice.breakItem.id;
+    const remainingBreakCount = pagesNow.length - 2;
+    const nextTabIdx = Math.max(0, pageIndexToDelete - 1);
+
+    setConfirmDeletePageIndex(null);
+    activePageIndexRef.current = nextTabIdx;
+    setActivePageIndex(nextTabIdx);
+    activeQuestionIdRef.current = null;
+    setActiveQuestionId(null);
+
+    await handleDeleteQuestion(targetBreakId);
+
+    // If reverting back to a 1-page form, ensure Page 1 returns to Stage (Submit) mode
+    if (remainingBreakCount <= 0) {
+      const curFps = firstPageSettingsRef.current;
+      if (curFps.mode !== 'stage') {
+        const nextFps: FirstPageSettings = {
+          ...curFps,
+          mode: 'stage',
+          allowSkipNextTime: false,
+          nextButtonLabel:
+            curFps.nextButtonLabel === 'Berikutnya' ? '' : curFps.nextButtonLabel,
+        };
+        firstPageSettingsRef.current = nextFps;
+        setFirstPageSettings(nextFps);
+        await persistMetaNow(nextFps);
+      }
     }
   };
 
@@ -1117,6 +1503,7 @@ export function FormBuilderPage() {
           title: titleRef.current,
           description: descriptionRef.current,
           bannerUrl: bannerUrlRef.current,
+          firstPageSettings: firstPageSettingsRef.current,
         }).then(() => {
           isLocalMetaDirtyRef.current = false;
         }),
@@ -1435,62 +1822,7 @@ export function FormBuilderPage() {
     }
   };
 
-  const handleOpenScheduleModal = () => {
-    setScheduleOpenInput(toLocalDateTimeInput(form?.submissionOpenAt));
-    setScheduleCloseInput(toLocalDateTimeInput(form?.submissionCloseAt));
-    setScheduleError(null);
-    setActiveSettingModal('schedule');
-  };
 
-  const handleOpenApprovementModal = () => {
-    const enabled = Boolean(form?.approvementEnabled);
-    const roles =
-      form?.approvementRoles && form.approvementRoles.length > 0
-        ? form.approvementRoles
-        : (['owner', 'partner', 'client'] as ApprovementRole[]);
-    setApprovementEnabledDraft(enabled);
-    setApprovementRolesDraft(roles);
-    setApprovementError(null);
-    setActiveSettingModal('approvement');
-  };
-
-  const handleToggleApprovementRole = (role: ApprovementRole) => {
-    setApprovementError(null);
-    setApprovementRolesDraft((prev) =>
-      prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role],
-    );
-  };
-
-  const handleSaveApprovement = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formId || isClosed || savingApprovement) return;
-    if (approvementEnabledDraft && approvementRolesDraft.length === 0) {
-      setApprovementError('Pilih minimal satu peran yang berhak melakukan Review & Approval.');
-      return;
-    }
-
-    setSavingApprovement(true);
-    setApprovementError(null);
-    setSaveState('saving');
-    setActionError(null);
-    try {
-      await updateFormApprovement(formId, {
-        approvementEnabled: approvementEnabledDraft,
-        approvementRoles: approvementRolesDraft,
-      });
-      setSaveState('saved');
-      setActiveSettingModal(null);
-    } catch (error) {
-      setSaveState('idle');
-      setApprovementError(
-        error instanceof Error
-          ? error.message
-          : 'Gagal menyimpan pengaturan Review & Approval.',
-      );
-    } finally {
-      setSavingApprovement(false);
-    }
-  };
 
   const handleOpenTargetModal = () => {
     const enabled = Boolean(form?.submissionTargetEnabled);
@@ -1545,64 +1877,6 @@ export function FormBuilderPage() {
       );
     } finally {
       setSavingTargetConfig(false);
-    }
-  };
-
-  const handleSaveSchedule = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formId || isClosed || savingSchedule) return;
-
-    const openIso = scheduleOpenInput ? new Date(scheduleOpenInput).toISOString() : null;
-    const closeIso = scheduleCloseInput ? new Date(scheduleCloseInput).toISOString() : null;
-
-    if (openIso && closeIso && new Date(closeIso).getTime() <= new Date(openIso).getTime()) {
-      setScheduleError('Waktu selesai harus lebih lambat dari waktu mulai.');
-      return;
-    }
-
-    setSavingSchedule(true);
-    setScheduleError(null);
-    setSaveState('saving');
-    setActionError(null);
-    try {
-      await updateFormSchedule(formId, {
-        submissionOpenAt: openIso,
-        submissionCloseAt: closeIso,
-      });
-      setSaveState('saved');
-      setActiveSettingModal(null);
-    } catch (error) {
-      setSaveState('idle');
-      setScheduleError(
-        error instanceof Error ? error.message : 'Gagal menyimpan jadwal pengisian.',
-      );
-    } finally {
-      setSavingSchedule(false);
-    }
-  };
-
-  const handleClearSchedule = async () => {
-    if (!formId || isClosed || savingSchedule) return;
-    setSavingSchedule(true);
-    setScheduleError(null);
-    setSaveState('saving');
-    setActionError(null);
-    try {
-      await updateFormSchedule(formId, {
-        submissionOpenAt: null,
-        submissionCloseAt: null,
-      });
-      setScheduleOpenInput('');
-      setScheduleCloseInput('');
-      setSaveState('saved');
-      setActiveSettingModal(null);
-    } catch (error) {
-      setSaveState('idle');
-      setScheduleError(
-        error instanceof Error ? error.message : 'Gagal menghapus jadwal pengisian.',
-      );
-    } finally {
-      setSavingSchedule(false);
     }
   };
 
@@ -1907,7 +2181,7 @@ export function FormBuilderPage() {
         </div>
       )}
 
-      {/* Form Title & Description */}
+      {/* Global Form Settings, Banner, Title & Description */}
       <section className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center gap-2 pb-3 border-b border-slate-100">
           {(() => {
@@ -1925,13 +2199,6 @@ export function FormBuilderPage() {
                 ? `Maks. ${form.perUserResponseLimit}x per responden`
                 : null,
             ].filter(Boolean);
-            const hasItem = Boolean(form.takeItemListId);
-            const hasSchedule = Boolean(
-              form.submissionOpenAt || form.submissionCloseAt,
-            );
-            const scheduleChip = hasSchedule
-              ? formatScheduleChip(form.submissionOpenAt, form.submissionCloseAt)
-              : '';
 
             return (
               <>
@@ -1965,90 +2232,6 @@ export function FormBuilderPage() {
                     </span>
                   )}
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveSettingModal('item')}
-                  aria-label="Item"
-                  title={
-                    hasItem
-                      ? `Item: ${form.takeItemListTitle || 'Item aktif'}`
-                      : 'Item'
-                  }
-                  className={
-                    hasItem
-                      ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer max-w-[200px]'
-                      : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-xl transition-colors cursor-pointer'
-                  }
-                >
-                  <Layers
-                    className={`w-4 h-4 shrink-0 ${
-                      hasItem ? 'text-brand-600' : ''
-                    }`}
-                  />
-                  {hasItem && (
-                    <span className="truncate">
-                      {form.takeItemListTitle || 'Item aktif'}
-                    </span>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleOpenScheduleModal}
-                  aria-label="Jadwal pengisian"
-                  title={hasSchedule ? `Jadwal: ${scheduleChip}` : 'Jadwal pengisian'}
-                  className={
-                    hasSchedule
-                      ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer max-w-[280px]'
-                      : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-xl transition-colors cursor-pointer'
-                  }
-                >
-                  <Calendar
-                    className={`w-4 h-4 shrink-0 ${
-                      hasSchedule ? 'text-brand-600' : ''
-                    }`}
-                  />
-                  {hasSchedule && (
-                    <span className="truncate font-mono tabular-nums">
-                      {scheduleChip}
-                    </span>
-                  )}
-                </button>
-
-                {(() => {
-                  const hasApprovement = Boolean(form.approvementEnabled);
-                  const roleLabels = (form.approvementRoles ?? [])
-                    .map((r) => APPROVEMENT_ROLE_LABELS[r])
-                    .filter(Boolean)
-                    .join(', ');
-                  return (
-                    <button
-                      type="button"
-                      onClick={handleOpenApprovementModal}
-                      aria-label="Review & Approval"
-                      title={
-                        hasApprovement
-                          ? `Review & Approval: ${roleLabels || 'Aktif'}`
-                          : 'Review & Approval'
-                      }
-                      className={
-                        hasApprovement
-                          ? 'inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer max-w-[240px]'
-                          : 'inline-flex items-center justify-center p-2 text-slate-500 bg-slate-50 hover:bg-slate-100 hover:text-slate-700 border border-slate-200 rounded-xl transition-colors cursor-pointer'
-                      }
-                    >
-                      <ClipboardCheck
-                        className={`w-4 h-4 shrink-0 ${
-                          hasApprovement ? 'text-brand-600' : ''
-                        }`}
-                      />
-                      {hasApprovement && (
-                        <span className="truncate">{roleLabels || 'Review & Approval'}</span>
-                      )}
-                    </button>
-                  );
-                })()}
 
                 {(() => {
                   const hasTarget = Boolean(form.submissionTargetEnabled);
@@ -2309,163 +2492,319 @@ export function FormBuilderPage() {
         </div>
       </section>
 
-      {/* Questions List */}
-      <section className="space-y-4">
-        {!isArchived &&
-          form.status !== 'Published' &&
-          (() => {
-            const lockedInForm = Array.from(
-              new Set(
-                questions
-                  .map((q) => q.type)
-                  .filter(
-                    (t): t is PremiumComponentType =>
-                      isPremiumComponentType(t) &&
-                      !isComponentUnlockedByLimits(t, entitlement.limits),
-                  ),
-              ),
-            );
-            if (lockedInForm.length === 0) return null;
-            return (
-              <div className="px-4 py-3 rounded-2xl bg-amber-50/90 border border-amber-200 text-xs sm:text-sm text-amber-900 leading-relaxed">
-                Mode pratinjau fitur premium:{' '}
-                <strong className="font-semibold">
-                  {lockedInForm.map((t) => PREMIUM_COMPONENT_LABELS[t]).join(', ')}
-                </strong>{' '}
-                dapat dicoba dan dilihat di Preview. Untuk menerbitkan formulir, aktifkan Paket atau Ketengan saat klik Publikasikan.
-              </div>
-            );
-          })()}
-        {questions.some((q) => q.type === 'page_break') && (() => {
-          const breakQuestions = questions.filter((q) => q.type === 'page_break');
-          const stageCount = breakQuestions.filter(
-            (q) => q.pageBreakSettings?.mode === 'stage',
-          ).length;
-          const totalPages = breakQuestions.length + 1;
-          return (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
-              <span>
-                <strong className="font-semibold text-slate-700">
-                  Halaman 1 (Awal Formulir)
-                </strong>
-                {' · '}
-                <span>Komponen sebelum Halaman Baru pertama</span>
-              </span>
-              <span className="font-mono tabular-nums text-slate-500">
-                {totalPages} halaman{stageCount > 0 ? ` · ${stageCount + 1} halaman submit` : ''}
-              </span>
-            </div>
-          );
-        })()}
-        {questions.length === 0 ? (
-          <div className="fb-finance-surface border border-dashed border-slate-300 rounded-3xl p-8 text-center">
-            <p className="text-sm font-semibold text-slate-900">
-              Belum ada komponen pertanyaan
-            </p>
-            <p className="mt-1 text-sm text-slate-500">
-              Pilih kategori komponen di toolbar bawah untuk mulai menyusun formulir.
-            </p>
-          </div>
-        ) : (
-          questions.map((question, index) => (
-            <div
-              key={question.id}
-              ref={(node) => {
-                if (node) {
-                  questionCardRefs.current[question.id] = node;
-                } else {
-                  delete questionCardRefs.current[question.id];
-                }
-              }}
-              onPointerDownCapture={() => {
-                if (!isClosed && activeQuestionIdRef.current !== question.id) {
-                  activeQuestionIdRef.current = question.id;
-                  setActiveQuestionId(question.id);
-                }
-              }}
-              onFocusCapture={() => {
-                if (!isClosed && activeQuestionIdRef.current !== question.id) {
-                  activeQuestionIdRef.current = question.id;
-                  setActiveQuestionId(question.id);
-                }
-              }}
-              className="scroll-mt-6 scroll-mb-24"
-            >
-              <QuestionEditorCard
-                question={question}
-                formId={form.id}
-                disabled={isClosed}
-                isActive={!isClosed && activeQuestionId === question.id}
-                ownerTeam={
-                  profile ? { uid: profile.uid, name: profile.name } : undefined
-                }
-                partnerTeams={partnerTeams}
-                maxUploadSizeMB={entitlement.limits.maxUploadSizeMB}
-                hasVaultPassword={Boolean(form.hasSensitiveVaultPassword)}
-                allowSensitiveVault={entitlement.limits.allowSensitiveVault}
-                onRequireVaultUpgrade={() => {
-                  setUpgradeInitialTier('creator');
-                  setUpgradeInitialTab('payg');
-                  setUpgradeInitialPaygItem('feature_vault_30d');
-                  setUpgradeReason(
-                    'Fitur Brankas Sensitif tersedia mulai paket Pro atau Ketengan Brankas Sensitif (30 hari).',
-                  );
-                  setUpgradeModalOpen(true);
-                }}
-                onOpenVaultSettings={() => setActiveSettingModal('vault')}
-                takeItemLists={takeItemLists}
-                onCreateTakeItemList={handleCreateStageTakeItem}
-                canMoveUp={index > 0}
-                canMoveDown={index < questions.length - 1}
-                onChange={handleQuestionChange}
-                onDuplicate={() => void handleDuplicateQuestion(question, index)}
-                onDelete={() => void handleDeleteQuestion(question.id)}
-                onMoveUp={() => void handleMoveQuestion(index, 'up')}
-                onMoveDown={() => void handleMoveQuestion(index, 'down')}
-              />
-            </div>
-          ))
-        )}
-      </section>
-      </div>
+      {/* Page Tabs, Active Page Settings, & Active Page Questions */}
+      {(() => {
+        const pages = groupItemsByPage(questions, 'builder');
+        const safeActivePageIndex = Math.min(
+          activePageIndex,
+          Math.max(0, pages.length - 1),
+        );
+        const activePage = pages[safeActivePageIndex] ?? pages[0];
+        const breakCount = Math.max(0, pages.length - 1);
 
-      {/* Sticky Bottom Component Category Toolbar + Floating Picker */}
-      {!isClosed && (() => {
-        const activeIndex = activeQuestionId
-          ? questions.findIndex((q) => q.id === activeQuestionId)
+        const isPageBreakUnlocked = isComponentUnlockedByLimits(
+          'page_break',
+          entitlement.limits,
+        );
+        const pageBreakLimitReached =
+          entitlement.limits.maxPageBreaksPerForm !== null &&
+          entitlement.limits.maxPageBreaksPerForm > 0 &&
+          breakCount >= entitlement.limits.maxPageBreaksPerForm;
+        const addPageLocked =
+          (form.status === 'Published' && !isPageBreakUnlocked) ||
+          pageBreakLimitReached;
+
+        const getEffectiveModeForPage = (idx: number): PageBreakMode => {
+          if (pages.length <= 1 || idx === pages.length - 1) return 'stage';
+          if (idx === 0) return firstPageSettings.mode === 'pagination' ? 'pagination' : 'stage';
+          return pages[idx]?.breakItem?.pageBreakSettings?.mode === 'stage'
+            ? 'stage'
+            : 'pagination';
+        };
+
+        const builderPageTabs: BuilderPageTabItem[] = pages.map((page, idx) => ({
+          pageIndex: idx,
+          title:
+            idx === 0
+              ? firstPageSettings.title?.trim() || 'Halaman 1'
+              : page.breakItem?.title?.trim() || `Halaman ${idx + 1}`,
+          effectiveMode: getEffectiveModeForPage(idx),
+          questionCount: page.items.length,
+        }));
+
+        const totalSubmitStages = pages.filter(
+          (_, idx) => getEffectiveModeForPage(idx) === 'stage',
+        ).length;
+        const hasPreviousStage = pages
+          .slice(0, safeActivePageIndex)
+          .some((_, idx) => getEffectiveModeForPage(idx) === 'stage');
+
+        const activePageSettingsValue: ActivePageSettingsValue =
+          safeActivePageIndex === 0
+            ? toActivePageSettingsValue(firstPageSettings)
+            : (() => {
+                const pb = (activePage.breakItem?.pageBreakSettings ??
+                  {}) as PageBreakSettings;
+                return {
+                  title:
+                    activePage.breakItem?.title ??
+                    `Halaman ${safeActivePageIndex + 1}`,
+                  description: activePage.breakItem?.description ?? '',
+                  mode: pb.mode === 'stage' ? 'stage' : 'pagination',
+                  allowSkipNextTime: Boolean(pb.allowSkipNextTime),
+                  gateCondition: (pb.gateCondition ?? 'approved') as StageGateCondition,
+                  approvementEnabled: Boolean(pb.approvementEnabled),
+                  approvementRoles:
+                    pb.approvementRoles && pb.approvementRoles.length > 0
+                      ? pb.approvementRoles
+                      : ['owner'],
+                  openAt: pb.openAt ?? null,
+                  closeAt: pb.closeAt ?? null,
+                  nextButtonLabel: pb.nextButtonLabel ?? '',
+                  takeItemListId: pb.takeItemListId ?? null,
+                  takeItemListTitle: pb.takeItemListTitle ?? null,
+                };
+              })();
+
+        const hasRequiredQuestions = activePage.items.some(
+          (q) => !isNonInputQuestionType(q.type) && Boolean(q.required),
+        );
+        const modeLocked = Boolean(
+          (form.responseCount ?? 0) > 0 &&
+            pages.length > 1 &&
+            safeActivePageIndex < pages.length - 1,
+        );
+
+        const activeIndexInPage = activeQuestionId
+          ? activePage.items.findIndex((q) => q.id === activeQuestionId)
           : -1;
-        const activeQuestion = activeIndex !== -1 ? questions[activeIndex] : null;
+        const activeQuestionOnPage =
+          activeIndexInPage !== -1 ? activePage.items[activeIndexInPage] : null;
+
         return (
-          <ComponentCategoryDock
-            activeCategory={activeComponentModal}
-            disabled={isClosed}
-            busy={actionBusy}
-            insertTarget={
-              activeQuestion
-                ? {
-                    position: activeIndex + 1,
-                    label: getQuestionPreviewLabel(activeQuestion),
-                  }
-                : null
-            }
-            onClearInsertTarget={() => {
-              activeQuestionIdRef.current = null;
-              setActiveQuestionId(null);
-            }}
-            lockedTypes={
-              new Set(
-                PREMIUM_COMPONENT_TYPES.filter(
-                  (t) => !isComponentUnlockedByLimits(t, entitlement.limits),
-                ),
-              )
-            }
-            sectionAriaLabel="Tambah komponen formulir"
-            toolbarAriaLabel="Kategori komponen formulir"
-            onChangeCategory={setActiveComponentModal}
-            onConfirmAdd={handleAddQuestion}
-          />
+          <>
+            <FormPageTabBar
+              pages={builderPageTabs}
+              activePageIndex={safeActivePageIndex}
+              disabled={isClosed}
+              busy={actionBusy}
+              addPageLocked={addPageLocked}
+              onSelectPage={(idx) => {
+                activePageIndexRef.current = idx;
+                setActivePageIndex(idx);
+                activeQuestionIdRef.current = null;
+                setActiveQuestionId(null);
+              }}
+              onAddPage={() => void handleAddPage()}
+            />
+
+            <ActivePageSettingsCard
+              pageIndex={safeActivePageIndex}
+              totalPages={pages.length}
+              value={activePageSettingsValue}
+              disabled={isClosed}
+              modeLocked={modeLocked}
+              hasPreviousStage={hasPreviousStage}
+              hasRequiredQuestions={hasRequiredQuestions}
+              totalSubmitStages={totalSubmitStages}
+              takeItemLists={takeItemLists}
+              onCreateTakeItemList={handleCreateStageTakeItem}
+              onChange={handleActivePageSettingsChange}
+              onDeletePage={
+                pages.length > 1 && safeActivePageIndex > 0
+                  ? () => {
+                      if (activePage.items.length > 0) {
+                        setConfirmDeletePageIndex(safeActivePageIndex);
+                      } else {
+                        void executeDeletePageAt(safeActivePageIndex);
+                      }
+                    }
+                  : undefined
+              }
+            />
+
+            {/* Questions List for Active Page */}
+            <section className="space-y-4">
+              {!isArchived &&
+                form.status !== 'Published' &&
+                (() => {
+                  const lockedInForm = Array.from(
+                    new Set(
+                      questions
+                        .map((q) => q.type)
+                        .filter(
+                          (t): t is PremiumComponentType =>
+                            isPremiumComponentType(t) &&
+                            !isComponentUnlockedByLimits(t, entitlement.limits),
+                        ),
+                    ),
+                  );
+                  if (lockedInForm.length === 0) return null;
+                  return (
+                    <div className="px-4 py-3 rounded-2xl bg-amber-50/90 border border-amber-200 text-xs sm:text-sm text-amber-900 leading-relaxed">
+                      Mode pratinjau fitur premium:{' '}
+                      <strong className="font-semibold">
+                        {lockedInForm
+                          .map((t) => PREMIUM_COMPONENT_LABELS[t])
+                          .join(', ')}
+                      </strong>{' '}
+                      dapat dicoba dan dilihat di Preview. Untuk menerbitkan
+                      formulir, aktifkan Paket atau Ketengan saat klik
+                      Publikasikan.
+                    </div>
+                  );
+                })()}
+
+              {activePage.items.length === 0 ? (
+                <div className="fb-finance-surface border border-dashed border-slate-300 rounded-3xl p-8 text-center">
+                  <p className="text-sm font-semibold text-slate-900">
+                    Belum ada komponen pada Halaman {safeActivePageIndex + 1}
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Pilih kategori komponen di toolbar bawah untuk menambahkan ke
+                    halaman ini.
+                  </p>
+                </div>
+              ) : (
+                activePage.items.map((question, itemIdx) => {
+                  const globalIdx = questions.findIndex(
+                    (q) => q.id === question.id,
+                  );
+                  const resolvedIdx = globalIdx !== -1 ? globalIdx : 0;
+                  const isItemActive = !isClosed && activeQuestionId === question.id;
+                  return (
+                    <div
+                      key={question.id}
+                      ref={(node) => {
+                        if (node) {
+                          questionCardRefs.current[question.id] = node;
+                        } else {
+                          delete questionCardRefs.current[question.id];
+                        }
+                      }}
+                      onPointerDownCapture={() => {
+                        if (!isClosed && activeQuestionIdRef.current !== question.id) {
+                          activeQuestionIdRef.current = question.id;
+                          setActiveQuestionId(question.id);
+                        }
+                      }}
+                      onFocusCapture={() => {
+                        if (!isClosed && activeQuestionIdRef.current !== question.id) {
+                          activeQuestionIdRef.current = question.id;
+                          setActiveQuestionId(question.id);
+                        }
+                      }}
+                      className="scroll-mt-6 scroll-mb-24"
+                    >
+                      <QuestionEditorCard
+                        question={question}
+                        formId={form.id}
+                        disabled={isClosed}
+                        isActive={isItemActive}
+                        ownerTeam={
+                          profile
+                            ? { uid: profile.uid, name: profile.name }
+                            : undefined
+                        }
+                        partnerTeams={partnerTeams}
+                        maxUploadSizeMB={entitlement.limits.maxUploadSizeMB}
+                        hasVaultPassword={Boolean(form.hasSensitiveVaultPassword)}
+                        allowSensitiveVault={entitlement.limits.allowSensitiveVault}
+                        onRequireVaultUpgrade={() => {
+                          setUpgradeInitialTier('creator');
+                          setUpgradeInitialTab('payg');
+                          setUpgradeInitialPaygItem('feature_vault_30d');
+                          setUpgradeReason(
+                            'Fitur Brankas Sensitif tersedia mulai paket Pro atau Ketengan Brankas Sensitif (30 hari).',
+                          );
+                          setUpgradeModalOpen(true);
+                        }}
+                        onOpenVaultSettings={() => setActiveSettingModal('vault')}
+                        takeItemLists={takeItemLists}
+                        onCreateTakeItemList={handleCreateStageTakeItem}
+                        canMoveUp={itemIdx > 0}
+                        canMoveDown={itemIdx < activePage.items.length - 1}
+                        onChange={handleQuestionChange}
+                        onDuplicate={() =>
+                          void handleDuplicateQuestion(question, resolvedIdx)
+                        }
+                        onDelete={() => void handleDeleteQuestion(question.id)}
+                        onMoveUp={() => void handleMoveQuestion(resolvedIdx, 'up')}
+                        onMoveDown={() =>
+                          void handleMoveQuestion(resolvedIdx, 'down')
+                        }
+                      />
+                      {pages.length > 1 && isItemActive && (
+                        <div className="mt-1.5 px-3.5 py-2 bg-slate-50/90 border border-slate-200/80 rounded-2xl flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-slate-600">
+                            Pindahkan ke halaman
+                          </span>
+                          <select
+                            aria-label="Pindahkan komponen ke halaman lain"
+                            value={safeActivePageIndex}
+                            onChange={(e) => {
+                              const nextIdx = Number.parseInt(e.target.value, 10);
+                              if (
+                                Number.isFinite(nextIdx) &&
+                                nextIdx !== safeActivePageIndex
+                              ) {
+                                void handleMoveQuestionToPage(
+                                  question.id,
+                                  nextIdx,
+                                );
+                              }
+                            }}
+                            className="px-2.5 py-1 text-xs font-medium text-slate-800 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-brand-600 cursor-pointer"
+                          >
+                            {builderPageTabs.map((tab) => (
+                              <option key={tab.pageIndex} value={tab.pageIndex}>
+                                {tab.pageIndex + 1}. {tab.title}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </section>
+
+            {/* Sticky Bottom Component Category Toolbar + Floating Picker */}
+            {!isClosed && (
+              <ComponentCategoryDock
+                activeCategory={activeComponentModal}
+                disabled={isClosed}
+                busy={actionBusy}
+                insertTarget={
+                  activeQuestionOnPage
+                    ? {
+                        position: activeIndexInPage + 1,
+                        label: getQuestionPreviewLabel(activeQuestionOnPage),
+                      }
+                    : null
+                }
+                onClearInsertTarget={() => {
+                  activeQuestionIdRef.current = null;
+                  setActiveQuestionId(null);
+                }}
+                lockedTypes={
+                  new Set(
+                    PREMIUM_COMPONENT_TYPES.filter(
+                      (t) => !isComponentUnlockedByLimits(t, entitlement.limits),
+                    ),
+                  )
+                }
+                sectionAriaLabel="Tambah komponen formulir"
+                toolbarAriaLabel="Kategori komponen formulir"
+                onChangeCategory={setActiveComponentModal}
+                onConfirmAdd={handleAddQuestion}
+              />
+            )}
+          </>
         );
       })()}
+      </div>
     </div>
 
       {/* Form Settings Modals (Quota, Item) */}
@@ -2504,293 +2843,51 @@ export function FormBuilderPage() {
         />
       )}
 
-      {activeSettingModal === 'item' && (
+      {confirmDeletePageIndex !== null && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
           <div
             className="fixed inset-0"
-            onClick={() => setActiveSettingModal(null)}
+            onClick={() => setConfirmDeletePageIndex(null)}
             aria-hidden="true"
           />
-          <div className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-[0_16px_48px_rgba(20,35,65,0.16)] max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel">
+          <div className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-[0_16px_48px_rgba(20,35,65,0.16)] max-w-sm w-full p-6 border border-slate-200 space-y-4 fb-modal-panel">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">Item</h2>
+              <h2 className="text-base font-bold text-slate-900">
+                Hapus Halaman {confirmDeletePageIndex + 1}?
+              </h2>
               <button
                 type="button"
-                onClick={() => setActiveSettingModal(null)}
-                aria-label="Tutup pengaturan item"
+                onClick={() => setConfirmDeletePageIndex(null)}
+                aria-label="Tutup konfirmasi hapus halaman"
                 className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            <div className="space-y-3">
-              <select
-                disabled={isClosed || actionBusy}
-                value={form.takeItemListId ?? ''}
-                aria-label="Pilih daftar item"
-                onChange={(e) => {
-                  const selectedId = e.target.value || null;
-                  const matched = takeItemLists.find((l) => l.id === selectedId);
-                  void handleUpdateTakeItem({
-                    listId: selectedId,
-                    listTitle: matched?.title ?? null,
-                  });
-                }}
-                className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-brand-600 cursor-pointer disabled:opacity-70"
-              >
-                <option value="">Tidak menggunakan Item</option>
-                {takeItemLists.map((list) => (
-                  <option key={list.id} value={list.id}>
-                    {list.title}
-                  </option>
-                ))}
-              </select>
-
-              {!isClosed && !form.takeItemListId && (
-                <button
-                  type="button"
-                  disabled={actionBusy}
-                  onClick={() => void handleCreateAndLinkTakeItem()}
-                  className="w-full inline-flex items-center justify-center gap-1.5 min-h-10 px-4 py-2 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-full transition-colors cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Buat Item Baru
-                </button>
-              )}
-
-              {form.takeItemListId && (
-                <Link
-                  to={`/take-items/${form.takeItemListId}/edit`}
-                  onClick={() => setActiveSettingModal(null)}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700"
-                >
-                  Kelola Daftar Item
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </Link>
-              )}
-            </div>
-
-            <div className="flex justify-end pt-1">
-              <button
-                type="button"
-                onClick={() => setActiveSettingModal(null)}
-                className="min-h-10 px-5 py-2 text-xs font-semibold bg-slate-900 text-white rounded-full hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                Tutup
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {activeSettingModal === 'schedule' && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
-          <div
-            className="fixed inset-0"
-            onClick={() => setActiveSettingModal(null)}
-            aria-hidden="true"
-          />
-          <form
-            onSubmit={(e) => void handleSaveSchedule(e)}
-            className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-[0_16px_48px_rgba(20,35,65,0.16)] max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">Jadwal Pengisian</h2>
-              <button
-                type="button"
-                onClick={() => setActiveSettingModal(null)}
-                aria-label="Tutup jadwal pengisian"
-                className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <div>
-                <label
-                  htmlFor="form-schedule-open-input"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Waktu Mulai
-                </label>
-                <input
-                  id="form-schedule-open-input"
-                  type="datetime-local"
-                  disabled={isClosed || savingSchedule}
-                  value={scheduleOpenInput}
-                  onChange={(e) => {
-                    setScheduleOpenInput(e.target.value);
-                    setScheduleError(null);
-                  }}
-                  className="w-full px-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 disabled:opacity-70"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="form-schedule-close-input"
-                  className="block text-xs font-medium text-slate-700 mb-1"
-                >
-                  Waktu Selesai
-                </label>
-                <input
-                  id="form-schedule-close-input"
-                  type="datetime-local"
-                  disabled={isClosed || savingSchedule}
-                  value={scheduleCloseInput}
-                  onChange={(e) => {
-                    setScheduleCloseInput(e.target.value);
-                    setScheduleError(null);
-                  }}
-                  className="w-full px-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 disabled:opacity-70"
-                />
-              </div>
-
-              {scheduleError && (
-                <p role="alert" className="text-xs text-red-600">
-                  {scheduleError}
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 pt-1">
-              {(form.submissionOpenAt || form.submissionCloseAt) && !isClosed ? (
-                <button
-                  type="button"
-                  disabled={savingSchedule}
-                  onClick={() => void handleClearSchedule()}
-                  className="min-h-9 px-3.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-full transition-colors cursor-pointer"
-                >
-                  Hapus Jadwal
-                </button>
-              ) : (
-                <span />
-              )}
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setActiveSettingModal(null)}
-                  className="min-h-10 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
-                >
-                  Batal
-                </button>
-                {!isClosed && (
-                  <button
-                    type="submit"
-                    disabled={savingSchedule}
-                    className="inline-flex items-center gap-1.5 min-h-10 px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer"
-                  >
-                    {savingSchedule && <Loader2 className="w-4 h-4 animate-spin" />}
-                    <span>Simpan</span>
-                  </button>
-                )}
-              </div>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {activeSettingModal === 'approvement' && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
-          <div
-            className="fixed inset-0"
-            onClick={() => setActiveSettingModal(null)}
-            aria-hidden="true"
-          />
-          <form
-            onSubmit={(e) => void handleSaveApprovement(e)}
-            className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-[0_16px_48px_rgba(20,35,65,0.16)] max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel"
-          >
-            <div className="flex items-center justify-between gap-3">
-              <h2 className="text-base font-bold text-slate-900">Review &amp; Approval</h2>
-              <button
-                type="button"
-                onClick={() => setActiveSettingModal(null)}
-                aria-label="Tutup pengaturan review & approval"
-                className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <label className="flex items-center justify-between gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl cursor-pointer">
-                <span className="text-sm font-medium text-slate-900">
-                  Aktifkan Review &amp; Approval
-                </span>
-                <input
-                  type="checkbox"
-                  disabled={isClosed || savingApprovement}
-                  checked={approvementEnabledDraft}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setApprovementEnabledDraft(checked);
-                    setApprovementError(null);
-                    if (checked && approvementRolesDraft.length === 0) {
-                      setApprovementRolesDraft(['owner', 'partner', 'client']);
-                    }
-                  }}
-                  className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
-                />
-              </label>
-
-              {approvementEnabledDraft && (
-                <div className="space-y-2">
-                  <p className="text-xs font-medium text-slate-700">
-                    Peran yang boleh review
-                  </p>
-                  <div className="space-y-1.5">
-                    {(['owner', 'partner', 'client'] as ApprovementRole[]).map((role) => (
-                      <label
-                        key={role}
-                        className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl cursor-pointer hover:bg-slate-50"
-                      >
-                        <span className="text-sm text-slate-800">
-                          {APPROVEMENT_ROLE_LABELS[role]}
-                        </span>
-                        <input
-                          type="checkbox"
-                          disabled={isClosed || savingApprovement}
-                          checked={approvementRolesDraft.includes(role)}
-                          onChange={() => handleToggleApprovementRole(role)}
-                          className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {approvementError && (
-                <p role="alert" className="text-xs text-red-600">
-                  {approvementError}
-                </p>
-              )}
-            </div>
-
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Komponen yang ada di halaman ini akan digabungkan ke halaman
+              sebelumnya agar tidak hilang.
+            </p>
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setActiveSettingModal(null)}
+                onClick={() => setConfirmDeletePageIndex(null)}
                 className="min-h-10 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
               >
                 Batal
               </button>
-              {!isClosed && (
-                <button
-                  type="submit"
-                  disabled={savingApprovement}
-                  className="inline-flex items-center gap-1.5 min-h-10 px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-60 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer"
-                >
-                  {savingApprovement && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>Simpan</span>
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() =>
+                  void executeDeletePageAt(confirmDeletePageIndex)
+                }
+                className="min-h-10 px-5 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-full transition-colors cursor-pointer"
+              >
+                Hapus Halaman
+              </button>
             </div>
-          </form>
+          </div>
         </div>
       )}
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -10,6 +10,7 @@ import {
   Clock,
   Copy,
   ExternalLink,
+  HelpCircle,
   Image as ImageIcon,
   Layers,
   Loader2,
@@ -1063,14 +1064,982 @@ export function PageBreakEditor({
 }
 
 /* -------------------------------------------------------------------------- */
-/* Shared Page / Stage Stepper Header & Banner (Preview & Fill)               */
+/* Builder Page Tabs + Active Page Settings Card                              */
+/* -------------------------------------------------------------------------- */
+
+export interface BuilderPageTabItem {
+  pageIndex: number;
+  title: string;
+  effectiveMode: PageBreakMode;
+  questionCount: number;
+}
+
+interface FormPageTabBarProps {
+  pages: BuilderPageTabItem[];
+  activePageIndex: number;
+  disabled?: boolean;
+  busy?: boolean;
+  addPageLocked?: boolean;
+  onSelectPage: (index: number) => void;
+  onAddPage: () => void;
+}
+
+export function FormPageTabBar({
+  pages,
+  activePageIndex,
+  disabled = false,
+  busy = false,
+  addPageLocked = false,
+  onSelectPage,
+  onAddPage,
+}: FormPageTabBarProps) {
+  return (
+    <div
+      role="region"
+      aria-label="Navigasi halaman formulir"
+      className="flex items-center border-b border-slate-200 dark:border-slate-800 min-w-0"
+    >
+      <div
+        role="tablist"
+        aria-label="Daftar halaman"
+        className="flex items-center overflow-x-auto min-w-0"
+      >
+        {pages.map((page, idx) => {
+          const isActive = page.pageIndex === activePageIndex;
+          const displayTitle = page.title.trim() || `Halaman ${page.pageIndex + 1}`;
+          const isSubmit = page.effectiveMode === 'stage';
+
+          return (
+            <Fragment key={`builder-page-tab-${page.pageIndex}`}>
+              {idx > 0 && (
+                <span
+                  aria-hidden="true"
+                  className="h-3.5 w-px bg-slate-200 dark:bg-slate-700 shrink-0"
+                />
+              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => onSelectPage(page.pageIndex)}
+                title={`${displayTitle} (${isSubmit ? 'Mode Submit' : 'Halaman Biasa'})`}
+                className={`relative inline-flex items-center gap-1.5 min-h-[38px] px-3 py-2 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-transparent ${
+                  isActive
+                    ? 'text-brand-700 dark:text-brand-400 font-semibold after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-brand-600 dark:after:bg-brand-400'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 font-medium'
+                }`}
+              >
+                <span className="max-w-[160px] truncate">{displayTitle}</span>
+                <span
+                  className={`font-mono tabular-nums text-[11px] ${
+                    isActive
+                      ? 'text-brand-600/80 dark:text-brand-400/80'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  ({page.questionCount})
+                </span>
+              </button>
+            </Fragment>
+          );
+        })}
+      </div>
+
+      {!disabled && (
+        <>
+          <span
+            aria-hidden="true"
+            className="h-3.5 w-px bg-slate-200 dark:bg-slate-700 shrink-0"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onAddPage}
+            aria-label={
+              addPageLocked ? 'Tambah halaman (perlu upgrade paket)' : 'Tambah halaman'
+            }
+            title={addPageLocked ? 'Tambah halaman (perlu upgrade paket)' : 'Tambah halaman'}
+            className={`inline-flex items-center justify-center min-w-[38px] min-h-[38px] px-2.5 bg-transparent transition-colors shrink-0 cursor-pointer disabled:opacity-50 ${
+              addPageLocked
+                ? 'text-amber-600 dark:text-amber-400 hover:text-amber-700'
+                : 'text-slate-500 dark:text-slate-400 hover:text-brand-600 dark:hover:text-brand-400'
+            }`}
+          >
+            {addPageLocked ? (
+              <Lock className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Plus className="w-4 h-4 shrink-0" />
+            )}
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+export interface ActivePageSettingsValue {
+  title: string;
+  description: string;
+  mode: PageBreakMode;
+  allowSkipNextTime: boolean;
+  gateCondition: StageGateCondition;
+  approvementEnabled: boolean;
+  approvementRoles: ApprovementRole[];
+  openAt: string | null;
+  closeAt: string | null;
+  nextButtonLabel: string;
+  takeItemListId: string | null;
+  takeItemListTitle: string | null;
+}
+
+interface ActivePageSettingsCardProps {
+  pageIndex: number;
+  totalPages: number;
+  value: ActivePageSettingsValue;
+  disabled?: boolean;
+  modeLocked?: boolean;
+  hasPreviousStage: boolean;
+  hasRequiredQuestions: boolean;
+  totalSubmitStages: number;
+  takeItemLists?: TakeItemList[];
+  onCreateTakeItemList?: (
+    stageTitle: string,
+  ) => Promise<{ listId: string; listTitle: string } | null>;
+  onChange: (next: ActivePageSettingsValue) => void;
+  onDeletePage?: () => void;
+}
+
+export function ActivePageSettingsCard({
+  pageIndex,
+  totalPages,
+  value,
+  disabled = false,
+  modeLocked = false,
+  hasPreviousStage,
+  hasRequiredQuestions,
+  totalSubmitStages,
+  takeItemLists = [],
+  onCreateTakeItemList,
+  onChange,
+  onDeletePage,
+}: ActivePageSettingsCardProps) {
+  const isSinglePage = totalPages <= 1;
+  const isLastPage = pageIndex === totalPages - 1;
+  const isEffectiveSubmitMode = isSinglePage || isLastPage || value.mode === 'stage';
+
+  const [activeModal, setActiveModal] = useState<'item' | 'schedule' | 'approvement' | null>(
+    null,
+  );
+  const [creatingTakeItem, setCreatingTakeItem] = useState(false);
+  const [takeItemCreateError, setTakeItemCreateError] = useState<string | null>(null);
+
+  const [scheduleOpenInput, setScheduleOpenInput] = useState('');
+  const [scheduleCloseInput, setScheduleCloseInput] = useState('');
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+
+  const [approvementEnabledDraft, setApprovementEnabledDraft] = useState(false);
+  const [approvementRolesDraft, setApprovementRolesDraft] = useState<ApprovementRole[]>([
+    'owner',
+  ]);
+  const [gateConditionDraft, setGateConditionDraft] =
+    useState<StageGateCondition>('approved');
+  const [approvementError, setApprovementError] = useState<string | null>(null);
+
+  const pageNumber = pageIndex + 1;
+  const gateCondition: StageGateCondition = value.gateCondition ?? 'approved';
+  const approvementEnabled = Boolean(value.approvementEnabled);
+  const approvementRoles: ApprovementRole[] =
+    value.approvementRoles && value.approvementRoles.length > 0
+      ? value.approvementRoles
+      : ['owner'];
+  const hasSchedule = Boolean(value.openAt || value.closeAt);
+  const scheduleChip = hasSchedule
+    ? formatStageScheduleChip(value.openAt, value.closeAt)
+    : '';
+  const hasItem = Boolean(value.takeItemListId);
+  const roleLabels = approvementRoles
+    .map((r) => APPROVEMENT_ROLE_LABELS[r])
+    .filter(Boolean)
+    .join(', ');
+
+  const defaultButtonPlaceholder = isEffectiveSubmitMode
+    ? totalSubmitStages <= 1
+      ? 'Kirim Formulir'
+      : `Kirim Halaman ${pageNumber}`
+    : 'Berikutnya';
+
+  const handleModeChange = (nextMode: PageBreakMode) => {
+    if (disabled || modeLocked || isSinglePage || isLastPage) return;
+    if (nextMode === value.mode) return;
+    const prevBtn = value.nextButtonLabel.trim();
+    const nextBtn =
+      nextMode === 'stage'
+        ? !prevBtn || prevBtn === 'Berikutnya'
+          ? ''
+          : prevBtn
+        : !prevBtn || /^Kirim /i.test(prevBtn)
+          ? 'Berikutnya'
+          : prevBtn;
+    onChange({
+      ...value,
+      mode: nextMode,
+      nextButtonLabel: nextBtn,
+    });
+  };
+
+  const handleOpenScheduleModal = () => {
+    setScheduleOpenInput(isoToLocalInputValue(value.openAt));
+    setScheduleCloseInput(isoToLocalInputValue(value.closeAt));
+    setScheduleError(null);
+    setActiveModal('schedule');
+  };
+
+  const handleSaveSchedule = (e: React.FormEvent) => {
+    e.preventDefault();
+    const openIso = localInputValueToIso(scheduleOpenInput);
+    const closeIso = localInputValueToIso(scheduleCloseInput);
+    if (openIso && closeIso && Date.parse(closeIso) <= Date.parse(openIso)) {
+      setScheduleError('Waktu selesai harus lebih lambat dari waktu mulai.');
+      return;
+    }
+    onChange({
+      ...value,
+      mode: isSinglePage ? 'stage' : isLastPage ? 'stage' : value.mode,
+      openAt: openIso,
+      closeAt: closeIso,
+    });
+    setScheduleError(null);
+    setActiveModal(null);
+  };
+
+  const handleClearSchedule = () => {
+    onChange({
+      ...value,
+      openAt: null,
+      closeAt: null,
+    });
+    setScheduleOpenInput('');
+    setScheduleCloseInput('');
+    setScheduleError(null);
+    setActiveModal(null);
+  };
+
+  const handleOpenApprovementModal = () => {
+    setApprovementEnabledDraft(approvementEnabled);
+    setApprovementRolesDraft(
+      approvementRoles.length > 0 ? approvementRoles : ['owner', 'partner', 'client'],
+    );
+    setGateConditionDraft(gateCondition);
+    setApprovementError(null);
+    setActiveModal('approvement');
+  };
+
+  const handleToggleRole = (role: ApprovementRole) => {
+    setApprovementError(null);
+    setApprovementRolesDraft((prev) =>
+      prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role],
+    );
+  };
+
+  const handleSaveApprovement = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (approvementEnabledDraft && approvementRolesDraft.length === 0) {
+      setApprovementError('Pilih minimal satu peran yang boleh melakukan Review & Approval.');
+      return;
+    }
+    onChange({
+      ...value,
+      mode: isSinglePage ? 'stage' : isLastPage ? 'stage' : value.mode,
+      approvementEnabled: approvementEnabledDraft,
+      approvementRoles: approvementEnabledDraft ? approvementRolesDraft : approvementRoles,
+      gateCondition: gateConditionDraft,
+    });
+    setApprovementError(null);
+    setActiveModal(null);
+  };
+
+  return (
+    <>
+      <section
+        aria-label={`Pengaturan Halaman ${pageNumber}`}
+        className="fb-finance-surface border border-slate-200/80 rounded-3xl p-5 sm:p-6 space-y-4"
+      >
+        {/* Page Header + Mode Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+            <span className="text-xs font-semibold text-slate-900 font-mono tabular-nums">
+              Halaman {pageNumber}
+            </span>
+            <span aria-hidden="true" className="text-slate-300">
+              ·
+            </span>
+            {isSinglePage ? (
+              <span className="text-xs font-medium text-brand-700">
+                Mode Submit (Halaman tunggal)
+              </span>
+            ) : isLastPage ? (
+              <span className="text-xs font-medium text-brand-700">
+                Halaman Akhir · Mode Submit
+              </span>
+            ) : (
+              <div
+                role="group"
+                aria-label={`Mode Halaman ${pageNumber}`}
+                title={
+                  modeLocked
+                    ? 'Mode halaman tidak dapat diubah setelah formulir memiliki responden.'
+                    : undefined
+                }
+                className="inline-flex items-center p-0.5 bg-slate-100 rounded-xl border border-slate-200/80"
+              >
+                <button
+                  type="button"
+                  disabled={disabled || modeLocked}
+                  onClick={() => handleModeChange('pagination')}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-[10px] transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed ${
+                    !isEffectiveSubmitMode
+                      ? 'bg-white text-slate-900 shadow-2xs font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Halaman Biasa
+                </button>
+                <button
+                  type="button"
+                  disabled={disabled || modeLocked}
+                  onClick={() => handleModeChange('stage')}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-[10px] transition-colors whitespace-nowrap cursor-pointer disabled:cursor-not-allowed ${
+                    isEffectiveSubmitMode
+                      ? 'bg-white text-brand-700 shadow-2xs font-semibold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Halaman Submit
+                </button>
+              </div>
+            )}
+
+            <div className="relative group/tooltip inline-flex items-center">
+              <span
+                role="img"
+                aria-label="Bantuan Informasi Mode Halaman"
+                className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-help transition-colors"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+              </span>
+              <div className="absolute left-0 bottom-full mb-2 hidden group-hover/tooltip:block z-30 w-72 p-3 text-xs text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 rounded-2xl shadow-[0_10px_30px_rgba(20,35,65,0.15)] border border-slate-200 dark:border-slate-800 pointer-events-none">
+                <p className="font-semibold text-slate-900 dark:text-slate-100 mb-1">
+                  Perbedaan Mode Halaman:
+                </p>
+                <ul className="space-y-1 list-disc list-inside">
+                  <li>
+                    <strong className="text-slate-900 dark:text-slate-100">Halaman Biasa:</strong> Navigasi lanjut menggunakan tombol Berikutnya (hanya perpindahan lembar, belum mengirim data).
+                  </li>
+                  <li>
+                    <strong className="text-slate-900 dark:text-slate-100">Halaman Submit:</strong> Halaman penutup yang mengirimkan jawaban responden ke database (memicu verifikasi Take Item, jadwal, dan Review & Approval).
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          {totalPages > 1 && pageIndex > 0 && !disabled && onDeletePage && (
+            <button
+              type="button"
+              onClick={onDeletePage}
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 border border-transparent hover:border-red-200 rounded-xl transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Hapus Halaman</span>
+            </button>
+          )}
+        </div>
+
+        {/* Page Submit Settings Toolbar OR Skip Option for Pagination Page */}
+        {isEffectiveSubmitMode ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setTakeItemCreateError(null);
+                setActiveModal('item');
+              }}
+              aria-label="Item halaman"
+              title={hasItem ? `Item: ${value.takeItemListTitle || 'Item aktif'}` : 'Item halaman'}
+              className={
+                hasItem
+                  ? 'inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer max-w-[220px]'
+                  : 'inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-slate-900 border border-slate-200 rounded-xl transition-colors cursor-pointer'
+              }
+            >
+              <Layers className={`w-4 h-4 shrink-0 ${hasItem ? 'text-brand-600' : ''}`} />
+              <span className="truncate">
+                {hasItem ? value.takeItemListTitle || 'Item aktif' : 'Item Halaman'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenScheduleModal}
+              aria-label="Jadwal pengisian halaman"
+              title={hasSchedule ? `Jadwal: ${scheduleChip}` : 'Jadwal pengisian halaman'}
+              className={
+                hasSchedule
+                  ? 'inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer max-w-[280px]'
+                  : 'inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-slate-900 border border-slate-200 rounded-xl transition-colors cursor-pointer'
+              }
+            >
+              <Calendar className={`w-4 h-4 shrink-0 ${hasSchedule ? 'text-brand-600' : ''}`} />
+              <span className="truncate font-mono tabular-nums">
+                {hasSchedule ? scheduleChip : 'Jadwal'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenApprovementModal}
+              aria-label="Review & Approval halaman"
+              title={
+                approvementEnabled
+                  ? `Review & Approval: ${roleLabels || 'Aktif'}`
+                  : 'Review & Approval halaman'
+              }
+              className={
+                approvementEnabled
+                  ? 'inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer max-w-[240px]'
+                  : 'inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-medium text-slate-600 bg-slate-50 hover:bg-slate-100 hover:text-slate-900 border border-slate-200 rounded-xl transition-colors cursor-pointer'
+              }
+            >
+              <ClipboardCheck
+                className={`w-4 h-4 shrink-0 ${approvementEnabled ? 'text-brand-600' : ''}`}
+              />
+              <span className="truncate">
+                {approvementEnabled ? roleLabels || 'Review & Approval' : 'Review & Approval'}
+              </span>
+            </button>
+
+            {pageIndex > 0 && hasPreviousStage && (
+              <div className="flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 bg-slate-50 border border-slate-200 rounded-xl">
+                <label
+                  htmlFor={`page-gate-${pageIndex}`}
+                  className="text-[11px] font-medium text-slate-500 whitespace-nowrap"
+                >
+                  Syarat:
+                </label>
+                <select
+                  id={`page-gate-${pageIndex}`}
+                  disabled={disabled}
+                  value={gateCondition}
+                  onChange={(e) =>
+                    onChange({
+                      ...value,
+                      mode: 'stage',
+                      gateCondition: e.target.value as StageGateCondition,
+                    })
+                  }
+                  className="text-xs font-medium text-slate-800 bg-transparent focus:outline-none cursor-pointer disabled:opacity-60"
+                >
+                  {GATE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-3 bg-slate-50/90 border border-slate-200/80 rounded-2xl">
+            <div className="space-y-0.5 min-w-0">
+              <span className="block text-xs font-semibold text-slate-800">
+                Izinkan lewati halaman ini di pengisian berikutnya
+              </span>
+              <span className="block text-[11px] text-slate-500 leading-relaxed">
+                {hasRequiredQuestions
+                  ? 'Dinonaktifkan karena halaman ini memiliki pertanyaan wajib.'
+                  : 'Responden dapat mencentang opsi untuk melewati halaman informasi ini saat mengisi lagi nanti.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!hasRequiredQuestions && Boolean(value.allowSkipNextTime)}
+              aria-label="Izinkan lewati halaman ini di pengisian berikutnya"
+              disabled={disabled || hasRequiredQuestions}
+              onClick={() =>
+                onChange({
+                  ...value,
+                  allowSkipNextTime: !value.allowSkipNextTime,
+                })
+              }
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                !hasRequiredQuestions && value.allowSkipNextTime
+                  ? 'bg-brand-600'
+                  : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                  !hasRequiredQuestions && value.allowSkipNextTime
+                    ? 'translate-x-6'
+                    : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+        )}
+
+        {/* Editable Page Title, Description, Button Label */}
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label
+                htmlFor={`active-page-title-${pageIndex}`}
+                className="block text-xs font-medium text-slate-500 mb-1"
+              >
+                Judul Halaman
+              </label>
+              <input
+                id={`active-page-title-${pageIndex}`}
+                type="text"
+                disabled={disabled}
+                maxLength={200}
+                value={value.title}
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    title: e.target.value,
+                  })
+                }
+                placeholder={`Halaman ${pageNumber}`}
+                className="w-full text-base font-semibold text-slate-900 bg-transparent border-b border-slate-200 pb-1.5 focus:outline-none focus:border-brand-600 disabled:opacity-70"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor={`active-page-btn-${pageIndex}`}
+                className="block text-xs font-medium text-slate-500 mb-1"
+              >
+                Teks Tombol {isEffectiveSubmitMode ? 'Kirim' : 'Lanjut'}
+              </label>
+              <input
+                id={`active-page-btn-${pageIndex}`}
+                type="text"
+                disabled={disabled}
+                maxLength={60}
+                value={value.nextButtonLabel}
+                onChange={(e) =>
+                  onChange({
+                    ...value,
+                    nextButtonLabel: e.target.value,
+                  })
+                }
+                placeholder={defaultButtonPlaceholder}
+                className="w-full text-sm font-medium text-slate-800 bg-transparent border-b border-slate-200 pb-1.5 focus:outline-none focus:border-brand-600 disabled:opacity-70"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor={`active-page-desc-${pageIndex}`}
+              className="block text-xs font-medium text-slate-500 mb-1"
+            >
+              Keterangan Halaman (Opsional)
+            </label>
+            <textarea
+              id={`active-page-desc-${pageIndex}`}
+              rows={2}
+              disabled={disabled}
+              maxLength={500}
+              value={value.description}
+              onChange={(e) =>
+                onChange({
+                  ...value,
+                  description: e.target.value,
+                })
+              }
+              placeholder="Tambahkan arahan atau informasi khusus untuk halaman ini..."
+              className="w-full text-sm text-slate-700 bg-transparent border-b border-slate-200 pb-1.5 resize-none focus:outline-none focus:border-brand-600 disabled:opacity-70"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Item Halaman Modal */}
+      {activeModal === 'item' && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+          <div
+            className="fixed inset-0"
+            onClick={() => setActiveModal(null)}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-[0_16px_48px_rgba(20,35,65,0.16)] max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900">
+                Item Halaman {pageNumber}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                aria-label="Tutup pengaturan item halaman"
+                className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <select
+                disabled={disabled || creatingTakeItem}
+                value={value.takeItemListId ?? ''}
+                aria-label="Pilih daftar item untuk halaman ini"
+                onChange={(e) => {
+                  const selectedId = e.target.value || null;
+                  const matched = takeItemLists.find((l) => l.id === selectedId);
+                  onChange({
+                    ...value,
+                    mode: isSinglePage ? 'stage' : isLastPage ? 'stage' : value.mode,
+                    takeItemListId: selectedId,
+                    takeItemListTitle: matched?.title ?? null,
+                  });
+                }}
+                className="w-full px-3.5 py-2.5 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:border-brand-600 cursor-pointer disabled:opacity-70"
+              >
+                <option value="">Tidak menggunakan Item</option>
+                {takeItemLists.map((list) => (
+                  <option key={list.id} value={list.id}>
+                    {list.title}
+                  </option>
+                ))}
+              </select>
+
+              {!disabled && !value.takeItemListId && onCreateTakeItemList && (
+                <button
+                  type="button"
+                  disabled={creatingTakeItem}
+                  onClick={async () => {
+                    setCreatingTakeItem(true);
+                    setTakeItemCreateError(null);
+                    try {
+                      const created = await onCreateTakeItemList(
+                        value.title.trim() || `Halaman ${pageNumber}`,
+                      );
+                      if (created) {
+                        onChange({
+                          ...value,
+                          mode: isSinglePage ? 'stage' : isLastPage ? 'stage' : value.mode,
+                          takeItemListId: created.listId,
+                          takeItemListTitle: created.listTitle,
+                        });
+                      }
+                    } catch (err) {
+                      setTakeItemCreateError(
+                        err instanceof Error ? err.message : 'Gagal membuat daftar item.',
+                      );
+                    } finally {
+                      setCreatingTakeItem(false);
+                    }
+                  }}
+                  className="w-full inline-flex items-center justify-center gap-1.5 min-h-10 px-4 py-2 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-full transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {creatingTakeItem ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  <span>Buat Daftar Item Baru</span>
+                </button>
+              )}
+
+              {takeItemCreateError && (
+                <p role="alert" className="text-xs text-red-600">
+                  {takeItemCreateError}
+                </p>
+              )}
+
+              {value.takeItemListId && (
+                <Link
+                  to={`/take-items/${value.takeItemListId}/edit`}
+                  onClick={() => setActiveModal(null)}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:text-brand-700"
+                >
+                  Kelola Daftar Item
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </Link>
+              )}
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="min-h-10 px-5 py-2 text-xs font-semibold bg-slate-900 text-white rounded-full hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Jadwal Halaman Modal */}
+      {activeModal === 'schedule' && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+          <div
+            className="fixed inset-0"
+            onClick={() => setActiveModal(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={handleSaveSchedule}
+            className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-[0_16px_48px_rgba(20,35,65,0.16)] max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900">
+                Jadwal Halaman {pageNumber}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                aria-label="Tutup jadwal halaman"
+                className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label
+                  htmlFor={`active-page-open-${pageIndex}`}
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Waktu Mulai
+                </label>
+                <input
+                  id={`active-page-open-${pageIndex}`}
+                  type="datetime-local"
+                  disabled={disabled}
+                  value={scheduleOpenInput}
+                  onChange={(e) => {
+                    setScheduleOpenInput(e.target.value);
+                    setScheduleError(null);
+                  }}
+                  className="w-full px-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 disabled:opacity-70"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`active-page-close-${pageIndex}`}
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  Waktu Selesai
+                </label>
+                <input
+                  id={`active-page-close-${pageIndex}`}
+                  type="datetime-local"
+                  disabled={disabled}
+                  value={scheduleCloseInput}
+                  onChange={(e) => {
+                    setScheduleCloseInput(e.target.value);
+                    setScheduleError(null);
+                  }}
+                  className="w-full px-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600 disabled:opacity-70"
+                />
+              </div>
+
+              {scheduleError && (
+                <p role="alert" className="text-xs text-red-600">
+                  {scheduleError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {hasSchedule && !disabled ? (
+                <button
+                  type="button"
+                  onClick={handleClearSchedule}
+                  className="min-h-9 px-3.5 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 rounded-full transition-colors cursor-pointer"
+                >
+                  Hapus Jadwal
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveModal(null)}
+                  className="min-h-10 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                {!disabled && (
+                  <button
+                    type="submit"
+                    className="min-h-10 px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+                  >
+                    Simpan
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Review & Approval Halaman Modal */}
+      {activeModal === 'approvement' && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/45 backdrop-blur-[2px] fb-modal-backdrop">
+          <div
+            className="fixed inset-0"
+            onClick={() => setActiveModal(null)}
+            aria-hidden="true"
+          />
+          <form
+            onSubmit={handleSaveApprovement}
+            className="relative z-10 bg-white rounded-t-[20px] sm:rounded-3xl shadow-[0_16px_48px_rgba(20,35,65,0.16)] max-w-sm w-full max-h-[90dvh] overflow-y-auto p-6 border border-slate-200 space-y-4 fb-modal-panel"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-slate-900">
+                Review &amp; Approval Halaman {pageNumber}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                aria-label="Tutup review & approval halaman"
+                className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <label className="flex items-center justify-between gap-3 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl cursor-pointer">
+                <span className="text-sm font-medium text-slate-900">
+                  Aktifkan Review &amp; Approval
+                </span>
+                <input
+                  type="checkbox"
+                  disabled={disabled}
+                  checked={approvementEnabledDraft}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setApprovementEnabledDraft(checked);
+                    setApprovementError(null);
+                    if (checked && approvementRolesDraft.length === 0) {
+                      setApprovementRolesDraft(['owner', 'partner', 'client']);
+                    }
+                  }}
+                  className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
+                />
+              </label>
+
+              {approvementEnabledDraft && (
+                <div className="space-y-2">
+                  <p className="text-xs font-medium text-slate-700">
+                    Peran yang boleh review
+                  </p>
+                  <div className="space-y-1.5">
+                    {APPROVEMENT_ROLES.map((role) => (
+                      <label
+                        key={role}
+                        className="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl cursor-pointer hover:bg-slate-50"
+                      >
+                        <span className="text-sm text-slate-800">
+                          {APPROVEMENT_ROLE_LABELS[role]}
+                        </span>
+                        <input
+                          type="checkbox"
+                          disabled={disabled}
+                          checked={approvementRolesDraft.includes(role)}
+                          onChange={() => handleToggleRole(role)}
+                          className="w-4 h-4 accent-brand-600 rounded cursor-pointer"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {pageIndex > 0 && hasPreviousStage && (
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <p className="text-xs font-medium text-slate-700">
+                    Syarat akses dari halaman submit sebelumnya
+                  </p>
+                  <div className="space-y-1.5">
+                    {GATE_OPTIONS.map((opt) => {
+                      const active = gateConditionDraft === opt.value;
+                      return (
+                        <label
+                          key={opt.value}
+                          className={`flex items-center justify-between gap-2 px-3.5 py-2.5 border rounded-xl text-sm transition-colors ${
+                            disabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'
+                          } ${
+                            active
+                              ? 'bg-brand-50 border-brand-200 text-brand-900 font-medium'
+                              : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          <input
+                            type="radio"
+                            name={`active-page-gate-${pageIndex}`}
+                            disabled={disabled}
+                            checked={active}
+                            onChange={() => setGateConditionDraft(opt.value)}
+                            className="w-4 h-4 accent-brand-600 cursor-pointer disabled:cursor-not-allowed"
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {approvementError && (
+                <p role="alert" className="text-xs text-red-600">
+                  {approvementError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="min-h-10 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-full transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              {!disabled && (
+                <button
+                  type="submit"
+                  className="min-h-10 px-5 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full shadow-xs transition-all active:scale-[0.98] cursor-pointer"
+                >
+                  Simpan
+                </button>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Shared Page / Stage Stepper Header (Preview & Fill)                        */
 /* -------------------------------------------------------------------------- */
 
 export interface PageStepMeta {
   pageIndex: number;
   title: string;
   description?: string;
-  bannerUrl?: string;
   mode: PageBreakMode;
   gateCondition?: StageGateCondition;
   locked?: boolean;
@@ -1094,17 +2063,17 @@ export function PageStepNavigator({
 }: PageStepNavigatorProps) {
   if (pages.length <= 1) return null;
 
-  const hasStages = pages.some((p) => p.mode === 'stage');
   const activePage = pages[currentPageIndex] ?? pages[0];
   const progressPercent = Math.round(((currentPageIndex + 1) / pages.length) * 100);
-  const hasStageBanner = Boolean(activePage.bannerUrl?.trim());
-  const showActiveInfoBlock =
-    (hasStages || currentPageIndex > 0) &&
-    Boolean(
-      activePage.title.trim() ||
-        activePage.description?.trim() ||
-        hasStageBanner,
-    );
+  const hasCustomPageTitle =
+    Boolean(activePage.title.trim()) &&
+    activePage.title.trim() !== `Halaman ${currentPageIndex + 1}`;
+  const showActiveInfoBlock = Boolean(
+    hasCustomPageTitle ||
+      activePage.description?.trim() ||
+      currentPageIndex > 0 ||
+      activePage.mode === 'stage',
+  );
 
   return (
     <div className="w-full min-w-0 max-w-full overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
@@ -1185,31 +2154,18 @@ export function PageStepNavigator({
         })}
       </div>
 
-      {/* Current Page/Stage Banner, Title & Description */}
+      {/* Current Page Title & Description */}
       {showActiveInfoBlock && (
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
-          {hasStageBanner && (
-            <div className="w-full h-36 sm:h-44 rounded-xl overflow-hidden border border-slate-200/80 dark:border-slate-700 bg-slate-100">
-              <img
-                src={activePage.bannerUrl}
-                alt={activePage.title.trim() || 'Banner Halaman'}
-                className="w-full h-full object-cover"
-              />
-            </div>
+        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1 min-w-0">
+          {activePage.title.trim() && (
+            <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 break-words [overflow-wrap:anywhere]">
+              {activePage.title}
+            </h2>
           )}
-          {(activePage.title.trim() || activePage.description?.trim()) && (
-            <div className="space-y-1 min-w-0">
-              {activePage.title.trim() && (
-                <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 break-words [overflow-wrap:anywhere]">
-                  {activePage.title}
-                </h2>
-              )}
-              {activePage.description?.trim() && (
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere]">
-                  <LinkifiedText text={activePage.description} />
-                </p>
-              )}
-            </div>
+          {activePage.description?.trim() && (
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere]">
+              <LinkifiedText text={activePage.description} />
+            </p>
           )}
         </div>
       )}

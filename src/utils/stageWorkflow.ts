@@ -2,6 +2,7 @@ import {
   isNonInputQuestionType,
   type ApprovalStatus,
   type ApprovementRole,
+  type FirstPageSettings,
   type PageBreakSettings,
   type QuestionSnapshot,
   type StageGateCondition,
@@ -34,6 +35,7 @@ export interface StageSourceForm {
   takeItemListId?: string | null;
   takeItemListTitle?: string | null;
   bannerUrl?: string | null;
+  firstPageSettings?: FirstPageSettings | null;
 }
 
 export interface StageSourceQuestion {
@@ -43,6 +45,13 @@ export interface StageSourceQuestion {
   description?: string | null;
   order: number;
   pageBreakSettings?: PageBreakSettings | Record<string, unknown> | null | unknown;
+}
+
+export interface StageFirstVisualPage {
+  title: string;
+  description: string;
+  allowSkipNextTime: boolean;
+  nextButtonLabel: string;
 }
 
 export interface FormStageDefinition<Q extends StageSourceQuestion = StageSourceQuestion> {
@@ -62,6 +71,7 @@ export interface FormStageDefinition<Q extends StageSourceQuestion = StageSource
   breakQuestion: Q | null;
   questions: Q[];
   inputQuestions: Q[];
+  firstVisualPage?: StageFirstVisualPage;
 }
 
 export type StageAccessReason =
@@ -139,12 +149,204 @@ export function isStageBreakQuestion(q: Pick<StageSourceQuestion, 'type' | 'page
   return settings?.mode === 'stage';
 }
 
+function cleanOptionalId(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+}
+
 export function extractFormStages<Q extends StageSourceQuestion>(
   form: StageSourceForm | null | undefined,
   questions: Q[],
 ): FormStageDefinition<Q>[] {
   const sorted = [...questions].sort((a, b) => a.order - b.order);
+  const globalBannerUrl = typeof form?.bannerUrl === 'string' ? form.bannerUrl : '';
+  const fps =
+    form?.firstPageSettings && typeof form.firstPageSettings === 'object'
+      ? form.firstPageSettings
+      : null;
 
+  // Modern explicit per-page configuration path
+  if (fps) {
+    type RawSlice = { pageIndex: number; breakItem: Q | null; items: Q[] };
+    const slices: RawSlice[] = [{ pageIndex: 0, breakItem: null, items: [] }];
+    for (const q of sorted) {
+      if (q.type === 'page_break') {
+        slices.push({ pageIndex: slices.length, breakItem: q, items: [] });
+      } else {
+        slices[slices.length - 1].items.push(q);
+      }
+    }
+
+    const stages: FormStageDefinition<Q>[] = [];
+    let pendingSlices: RawSlice[] = [];
+
+    for (let i = 0; i < slices.length; i += 1) {
+      const slice = slices[i];
+      pendingSlices.push(slice);
+
+      const isLastSlice = i === slices.length - 1;
+      const isSubmitBoundary =
+        isLastSlice ||
+        (i === 0
+          ? fps.mode === 'stage'
+          : (slice.breakItem?.pageBreakSettings as PageBreakSettings | undefined)?.mode ===
+            'stage');
+
+      if (!isSubmitBoundary) {
+        continue;
+      }
+
+      const stageIndex = stages.length;
+      const firstSlice = pendingSlices[0];
+      const lastSlice = pendingSlices[pendingSlices.length - 1];
+
+      const stageQuestions: Q[] = [...firstSlice.items];
+      for (let k = 1; k < pendingSlices.length; k += 1) {
+        if (pendingSlices[k].breakItem) {
+          stageQuestions.push(pendingSlices[k].breakItem!);
+        }
+        stageQuestions.push(...pendingSlices[k].items);
+      }
+
+      const firstVisualPage: StageFirstVisualPage =
+        firstSlice.pageIndex === 0
+          ? {
+              title: fps.title?.trim() || 'Halaman 1',
+              description: typeof fps.description === 'string' ? fps.description : '',
+              allowSkipNextTime: slices.length > 1 && fps.mode !== 'stage' ? Boolean(fps.allowSkipNextTime) : false,
+              nextButtonLabel: fps.nextButtonLabel?.trim() || 'Berikutnya',
+            }
+          : (() => {
+              const fbPb = (firstSlice.breakItem?.pageBreakSettings ?? {}) as PageBreakSettings;
+              return {
+                title:
+                  firstSlice.breakItem?.title?.trim() ||
+                  `Halaman ${firstSlice.pageIndex + 1}`,
+                description:
+                  typeof firstSlice.breakItem?.description === 'string'
+                    ? firstSlice.breakItem.description
+                    : '',
+                allowSkipNextTime:
+                  firstSlice.pageIndex < slices.length - 1 && fbPb.mode !== 'stage'
+                    ? Boolean(fbPb.allowSkipNextTime)
+                    : false,
+                nextButtonLabel: fbPb.nextButtonLabel?.trim() || 'Berikutnya',
+              };
+            })();
+
+      if (lastSlice.pageIndex === 0) {
+        const takeId =
+          fps.takeItemListId !== undefined
+            ? cleanOptionalId(fps.takeItemListId)
+            : cleanOptionalId(form?.takeItemListId);
+        const takeTitle = takeId
+          ? fps.takeItemListTitle !== undefined
+            ? cleanOptionalId(fps.takeItemListTitle)
+            : cleanOptionalId(form?.takeItemListTitle)
+          : null;
+        const customBtn =
+          typeof fps.nextButtonLabel === 'string' &&
+          fps.nextButtonLabel.trim() &&
+          fps.nextButtonLabel.trim() !== 'Berikutnya'
+            ? fps.nextButtonLabel.trim()
+            : '';
+
+        stages.push({
+          stageId: 'stage_1',
+          stageIndex,
+          title: fps.title?.trim() || 'Halaman 1',
+          description: typeof fps.description === 'string' ? fps.description : '',
+          gateCondition: 'none',
+          approvementEnabled:
+            fps.approvementEnabled !== undefined
+              ? Boolean(fps.approvementEnabled)
+              : Boolean(form?.approvementEnabled),
+          approvementRoles:
+            fps.approvementRoles !== undefined
+              ? normalizeRoles(fps.approvementRoles)
+              : normalizeRoles(form?.approvementRoles),
+          openAtMs:
+            fps.openAt !== undefined
+              ? toStageTimestampMillis(fps.openAt)
+              : toStageTimestampMillis(form?.submissionOpenAt),
+          closeAtMs:
+            fps.closeAt !== undefined
+              ? toStageTimestampMillis(fps.closeAt)
+              : toStageTimestampMillis(form?.submissionCloseAt),
+          nextButtonLabel: customBtn || 'Kirim Halaman 1',
+          takeItemListId: takeId,
+          takeItemListTitle: takeTitle,
+          bannerUrl: globalBannerUrl,
+          breakQuestion: null,
+          questions: stageQuestions,
+          inputQuestions: stageQuestions.filter((q) => !isNonInputQuestionType(q.type)),
+          firstVisualPage,
+        });
+      } else {
+        const pb = (lastSlice.breakItem?.pageBreakSettings ?? {}) as PageBreakSettings;
+        const stageId =
+          stageIndex === 0
+            ? 'stage_1'
+            : typeof pb.stageId === 'string' && pb.stageId.trim()
+              ? pb.stageId.trim()
+              : lastSlice.breakItem?.id || `stage_${stageIndex + 1}`;
+        const gateCondition: StageGateCondition =
+          stageIndex === 0
+            ? 'none'
+            : pb.gateCondition === 'none' ||
+                pb.gateCondition === 'submitted' ||
+                pb.gateCondition === 'approved'
+              ? pb.gateCondition
+              : 'approved';
+        const takeId = cleanOptionalId(pb.takeItemListId);
+        const takeTitle = takeId ? cleanOptionalId(pb.takeItemListTitle) : null;
+        const rawLabel =
+          typeof pb.nextButtonLabel === 'string' ? pb.nextButtonLabel.trim() : '';
+        const customBtn = rawLabel && rawLabel !== 'Berikutnya' ? rawLabel : '';
+
+        stages.push({
+          stageId,
+          stageIndex,
+          title:
+            lastSlice.breakItem?.title?.trim() ||
+            `Halaman ${lastSlice.pageIndex + 1}`,
+          description:
+            typeof lastSlice.breakItem?.description === 'string'
+              ? lastSlice.breakItem.description
+              : '',
+          gateCondition,
+          approvementEnabled: Boolean(pb.approvementEnabled),
+          approvementRoles: normalizeRoles(pb.approvementRoles),
+          openAtMs: toStageTimestampMillis(pb.openAt),
+          closeAtMs: toStageTimestampMillis(pb.closeAt),
+          nextButtonLabel: customBtn || `Kirim Halaman ${lastSlice.pageIndex + 1}`,
+          takeItemListId: takeId,
+          takeItemListTitle: takeTitle,
+          bannerUrl: globalBannerUrl,
+          breakQuestion: lastSlice.breakItem,
+          questions: stageQuestions,
+          inputQuestions: stageQuestions.filter((q) => !isNonInputQuestionType(q.type)),
+          firstVisualPage,
+        });
+      }
+
+      pendingSlices = [];
+    }
+
+    if (stages.length === 1) {
+      const only = stages[0];
+      const hasDefaultStageBtn = /^Kirim Halaman \d+$/.test(only.nextButtonLabel);
+      if (!only.nextButtonLabel || hasDefaultStageBtn) {
+        only.nextButtonLabel = 'Kirim Formulir';
+      }
+      if (only.firstVisualPage && slices.length === 1) {
+        only.firstVisualPage.nextButtonLabel = only.nextButtonLabel;
+      }
+    }
+
+    return stages;
+  }
+
+  // Legacy path (when firstPageSettings is not yet set on existing forms)
   const stage1Questions: Q[] = [];
   const stages: FormStageDefinition<Q>[] = [
     {
@@ -158,15 +360,9 @@ export function extractFormStages<Q extends StageSourceQuestion>(
       openAtMs: toStageTimestampMillis(form?.submissionOpenAt),
       closeAtMs: toStageTimestampMillis(form?.submissionCloseAt),
       nextButtonLabel: 'Kirim Halaman 1',
-      takeItemListId:
-        typeof form?.takeItemListId === 'string' && form.takeItemListId.trim()
-          ? form.takeItemListId.trim()
-          : null,
-      takeItemListTitle:
-        typeof form?.takeItemListTitle === 'string' && form.takeItemListTitle.trim()
-          ? form.takeItemListTitle.trim()
-          : null,
-      bannerUrl: typeof form?.bannerUrl === 'string' ? form.bannerUrl : '',
+      takeItemListId: cleanOptionalId(form?.takeItemListId),
+      takeItemListTitle: cleanOptionalId(form?.takeItemListTitle),
+      bannerUrl: globalBannerUrl,
       breakQuestion: null,
       questions: stage1Questions,
       inputQuestions: [],
@@ -187,16 +383,10 @@ export function extractFormStages<Q extends StageSourceQuestion>(
         settings.gateCondition === 'approved'
           ? settings.gateCondition
           : 'approved';
-      const takeItemListId =
-        typeof settings.takeItemListId === 'string' && settings.takeItemListId.trim()
-          ? settings.takeItemListId.trim()
-          : null;
-      const takeItemListTitle =
-        takeItemListId &&
-        typeof settings.takeItemListTitle === 'string' &&
-        settings.takeItemListTitle.trim()
-          ? settings.takeItemListTitle.trim()
-          : null;
+      const takeItemListId = cleanOptionalId(settings.takeItemListId);
+      const takeItemListTitle = takeItemListId
+        ? cleanOptionalId(settings.takeItemListTitle)
+        : null;
 
       stages.push({
         stageId,
@@ -214,7 +404,7 @@ export function extractFormStages<Q extends StageSourceQuestion>(
             : `Kirim Halaman ${nextIndex + 1}`,
         takeItemListId,
         takeItemListTitle,
-        bannerUrl: typeof settings.bannerUrl === 'string' ? settings.bannerUrl : '',
+        bannerUrl: globalBannerUrl,
         breakQuestion: q,
         questions: [],
         inputQuestions: [],

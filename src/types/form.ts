@@ -161,6 +161,7 @@ export interface PageBreakSettings {
   mode: PageBreakMode;
   stageId?: string;
   gateCondition?: StageGateCondition;
+  allowSkipNextTime?: boolean;
   approvementEnabled?: boolean;
   approvementRoles?: ApprovementRole[];
   openAt?: string | null;
@@ -169,6 +170,21 @@ export interface PageBreakSettings {
   takeItemListId?: string | null;
   takeItemListTitle?: string | null;
   bannerUrl?: string;
+}
+
+export interface FirstPageSettings {
+  title?: string;
+  description?: string;
+  mode?: PageBreakMode;
+  gateCondition?: StageGateCondition;
+  allowSkipNextTime?: boolean;
+  approvementEnabled?: boolean;
+  approvementRoles?: ApprovementRole[];
+  openAt?: string | null;
+  closeAt?: string | null;
+  nextButtonLabel?: string;
+  takeItemListId?: string | null;
+  takeItemListTitle?: string | null;
 }
 
 export interface ChoiceSettings {
@@ -320,6 +336,7 @@ export interface FormSummary {
   hasSensitiveVaultPassword?: boolean;
   sensitiveVaultUpdatedAt?: Timestamp | null;
   bannerUrl?: string;
+  firstPageSettings?: FirstPageSettings | null;
   stageCount?: number;
   hasStageApprovement?: boolean;
 }
@@ -570,6 +587,7 @@ export interface FormTemplateSettingsSnapshot {
   submissionTargetDeadlineMode?: SubmissionTargetDeadlineMode;
   submissionTargetFixedDeadlineAt?: string | null;
   bannerUrl?: string;
+  firstPageSettings?: FirstPageSettings | null;
 }
 
 export interface FormTemplateSummary {

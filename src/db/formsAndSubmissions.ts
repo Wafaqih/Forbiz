@@ -66,6 +66,7 @@ import {
   type DateQuestionSettings,
   type FileAttachmentItem,
   type FileAttachmentSettings,
+  type FirstPageSettings,
   type FormStatus,
   type ImageAlignment,
   type ImageContentSettings,
@@ -248,6 +249,7 @@ export function serializeFormSummary(
       ? row.sensitiveVaultUpdatedAt.toISOString()
       : null,
     bannerUrl: row.bannerUrl ?? '',
+    firstPageSettings: (row.firstPageSettings as FirstPageSettings | null) ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -908,6 +910,65 @@ function sanitizeSectionSettings(
   };
 }
 
+function sanitizeFirstPageSettings(raw: unknown): FirstPageSettings | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const s = raw as Record<string, unknown>;
+
+  const title =
+    typeof s.title === 'string' && s.title.trim()
+      ? s.title.trim().slice(0, QUESTION_TITLE_MAX_LENGTH)
+      : 'Halaman 1';
+  const description =
+    typeof s.description === 'string'
+      ? s.description.slice(0, QUESTION_DESC_MAX_LENGTH)
+      : '';
+  const mode: PageBreakMode = s.mode === 'stage' ? 'stage' : 'pagination';
+  const allowSkipNextTime = mode === 'pagination' ? Boolean(s.allowSkipNextTime) : false;
+  const rawButtonLabel =
+    typeof s.nextButtonLabel === 'string' ? s.nextButtonLabel.trim().slice(0, 60) : '';
+  const approvementEnabled = Boolean(s.approvementEnabled);
+  const approvementRoles = sanitizeApprovementRoles(s.approvementRoles);
+
+  const parseIsoOrNull = (val: unknown): string | null => {
+    if (typeof val !== 'string' || !val.trim()) return null;
+    const ms = Date.parse(val);
+    if (!Number.isFinite(ms)) return null;
+    return new Date(ms).toISOString();
+  };
+
+  let openAt = parseIsoOrNull(s.openAt);
+  let closeAt = parseIsoOrNull(s.closeAt);
+  if (openAt && closeAt && Date.parse(closeAt) <= Date.parse(openAt)) {
+    closeAt = null;
+  }
+
+  const takeItemListId =
+    typeof s.takeItemListId === 'string' && isSafeId(s.takeItemListId.trim())
+      ? s.takeItemListId.trim()
+      : null;
+  const takeItemListTitle =
+    takeItemListId &&
+    typeof s.takeItemListTitle === 'string' &&
+    s.takeItemListTitle.trim()
+      ? s.takeItemListTitle.trim().slice(0, 200)
+      : null;
+
+  return {
+    title,
+    description,
+    mode,
+    allowSkipNextTime,
+    approvementEnabled,
+    approvementRoles,
+    openAt,
+    closeAt,
+    nextButtonLabel: rawButtonLabel,
+    takeItemListId,
+    takeItemListTitle,
+  };
+}
+
 function sanitizePageBreakSettings(
   raw: Partial<PageBreakSettings> | null | undefined,
   forceNewStageId = false,
@@ -920,6 +981,7 @@ function sanitizePageBreakSettings(
   if (mode === 'pagination') {
     return {
       mode: 'pagination',
+      allowSkipNextTime: Boolean(s?.allowSkipNextTime),
       nextButtonLabel: rawButtonLabel || 'Berikutnya',
     };
   }
@@ -1322,6 +1384,9 @@ export async function ensureFormQuotaColumnsDb(): Promise<void> {
       sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS banner_url text NOT NULL DEFAULT ''`,
     );
     await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS first_page_settings jsonb`,
+    );
+    await db.execute(
       sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS published_at timestamp with time zone`,
     );
     await db.execute(
@@ -1573,13 +1638,63 @@ export async function listFormQuestionsDb(formId: string) {
   }
 }
 
+type DbTxLike = Pick<typeof db, 'select' | 'update'>;
+
+async function syncFormRootColumnsFromPagesTx(tx: DbTxLike, formId: string) {
+  const formRows = await tx
+    .select()
+    .from(forms)
+    .where(eq(forms.id, formId))
+    .limit(1);
+  const formRow = formRows[0];
+  if (!formRow || !formRow.firstPageSettings) return;
+
+  const qRows = await tx
+    .select({
+      id: formQuestions.id,
+      type: formQuestions.type,
+      title: formQuestions.title,
+      description: formQuestions.description,
+      order: formQuestions.order,
+      pageBreakSettings: formQuestions.pageBreakSettings,
+    })
+    .from(formQuestions)
+    .where(eq(formQuestions.formId, formId))
+    .orderBy(asc(formQuestions.order));
+
+  const stages = extractFormStages(formRow, qRows);
+  const firstStage = stages[0];
+  if (!firstStage) return;
+
+  await tx
+    .update(forms)
+    .set({
+      takeItemListId: firstStage.takeItemListId,
+      takeItemListTitle: firstStage.takeItemListId ? firstStage.takeItemListTitle : null,
+      submissionOpenAt: firstStage.openAtMs !== null ? new Date(firstStage.openAtMs) : null,
+      submissionCloseAt: firstStage.closeAtMs !== null ? new Date(firstStage.closeAtMs) : null,
+      approvementEnabled: Boolean(firstStage.approvementEnabled),
+      approvementRoles:
+        firstStage.approvementRoles.length > 0 ? firstStage.approvementRoles : ['owner'],
+      updatedAt: new Date(),
+    })
+    .where(eq(forms.id, formId));
+}
+
 export async function updateFormMetadataDb(
   formId: string,
   ownerId: string,
-  input: { title?: unknown; description?: unknown; bannerUrl?: unknown; nextVersion?: unknown },
+  input: {
+    title?: unknown;
+    description?: unknown;
+    bannerUrl?: unknown;
+    nextVersion?: unknown;
+    firstPageSettings?: unknown;
+  },
 ) {
   try {
-    await assertFormEditable(formId, ownerId);
+    await ensureFormQuotaColumnsDb();
+    const ownedForm = await assertFormEditable(formId, ownerId);
     const cleanTitle = (
       (typeof input.title === 'string' ? input.title.trim() : '') ||
       'Formulir Tanpa Judul'
@@ -1610,7 +1725,40 @@ export async function updateFormMetadataDb(
       setValues.currentVersion = Math.floor(input.nextVersion);
     }
 
-    await db.update(forms).set(setValues).where(eq(forms.id, formId));
+    let hasFirstPageUpdate = false;
+    if (input.firstPageSettings !== undefined) {
+      const cleanFirstPage = sanitizeFirstPageSettings(input.firstPageSettings);
+      const prevFps = ownedForm.firstPageSettings as FirstPageSettings | null;
+      if (prevFps && cleanFirstPage && prevFps.mode !== cleanFirstPage.mode) {
+        const breakRows = await db
+          .select({ id: formQuestions.id })
+          .from(formQuestions)
+          .where(and(eq(formQuestions.formId, formId), eq(formQuestions.type, 'page_break')))
+          .limit(1);
+        if (breakRows.length > 0) {
+          const existingSubs = await db
+            .select({ id: submissions.id })
+            .from(submissions)
+            .where(eq(submissions.formId, formId))
+            .limit(1);
+          if (existingSubs[0]) {
+            throw new AppHttpError(
+              400,
+              'Mode halaman tidak dapat diubah setelah formulir memiliki responden.',
+            );
+          }
+        }
+      }
+      setValues.firstPageSettings = cleanFirstPage;
+      hasFirstPageUpdate = cleanFirstPage !== null;
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.update(forms).set(setValues).where(eq(forms.id, formId));
+      if (hasFirstPageUpdate) {
+        await syncFormRootColumnsFromPagesTx(tx, formId);
+      }
+    });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     logDbError('updateFormMetadataDb', error);
@@ -2315,6 +2463,14 @@ export async function createFormBatchDb(
         sensitiveVaultPasswordHash: sourceForm.sensitiveVaultPasswordHash ?? null,
         sensitiveVaultVersion: sourceForm.sensitiveVaultVersion ?? 1,
         sensitiveVaultUpdatedAt: sourceForm.sensitiveVaultUpdatedAt ?? null,
+        bannerUrl: sourceForm.bannerUrl ?? '',
+        firstPageSettings: sourceForm.firstPageSettings
+          ? {
+              ...(sourceForm.firstPageSettings as FirstPageSettings),
+              takeItemListId: null,
+              takeItemListTitle: null,
+            }
+          : null,
         createdAt: now,
         updatedAt: now,
       });
@@ -2621,6 +2777,10 @@ export async function addFormQuestionDb(
         createdAt: now,
         updatedAt: now,
       });
+
+      if (type === 'page_break') {
+        await syncFormRootColumnsFromPagesTx(tx, formId);
+      }
     });
 
     return id;
@@ -2874,6 +3034,10 @@ export async function saveFormQuestionDb(
 
     if (!updated[0]) {
       throw new AppHttpError(404, 'Pertanyaan tidak ditemukan.');
+    }
+
+    if (qType === 'page_break' || existingQ.type === 'page_break') {
+      await syncFormRootColumnsFromPagesTx(db, formId);
     }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
@@ -3153,6 +3317,9 @@ export async function deleteFormQuestionDb(
     await db
       .delete(formQuestions)
       .where(and(eq(formQuestions.id, questionId), eq(formQuestions.formId, formId)));
+    if (existingQ?.type === 'page_break') {
+      await syncFormRootColumnsFromPagesTx(db, formId);
+    }
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     logDbError('deleteFormQuestionDb', error);
@@ -3181,6 +3348,7 @@ export async function reorderFormQuestionsDb(
             ),
           );
       }
+      await syncFormRootColumnsFromPagesTx(tx, formId);
     });
   } catch (error) {
     if (isAppHttpError(error)) throw error;
@@ -3805,16 +3973,22 @@ export async function submitFormResponseDb(input: {
             }
           }
 
-          if (liveForm.submissionOpenAt && now.getTime() < liveForm.submissionOpenAt.getTime()) {
+          const stageOpenMs =
+            targetStage.openAtMs ??
+            (liveForm.submissionOpenAt ? liveForm.submissionOpenAt.getTime() : null);
+          const stageCloseMs =
+            targetStage.closeAtMs ??
+            (liveForm.submissionCloseAt ? liveForm.submissionCloseAt.getTime() : null);
+          if (stageOpenMs !== null && now.getTime() < stageOpenMs) {
             throw new AppHttpError(
               400,
-              `Formulir belum dibuka untuk pengiriman. Pengisian dibuka pada ${formatScheduleMessageDate(liveForm.submissionOpenAt)}.`,
+              `Formulir belum dibuka untuk pengiriman. Pengisian dibuka pada ${formatScheduleMessageDate(new Date(stageOpenMs))}.`,
             );
           }
-          if (liveForm.submissionCloseAt && now.getTime() > liveForm.submissionCloseAt.getTime()) {
+          if (stageCloseMs !== null && now.getTime() > stageCloseMs) {
             throw new AppHttpError(
               400,
-              `Waktu pengisian formulir telah berakhir pada ${formatScheduleMessageDate(liveForm.submissionCloseAt)}.`,
+              `Waktu pengisian formulir telah berakhir pada ${formatScheduleMessageDate(new Date(stageCloseMs))}.`,
             );
           }
 
@@ -4025,7 +4199,12 @@ export async function submitFormResponseDb(input: {
       }
 
       // Single-stage form (unchanged standard flow)
-      if (requestedStageId && requestedStageId !== 'stage_1') {
+      const singleStage = stages[0];
+      if (
+        requestedStageId &&
+        requestedStageId !== 'stage_1' &&
+        requestedStageId !== singleStage?.stageId
+      ) {
         throw new AppHttpError(400, 'Halaman formulir tidak ditemukan.');
       }
 
@@ -4071,16 +4250,22 @@ export async function submitFormResponseDb(input: {
         }
       }
 
-      if (liveForm.submissionOpenAt && now.getTime() < liveForm.submissionOpenAt.getTime()) {
+      const singleOpenMs =
+        singleStage?.openAtMs ??
+        (liveForm.submissionOpenAt ? liveForm.submissionOpenAt.getTime() : null);
+      const singleCloseMs =
+        singleStage?.closeAtMs ??
+        (liveForm.submissionCloseAt ? liveForm.submissionCloseAt.getTime() : null);
+      if (singleOpenMs !== null && now.getTime() < singleOpenMs) {
         throw new AppHttpError(
           400,
-          `Formulir belum dibuka untuk pengiriman. Pengisian dibuka pada ${formatScheduleMessageDate(liveForm.submissionOpenAt)}.`,
+          `Formulir belum dibuka untuk pengiriman. Pengisian dibuka pada ${formatScheduleMessageDate(new Date(singleOpenMs))}.`,
         );
       }
-      if (liveForm.submissionCloseAt && now.getTime() > liveForm.submissionCloseAt.getTime()) {
+      if (singleCloseMs !== null && now.getTime() > singleCloseMs) {
         throw new AppHttpError(
           400,
-          `Waktu pengisian formulir telah berakhir pada ${formatScheduleMessageDate(liveForm.submissionCloseAt)}.`,
+          `Waktu pengisian formulir telah berakhir pada ${formatScheduleMessageDate(new Date(singleCloseMs))}.`,
         );
       }
 
@@ -6283,6 +6468,12 @@ function sanitizeTemplateSettingsSnapshot(
         : 'respondent',
     submissionTargetFixedDeadlineAt,
     bannerUrl,
+    firstPageSettings:
+      s.firstPageSettings !== undefined
+        ? sanitizeFirstPageSettings(s.firstPageSettings)
+        : base.firstPageSettings !== undefined
+          ? sanitizeFirstPageSettings(base.firstPageSettings)
+          : null,
   };
 }
 
@@ -6452,6 +6643,9 @@ export async function createFormTemplateFromFormDb(
         ? sourceForm.submissionTargetFixedDeadlineAt.toISOString()
         : null,
       bannerUrl: sourceForm.bannerUrl ?? '',
+      firstPageSettings: sourceForm.firstPageSettings
+        ? sanitizeFirstPageSettings(sourceForm.firstPageSettings)
+        : null,
     };
 
     const questionSnapshots: FormTemplateQuestionSnapshot[] = sourceQuestions.map(
@@ -6780,6 +6974,35 @@ export async function createFormFromTemplateDb(
             settings.submissionTargetDeadlineEnabled),
       );
 
+      let restoredFirstPageSettings: FirstPageSettings | null = settings.firstPageSettings
+        ? sanitizeFirstPageSettings(settings.firstPageSettings)
+        : null;
+      if (restoredFirstPageSettings?.takeItemListId) {
+        const listRows = await tx
+          .select({
+            id: takeItemLists.id,
+            title: takeItemLists.title,
+            ownerId: takeItemLists.ownerId,
+          })
+          .from(takeItemLists)
+          .where(eq(takeItemLists.id, restoredFirstPageSettings.takeItemListId))
+          .limit(1);
+        if (listRows[0] && listRows[0].ownerId === ownerId) {
+          restoredFirstPageSettings = {
+            ...restoredFirstPageSettings,
+            takeItemListId: listRows[0].id,
+            takeItemListTitle:
+              listRows[0].title || restoredFirstPageSettings.takeItemListTitle || null,
+          };
+        } else {
+          restoredFirstPageSettings = {
+            ...restoredFirstPageSettings,
+            takeItemListId: null,
+            takeItemListTitle: null,
+          };
+        }
+      }
+
       await tx.insert(forms).values({
         id: newFormId,
         title: cleanTitle,
@@ -6825,6 +7048,7 @@ export async function createFormFromTemplateDb(
             : 'respondent',
         submissionTargetFixedDeadlineAt: restoredFixedDeadlineAt,
         bannerUrl: cleanBannerUrl,
+        firstPageSettings: restoredFirstPageSettings,
         createdAt: now,
         updatedAt: now,
       });

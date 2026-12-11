@@ -24,9 +24,11 @@ import {
 } from '@/src/services/formBuilderService';
 import { formatCurrencyIDR, parseNumericValue } from '@/src/utils/formFieldUtils';
 import { groupItemsByPage, groupItemsBySection } from '@/src/utils/sectionGrouping';
+import { extractFormStages } from '@/src/utils/stageWorkflow';
 import type {
   FormQuestion,
   FormSummary,
+  PageBreakMode,
   UploadFileCategory,
 } from '@/src/types/form';
 
@@ -128,6 +130,30 @@ export function FormPreviewPage() {
     );
   }
 
+  const previewPages = groupItemsByPage(questions, 'preview');
+  const safePageIndex = Math.min(currentPageIndex, Math.max(0, previewPages.length - 1));
+  const activePage = previewPages[safePageIndex] ?? previewPages[0];
+  const previewStages = extractFormStages(form, questions);
+  const fps = form.firstPageSettings ?? null;
+  const hasAnyTakeItem =
+    Boolean(form.takeItemListId) ||
+    previewStages.some((st) => Boolean(st.takeItemListId));
+
+  const nextButtonLabel =
+    safePageIndex === 0
+      ? fps?.nextButtonLabel?.trim() || 'Berikutnya'
+      : activePage?.breakItem?.pageBreakSettings?.nextButtonLabel?.trim() ||
+        'Berikutnya';
+
+  const lastPageCustomSubmitLabel = (() => {
+    if (previewPages.length === 1) {
+      const raw = fps?.nextButtonLabel?.trim();
+      return raw && raw !== 'Berikutnya' ? raw : null;
+    }
+    const raw = activePage?.breakItem?.pageBreakSettings?.nextButtonLabel?.trim();
+    return raw && raw !== 'Berikutnya' ? raw : null;
+  })();
+
   return (
     <div className="w-full min-w-0 max-w-2xl mx-auto space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200">
@@ -197,7 +223,7 @@ export function FormPreviewPage() {
       </div>
 
       <div className="w-full min-w-0 space-y-4">
-        {questions.length === 0 && !form.takeItemListId ? (
+        {questions.length === 0 && !hasAnyTakeItem ? (
           <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500 text-center">
             Formulir ini belum memiliki pertanyaan.
           </div>
@@ -683,32 +709,48 @@ export function FormPreviewPage() {
             </div>
             );
 
-            const pages = groupItemsByPage(questions, 'preview');
-            const safePageIndex = Math.min(currentPageIndex, Math.max(0, pages.length - 1));
-            const activePage = pages[safePageIndex] ?? pages[0];
-            const hasStageBreak = pages.some(
-              (p) => p.breakItem?.pageBreakSettings?.mode === 'stage',
-            );
-            const pageMetas: PageStepMeta[] = pages.map((p, idx) => ({
-              pageIndex: idx,
-              title: p.breakItem?.title?.trim() || `Halaman ${idx + 1}`,
-              description: p.breakItem?.description ?? '',
-              mode: p.breakItem?.pageBreakSettings?.mode ?? 'pagination',
-              gateCondition: p.breakItem?.pageBreakSettings?.gateCondition,
-              bannerUrl:
-                p.breakItem?.pageBreakSettings?.mode === 'stage'
-                  ? p.breakItem.pageBreakSettings.bannerUrl
-                  : undefined,
-            }));
+            const pageMetas: PageStepMeta[] = previewPages.map((p, idx) => {
+              const isLast = idx === previewPages.length - 1;
+              if (idx === 0) {
+                const effectiveMode: PageBreakMode =
+                  previewPages.length === 1 || isLast || fps?.mode === 'stage'
+                    ? 'stage'
+                    : 'pagination';
+                return {
+                  pageIndex: 0,
+                  title: fps?.title?.trim() || 'Halaman 1',
+                  description: typeof fps?.description === 'string' ? fps.description : '',
+                  mode: effectiveMode,
+                  gateCondition: 'none',
+                };
+              }
+              const pb = p.breakItem?.pageBreakSettings;
+              const effectiveMode: PageBreakMode =
+                isLast || pb?.mode === 'stage' ? 'stage' : 'pagination';
+              return {
+                pageIndex: idx,
+                title: p.breakItem?.title?.trim() || `Halaman ${idx + 1}`,
+                description: p.breakItem?.description ?? '',
+                mode: effectiveMode,
+                gateCondition: pb?.gateCondition,
+              };
+            });
 
             const { leadingItems, sections } = groupItemsBySection(
               activePage.items,
               `preview-p${safePageIndex}`,
             );
 
+            const showSinglePageSubheader =
+              previewPages.length === 1 &&
+              Boolean(
+                (fps?.title?.trim() && fps.title.trim() !== 'Halaman 1') ||
+                  fps?.description?.trim(),
+              );
+
             return (
               <>
-                {pages.length > 1 && (
+                {previewPages.length > 1 && (
                   <PageStepNavigator
                     pages={pageMetas}
                     currentPageIndex={safePageIndex}
@@ -718,6 +760,20 @@ export function FormPreviewPage() {
                       window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
                   />
+                )}
+                {showSinglePageSubheader && (
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1">
+                    {fps?.title?.trim() && (
+                      <h2 className="text-sm sm:text-base font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
+                        {fps.title.trim()}
+                      </h2>
+                    )}
+                    {fps?.description?.trim() && (
+                      <p className="text-xs sm:text-sm text-slate-600 whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere]">
+                        <LinkifiedText text={fps.description.trim()} />
+                      </p>
+                    )}
+                  </div>
                 )}
                 {activePage.items.length === 0 ? (
                   <div className="bg-white border border-dashed border-slate-200 rounded-xl p-6 text-xs text-slate-500 text-center">
@@ -746,23 +802,47 @@ export function FormPreviewPage() {
         )}
 
         {(() => {
-          const previewPages = groupItemsByPage(questions, 'preview');
-          const safeIdx = Math.min(currentPageIndex, Math.max(0, previewPages.length - 1));
-          const isEndOfCurrentStage =
-            safeIdx === previewPages.length - 1 ||
-            previewPages[safeIdx + 1]?.breakItem?.pageBreakSettings?.mode === 'stage';
-          if (!isEndOfCurrentStage) return null;
+          let stageTakeItemId: string | null = null;
+          let stageTakeItemTitle: string | null = null;
 
-          let stageTakeItemId: string | null = form.takeItemListId ?? null;
-          let stageTakeItemTitle: string | null = form.takeItemListTitle ?? null;
-          for (let i = safeIdx; i >= 1; i -= 1) {
-            const pb = previewPages[i]?.breakItem?.pageBreakSettings;
-            if (pb?.mode === 'stage') {
-              stageTakeItemId = pb.takeItemListId ?? null;
-              stageTakeItemTitle = pb.takeItemListTitle ?? null;
-              break;
+          if (fps) {
+            const isSubmitBoundary =
+              safePageIndex === previewPages.length - 1 ||
+              (safePageIndex === 0
+                ? fps.mode === 'stage'
+                : previewPages[safePageIndex]?.breakItem?.pageBreakSettings?.mode === 'stage');
+            if (!isSubmitBoundary) return null;
+
+            let boundaryStageIndex = -1;
+            for (let i = 0; i <= safePageIndex; i += 1) {
+              const isBoundary =
+                i === previewPages.length - 1 ||
+                (i === 0
+                  ? fps.mode === 'stage'
+                  : previewPages[i]?.breakItem?.pageBreakSettings?.mode === 'stage');
+              if (isBoundary) boundaryStageIndex += 1;
+            }
+            const matchedStage = previewStages[boundaryStageIndex];
+            stageTakeItemId = matchedStage?.takeItemListId ?? null;
+            stageTakeItemTitle = matchedStage?.takeItemListTitle ?? null;
+          } else {
+            const isEndOfCurrentStage =
+              safePageIndex === previewPages.length - 1 ||
+              previewPages[safePageIndex + 1]?.breakItem?.pageBreakSettings?.mode === 'stage';
+            if (!isEndOfCurrentStage) return null;
+
+            stageTakeItemId = form.takeItemListId ?? null;
+            stageTakeItemTitle = form.takeItemListTitle ?? null;
+            for (let i = safePageIndex; i >= 1; i -= 1) {
+              const pb = previewPages[i]?.breakItem?.pageBreakSettings;
+              if (pb?.mode === 'stage') {
+                stageTakeItemId = pb.takeItemListId ?? null;
+                stageTakeItemTitle = pb.takeItemListTitle ?? null;
+                break;
+              }
             }
           }
+
           if (!stageTakeItemId) return null;
 
           return (
@@ -785,13 +865,8 @@ export function FormPreviewPage() {
       </div>
 
       {(() => {
-        const previewPages = groupItemsByPage(questions, 'preview');
-        const safeIdx = Math.min(currentPageIndex, Math.max(0, previewPages.length - 1));
-        const isFirst = safeIdx === 0;
-        const isLast = safeIdx >= previewPages.length - 1;
-        const nextLabel =
-          previewPages[safeIdx]?.breakItem?.pageBreakSettings?.nextButtonLabel?.trim() ||
-          'Berikutnya';
+        const isFirst = safePageIndex === 0;
+        const isLast = safePageIndex >= previewPages.length - 1;
 
         return (
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -799,7 +874,7 @@ export function FormPreviewPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setCurrentPageIndex(Math.max(0, safeIdx - 1));
+                  setCurrentPageIndex(Math.max(0, safePageIndex - 1));
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 className="px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
@@ -814,12 +889,12 @@ export function FormPreviewPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setCurrentPageIndex(Math.min(previewPages.length - 1, safeIdx + 1));
+                  setCurrentPageIndex(Math.min(previewPages.length - 1, safePageIndex + 1));
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
                 className="px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer"
               >
-                {nextLabel}
+                {nextButtonLabel}
               </button>
             ) : (
               <button
@@ -827,7 +902,9 @@ export function FormPreviewPage() {
                 disabled
                 className="px-5 py-2.5 text-sm font-medium text-white bg-brand-600 opacity-50 rounded-lg cursor-not-allowed"
               >
-                Kirim Formulir (Mode Preview)
+                {lastPageCustomSubmitLabel
+                  ? `${lastPageCustomSubmitLabel} (Mode Preview)`
+                  : 'Kirim Formulir (Mode Preview)'}
               </button>
             )}
           </div>

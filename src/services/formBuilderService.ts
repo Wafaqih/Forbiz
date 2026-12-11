@@ -8,6 +8,7 @@ import {
   type CopySnippetSettings,
   type DateQuestionSettings,
   type FileAttachmentSettings,
+  type FirstPageSettings,
   type FormQuestion,
   type FormSummary,
   type FormTemplateQuestionSnapshot,
@@ -162,6 +163,7 @@ export async function updateFormMetadata(
     description: string;
     bannerUrl?: string;
     nextVersion?: number;
+    firstPageSettings?: FirstPageSettings | null;
   },
 ): Promise<void> {
   const cleanTitle = (input.title.trim() || 'Formulir Tanpa Judul').slice(
@@ -178,6 +180,9 @@ export async function updateFormMetadata(
       ...(typeof input.bannerUrl === 'string' ? { bannerUrl: input.bannerUrl } : {}),
       ...(typeof input.nextVersion === 'number' && input.nextVersion >= 1
         ? { nextVersion: input.nextVersion }
+        : {}),
+      ...(input.firstPageSettings !== undefined
+        ? { firstPageSettings: input.firstPageSettings }
         : {}),
     },
   });

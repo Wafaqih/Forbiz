@@ -87,9 +87,11 @@ import {
 import {
   isNonInputQuestionType,
   type ConsentAnswer,
+  type FirstPageSettings,
   type FormQuestion,
   type FormSummary,
   type MetricsRowAnswer,
+  type PageBreakMode,
   type QuestionAnswerValue,
   type SubmissionRecord,
   type SubmissionTargetRecord,
@@ -99,6 +101,7 @@ import {
   type UploadFileCategory,
   type UploadedFileAnswer,
 } from '@/src/types/form';
+import { toCompatTimestamp } from '@/src/types/timestamp';
 import {
   SOCIAL_URL_MAX_LENGTH,
   SOCIAL_USERNAME_MAX_LENGTH,
@@ -142,6 +145,64 @@ function getTargetBarClass(status: SubmissionTargetStatus): string {
     default:
       return 'bg-brand-600';
   }
+}
+
+function getSkipStorageKey(formId: string, uid: string | null): string {
+  return `forbuz:skip_pages:${formId}:${uid ?? 'guest'}`;
+}
+
+function readSkippedPageKeys(formId: string, uid: string | null): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(getSkipStorageKey(formId, uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSkippedPageKeys(formId: string, uid: string | null, keys: string[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (keys.length === 0) {
+      window.localStorage.removeItem(getSkipStorageKey(formId, uid));
+    } else {
+      window.localStorage.setItem(getSkipStorageKey(formId, uid), JSON.stringify(keys));
+    }
+  } catch {
+    // Ignore localStorage quota/privacy errors gracefully
+  }
+}
+
+function getFillPageSkipKey(page: { breakItem: FormQuestion | null }, pageIndex: number): string {
+  return pageIndex === 0 ? 'page_0' : page.breakItem?.id || `page_${pageIndex}`;
+}
+
+function isFillPageSkippable(
+  page: { breakItem: FormQuestion | null; items: FormQuestion[] },
+  pageIndex: number,
+  totalPages: number,
+  firstPageSettings?: FirstPageSettings | null,
+  stageFirstVisualPage?: { allowSkipNextTime: boolean } | null,
+): boolean {
+  if (pageIndex >= totalPages - 1) return false;
+  const hasRequired = page.items.some(
+    (q) => !isNonInputQuestionType(q.type) && Boolean(q.required),
+  );
+  if (hasRequired) return false;
+  if (pageIndex === 0) {
+    return Boolean(
+      stageFirstVisualPage?.allowSkipNextTime ?? firstPageSettings?.allowSkipNextTime,
+    );
+  }
+  return (
+    page.breakItem?.pageBreakSettings?.mode !== 'stage' &&
+    Boolean(page.breakItem?.pageBreakSettings?.allowSkipNextTime)
+  );
 }
 
 export function FormFillPage() {
@@ -222,6 +283,8 @@ export function FormFillPage() {
   const autoPromptedTargetFormRef = useRef<string | null>(null);
   const autoPromptedAuthTargetFormRef = useRef<string | null>(null);
   const autoSelectedTeamRef = useRef<string | null>(null);
+  const [skippedPageKeys, setSkippedPageKeys] = useState<string[]>([]);
+  const autoSkippedInitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!formId) return;
@@ -406,14 +469,129 @@ export function FormFillPage() {
     ? computeStageProgressSummary(stages, stageProgressSubmission?.stageStates, nowMs)
     : null;
 
-  const activeStageTakeItemListId =
-    isStagedForm && activeStage
-      ? activeStage.takeItemListId ?? null
-      : form?.takeItemListId ?? null;
-  const activeStageTakeItemListTitle =
-    isStagedForm && activeStage
-      ? activeStage.takeItemListTitle ?? null
-      : form?.takeItemListTitle ?? null;
+  const activeStageTakeItemListId = activeStage
+    ? activeStage.takeItemListId ?? null
+    : form?.takeItemListId ?? null;
+  const activeStageTakeItemListTitle = activeStage
+    ? activeStage.takeItemListTitle ?? null
+    : form?.takeItemListTitle ?? null;
+
+  const effectiveScheduleForm =
+    !isStagedForm && form?.firstPageSettings && activeStage
+      ? {
+          ...form,
+          submissionOpenAt:
+            activeStage.openAtMs !== null ? toCompatTimestamp(activeStage.openAtMs) : null,
+          submissionCloseAt:
+            activeStage.closeAtMs !== null ? toCompatTimestamp(activeStage.closeAtMs) : null,
+        }
+      : form;
+
+  const stageQuestionsSource = isStagedForm
+    ? (activeStage?.questions ?? [])
+    : questions;
+  const formPages = groupItemsByPage(
+    stageQuestionsSource,
+    isStagedForm ? `stage-${safeStageIndex}` : 'fill',
+  );
+  const safePageIndex = Math.min(currentPageIndex, Math.max(0, formPages.length - 1));
+  const activePage = formPages[safePageIndex] ?? formPages[0];
+  const isMultiPageForm = formPages.length > 1;
+  const isFirstFormPage = safePageIndex === 0;
+  const isLastFormPage = safePageIndex >= formPages.length - 1;
+  const activePageSkipKey = activePage
+    ? getFillPageSkipKey(activePage, safePageIndex)
+    : 'page_0';
+  const isCurrentPageSkippable = activePage
+    ? isFillPageSkippable(
+        activePage,
+        safePageIndex,
+        formPages.length,
+        form?.firstPageSettings,
+        safePageIndex === 0 ? activeStage?.firstVisualPage : null,
+      )
+    : false;
+  const isCurrentPageMarkedSkip =
+    isCurrentPageSkippable && skippedPageKeys.includes(activePageSkipKey);
+
+  useEffect(() => {
+    if (!form?.id) {
+      setSkippedPageKeys([]);
+      return;
+    }
+    setSkippedPageKeys(readSkippedPageKeys(form.id, profileUid));
+  }, [form?.id, profileUid]);
+
+  useEffect(() => {
+    if (
+      !form?.id ||
+      loading ||
+      revisionChecking ||
+      revisionTarget ||
+      stageProgressSubmission ||
+      submittedId ||
+      requestedStageParam ||
+      formPages.length <= 1 ||
+      (isStagedForm && Boolean(profileUid) && !stageProgressLoaded)
+    ) {
+      return;
+    }
+
+    const initKey = `${form.id}:${profileUid ?? 'guest'}:s${safeStageIndex}`;
+    if (autoSkippedInitKeyRef.current === initKey) return;
+    autoSkippedInitKeyRef.current = initKey;
+
+    const savedKeys = readSkippedPageKeys(form.id, profileUid);
+    if (savedKeys.length === 0) return;
+
+    let targetIdx = 0;
+    while (targetIdx < formPages.length - 1) {
+      const candidatePage = formPages[targetIdx];
+      const key = getFillPageSkipKey(candidatePage, targetIdx);
+      const eligible = isFillPageSkippable(
+        candidatePage,
+        targetIdx,
+        formPages.length,
+        form.firstPageSettings,
+        targetIdx === 0 ? activeStage?.firstVisualPage : null,
+      );
+      if (eligible && savedKeys.includes(key)) {
+        targetIdx += 1;
+      } else {
+        break;
+      }
+    }
+
+    if (targetIdx > 0) {
+      setCurrentPageIndex(targetIdx);
+    }
+  }, [
+    activeStage?.firstVisualPage,
+    form?.firstPageSettings,
+    form?.id,
+    formPages,
+    isStagedForm,
+    loading,
+    profileUid,
+    requestedStageParam,
+    revisionChecking,
+    revisionTarget,
+    safeStageIndex,
+    stageProgressLoaded,
+    stageProgressSubmission,
+    submittedId,
+  ]);
+
+  const handleToggleSkipPage = (pageKey: string) => {
+    if (!form?.id) return;
+    setSkippedPageKeys((prev) => {
+      const next = prev.includes(pageKey)
+        ? prev.filter((k) => k !== pageKey)
+        : [...prev, pageKey];
+      writeSkippedPageKeys(form.id, profileUid, next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     const listId = form?.status === 'Published' ? activeStageTakeItemListId : null;
@@ -1006,7 +1184,9 @@ export function FormFillPage() {
       mySubmissionCount >= form.perUserResponseLimit,
   );
   const hasActiveStageJourney = Boolean(isStagedForm && stageProgressSubmission);
-  const scheduleState = form ? getFormScheduleState(form, nowMs) : 'open';
+  const scheduleState = effectiveScheduleForm
+    ? getFormScheduleState(effectiveScheduleForm, nowMs)
+    : 'open';
   const activeTarget = targetState?.activeTarget ?? null;
   const latestCompletedTarget = targetState?.latestCompletedTarget ?? null;
   const isTargetGateApplicable = Boolean(
@@ -1041,7 +1221,8 @@ export function FormFillPage() {
     if (
       !form?.id ||
       !isTargetGateApplicable ||
-      form.takeItemListId ||
+      activeStageTakeItemListId ||
+      (isMultiPageForm && !isLastFormPage) ||
       !profileUid ||
       !targetLoaded ||
       submittedId ||
@@ -1057,9 +1238,11 @@ export function FormFillPage() {
     setConfirmCancelTarget(false);
     setTargetModalMode('create');
   }, [
+    activeStageTakeItemListId,
     activeTarget,
     form?.id,
-    form?.takeItemListId,
+    isLastFormPage,
+    isMultiPageForm,
     isTargetGateApplicable,
     latestCompletedTarget,
     profileUid,
@@ -1134,7 +1317,7 @@ export function FormFillPage() {
         }));
         if (updated.targetQuantity !== prevQty) {
           setTargetWarningNotice(
-            form.takeItemListId
+            activeStageTakeItemListId
               ? `Peringatan: Target pengisian diubah manual dari ${prevQty} menjadi ${updated.targetQuantity}. Perubahan manual tidak menambah atau melepas item yang Anda ambil.`
               : `Peringatan: Target pengisian diubah manual dari ${prevQty} menjadi ${updated.targetQuantity}.`,
           );
@@ -1458,25 +1641,38 @@ export function FormFillPage() {
     }
   };
 
-  const stageQuestionsSource = isStagedForm
-    ? (activeStage?.questions ?? [])
-    : questions;
-  const formPages = groupItemsByPage(
-    stageQuestionsSource,
-    isStagedForm ? `stage-${safeStageIndex}` : 'fill',
-  );
-  const safePageIndex = Math.min(currentPageIndex, Math.max(0, formPages.length - 1));
-  const activePage = formPages[safePageIndex] ?? formPages[0];
-  const isMultiPageForm = formPages.length > 1;
-  const isFirstFormPage = safePageIndex === 0;
-  const isLastFormPage = safePageIndex >= formPages.length - 1;
-  const formPageMetas: PageStepMeta[] = formPages.map((p, idx) => ({
-    pageIndex: idx,
-    title: p.breakItem?.title?.trim() || `Halaman ${idx + 1}`,
-    description: p.breakItem?.description ?? '',
-    mode: 'pagination',
-    locked: idx > safePageIndex,
-  }));
+  const formPageMetas: PageStepMeta[] = formPages.map((p, idx) => {
+    const isLast = idx === formPages.length - 1;
+    const effectiveMode: PageBreakMode = isLast ? 'stage' : 'pagination';
+    if (idx === 0) {
+      const fvp = activeStage?.firstVisualPage;
+      const firstTitle =
+        fvp?.title?.trim() ||
+        (!isStagedForm ? form?.firstPageSettings?.title?.trim() : '') ||
+        p.breakItem?.title?.trim() ||
+        'Halaman 1';
+      const firstDesc =
+        typeof fvp?.description === 'string'
+          ? fvp.description
+          : !isStagedForm && typeof form?.firstPageSettings?.description === 'string'
+            ? form.firstPageSettings.description
+            : p.breakItem?.description ?? '';
+      return {
+        pageIndex: 0,
+        title: firstTitle,
+        description: firstDesc,
+        mode: effectiveMode,
+        locked: false,
+      };
+    }
+    return {
+      pageIndex: idx,
+      title: p.breakItem?.title?.trim() || `Halaman ${idx + 1}`,
+      description: p.breakItem?.description ?? '',
+      mode: effectiveMode,
+      locked: idx > safePageIndex,
+    };
+  });
 
   const stageStepMetas: PageStepMeta[] = isStagedForm
     ? stages.map((st, idx) => {
@@ -1513,9 +1709,8 @@ export function FormFillPage() {
           pageIndex: idx,
           title: st.title,
           description: st.description,
-          mode: idx === 0 ? 'pagination' : 'stage',
+          mode: 'stage',
           gateCondition: st.gateCondition,
-          bannerUrl: idx > 0 ? st.bannerUrl : undefined,
           locked: access.isLocked,
           completed: statusTone === 'success',
           statusTone,
@@ -1581,16 +1776,18 @@ export function FormFillPage() {
         return;
       }
 
-      const currentScheduleState = getFormScheduleState(form, Date.now());
+      const currentScheduleState = effectiveScheduleForm
+        ? getFormScheduleState(effectiveScheduleForm, Date.now())
+        : 'open';
       if (currentScheduleState === 'before_open') {
         setSubmitError(
-          `Formulir belum dibuka untuk pengiriman. Pengisian dibuka pada ${formatIndonesianDateTime(form.submissionOpenAt)}.`,
+          `Formulir belum dibuka untuk pengiriman. Pengisian dibuka pada ${formatIndonesianDateTime(effectiveScheduleForm?.submissionOpenAt)}.`,
         );
         return;
       }
       if (currentScheduleState === 'after_close') {
         setSubmitError(
-          `Waktu pengisian formulir telah berakhir pada ${formatIndonesianDateTime(form.submissionCloseAt)}.`,
+          `Waktu pengisian formulir telah berakhir pada ${formatIndonesianDateTime(effectiveScheduleForm?.submissionCloseAt)}.`,
         );
         return;
       }
@@ -1605,7 +1802,7 @@ export function FormFillPage() {
       profile &&
       !activeTarget
     ) {
-      if (form.takeItemListId) {
+      if (activeStageTakeItemListId) {
         setSubmitError(
           'Ambil item pada daftar item terlebih dahulu sebelum mengirim formulir.',
         );
@@ -1806,9 +2003,9 @@ export function FormFillPage() {
             <p className="mt-1.5 text-sm text-slate-600">
               <strong>{form.title}</strong> hanya dapat dikirim pada jadwal yang ditentukan:{' '}
               <span className="font-medium text-slate-900">
-                {formatIndonesianDateTime(form.submissionOpenAt)}
-                {form.submissionCloseAt
-                  ? ` – ${formatIndonesianDateTime(form.submissionCloseAt)}`
+                {formatIndonesianDateTime(effectiveScheduleForm?.submissionOpenAt)}
+                {effectiveScheduleForm?.submissionCloseAt
+                  ? ` – ${formatIndonesianDateTime(effectiveScheduleForm.submissionCloseAt)}`
                   : ''}
               </span>
               .
@@ -1825,7 +2022,7 @@ export function FormFillPage() {
             <p className="mt-1.5 text-sm text-slate-600">
               Waktu pengisian dan pengiriman untuk <strong>{form.title}</strong> telah berakhir pada{' '}
               <span className="font-medium text-slate-900">
-                {formatIndonesianDateTime(form.submissionCloseAt)}
+                {formatIndonesianDateTime(effectiveScheduleForm?.submissionCloseAt)}
               </span>
               .
             </p>
@@ -1921,7 +2118,7 @@ export function FormFillPage() {
                 Masuk untuk Mengisi Formulir
               </h1>
               <p className="mt-1.5 text-sm text-slate-600">
-                {form.takeItemListId ? (
+                {activeStageTakeItemListId ? (
                   <>
                     Formulir <strong>{form.title}</strong> terhubung dengan daftar item dan target pengisian. Masuk ke akun terdaftar untuk mengambil item dan mengisi formulir.
                   </>
@@ -1942,7 +2139,7 @@ export function FormFillPage() {
                 type="button"
                 onClick={() =>
                   openAuthPrompt(
-                    form.takeItemListId
+                    activeStageTakeItemListId
                       ? 'Masuk ke Forbuz untuk mengambil item, mencatat target pengisian, dan mengisi formulir ini.'
                       : 'Masuk ke Forbuz untuk menetapkan target pengisian sebelum mengisi formulir ini.',
                   )
@@ -1951,9 +2148,13 @@ export function FormFillPage() {
               >
                 Masuk ke Akun
               </button>
-              {form.takeItemListId && (
+              {activeStageTakeItemListId && (
                 <Link
-                  to={`/take/${form.takeItemListId}?returnTo=${encodeURIComponent(`/f/${form.id}`)}`}
+                  to={`/take/${activeStageTakeItemListId}?returnTo=${encodeURIComponent(
+                    isStagedForm && activeStage
+                      ? `/f/${form.id}?stage=${encodeURIComponent(activeStage.stageId)}`
+                      : `/f/${form.id}`,
+                  )}`}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors"
                 >
                   <ExternalLink className="w-3.5 h-3.5" />
@@ -2208,7 +2409,7 @@ export function FormFillPage() {
                           <Target className="w-4 h-4 text-brand-600 shrink-0" />
                           <span>Target Pengisian</span>
                         </div>
-                        {!form.takeItemListId && (
+                        {!activeStageTakeItemListId && (
                           <button
                             type="button"
                             onClick={() => openEditTargetModal(activeTarget)}
@@ -2232,7 +2433,7 @@ export function FormFillPage() {
                           <span className={`font-sans font-medium ${statusMeta.textClass}`}>
                             {statusMeta.label}
                           </span>
-                          {form.takeItemListId && (
+                          {activeStageTakeItemListId && (
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="font-sans text-slate-500">
@@ -2262,7 +2463,7 @@ export function FormFillPage() {
                         />
                       </div>
 
-                      {form.takeItemListId &&
+                      {activeStageTakeItemListId &&
                         myTakenCount > 0 &&
                         activeTarget.targetQuantity !== myTakenCount && (
                           <p className="text-xs text-amber-700 flex items-center gap-1.5">
@@ -2297,9 +2498,13 @@ export function FormFillPage() {
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
-                        {form.takeItemListId ? (
+                        {activeStageTakeItemListId ? (
                           <Link
-                            to={`/take/${form.takeItemListId}?returnTo=${encodeURIComponent(`/f/${form.id}`)}`}
+                            to={`/take/${activeStageTakeItemListId}?returnTo=${encodeURIComponent(
+                              isStagedForm && activeStage
+                                ? `/f/${form.id}?stage=${encodeURIComponent(activeStage.stageId)}`
+                                : `/f/${form.id}`,
+                            )}`}
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors whitespace-nowrap"
                           >
                             <Layers className="w-3.5 h-3.5" />
@@ -2323,14 +2528,14 @@ export function FormFillPage() {
                       <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                         <Target className="w-4 h-4 text-brand-600 shrink-0" />
                         <span>
-                          {form.takeItemListId
+                          {activeStageTakeItemListId
                             ? 'Ambil Item untuk Memulai Target'
                             : 'Target Pengisian Belum Ditetapkan'}
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 whitespace-pre-line">
                         {form.submissionTargetDescription ||
-                          (form.takeItemListId
+                          (activeStageTakeItemListId
                             ? 'Ambil item pada daftar item terhubung untuk membuat dan menyesuaikan target pengisian Anda secara otomatis.'
                             : 'Tetapkan target jumlah pengisian terlebih dahulu sebelum mengirim formulir.')}
                       </p>
@@ -2342,9 +2547,13 @@ export function FormFillPage() {
                         )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-auto">
-                      {form.takeItemListId ? (
+                      {activeStageTakeItemListId ? (
                         <Link
-                          to={`/take/${form.takeItemListId}?returnTo=${encodeURIComponent(`/f/${form.id}`)}`}
+                          to={`/take/${activeStageTakeItemListId}?returnTo=${encodeURIComponent(
+                            isStagedForm && activeStage
+                              ? `/f/${form.id}?stage=${encodeURIComponent(activeStage.stageId)}`
+                              : `/f/${form.id}`,
+                          )}`}
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors whitespace-nowrap"
                         >
                           <Layers className="w-3.5 h-3.5" />
@@ -3578,6 +3787,24 @@ export function FormFillPage() {
               }
 
               const isStageFieldsReadOnly = Boolean(isStagedForm && stageAccess?.isReadOnly);
+              const singlePageSubheaderTitle =
+                !isStagedForm && !isMultiPageForm
+                  ? (activeStage?.firstVisualPage?.title?.trim() ||
+                      form.firstPageSettings?.title?.trim() ||
+                      '')
+                  : '';
+              const singlePageSubheaderDesc =
+                !isStagedForm && !isMultiPageForm
+                  ? (activeStage?.firstVisualPage?.description?.trim() ||
+                      form.firstPageSettings?.description?.trim() ||
+                      '')
+                  : '';
+              const showSinglePageSubheader = Boolean(
+                !isStagedForm &&
+                  !isMultiPageForm &&
+                  ((singlePageSubheaderTitle && singlePageSubheaderTitle !== 'Halaman 1') ||
+                    singlePageSubheaderDesc),
+              );
 
               return (
                 <>
@@ -3594,6 +3821,20 @@ export function FormFillPage() {
                         }
                       }}
                     />
+                  )}
+                  {showSinglePageSubheader && (
+                    <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-1">
+                      {singlePageSubheaderTitle && (
+                        <h2 className="text-sm sm:text-base font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
+                          {singlePageSubheaderTitle}
+                        </h2>
+                      )}
+                      {singlePageSubheaderDesc && (
+                        <p className="text-xs sm:text-sm text-slate-600 whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere]">
+                          <LinkifiedText text={singlePageSubheaderDesc} />
+                        </p>
+                      )}
+                    </div>
                   )}
                   <fieldset
                     disabled={isStageFieldsReadOnly}
@@ -3670,7 +3911,16 @@ export function FormFillPage() {
               </div>
             )}
 
-            {!(isStagedForm && stageAccess?.isLocked) && (
+            {!(isStagedForm && stageAccess?.isLocked) && (() => {
+              const nextPageBtnLabel =
+                safePageIndex === 0
+                  ? activeStage?.firstVisualPage?.nextButtonLabel?.trim() ||
+                    form.firstPageSettings?.nextButtonLabel?.trim() ||
+                    'Berikutnya'
+                  : activePage?.breakItem?.pageBreakSettings?.nextButtonLabel?.trim() ||
+                    'Berikutnya';
+
+              return (
               <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
                 {!isFirstFormPage ? (
                   <button
@@ -3686,14 +3936,26 @@ export function FormFillPage() {
                 )}
 
                 {!isLastFormPage ? (
-                  <button
-                    type="button"
-                    onClick={handleNextPage}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                  >
-                    {activePage?.breakItem?.pageBreakSettings?.nextButtonLabel?.trim() ||
-                      'Berikutnya'}
-                  </button>
+                  <div className="flex flex-wrap items-center justify-end gap-3 ml-auto">
+                    {isCurrentPageSkippable && (
+                      <label className="inline-flex items-center gap-2 text-xs text-slate-600 hover:text-slate-900 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={isCurrentPageMarkedSkip}
+                          onChange={() => handleToggleSkipPage(activePageSkipKey)}
+                          className="w-4 h-4 accent-brand-600 rounded border-slate-300 cursor-pointer"
+                        />
+                        <span>Lewati halaman ini di pengisian berikutnya</span>
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleNextPage}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {nextPageBtnLabel}
+                    </button>
+                  </div>
                 ) : isStagedForm && stageAccess?.isReadOnly ? (() => {
                   const nextIdx = safeStageIndex + 1;
                   const nextUnlocked =
@@ -3728,11 +3990,12 @@ export function FormFillPage() {
                           : activeStage?.nextButtonLabel || `Kirim ${activeStage?.title ?? 'Halaman'}`
                         : revisionTarget
                           ? 'Kirim Ulang Revisi'
-                          : 'Kirim Formulir'}
+                          : activeStage?.nextButtonLabel || 'Kirim Formulir'}
                   </button>
                 )}
               </div>
-            )}
+              );
+            })()}
           </form>
         )}
       </main>
@@ -3782,20 +4045,24 @@ export function FormFillPage() {
                   <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <p>
                     <strong>Peringatan:</strong> Mengubah target secara manual akan dicatat pada riwayat dan mengirim notifikasi peringatan.
-                    {form.takeItemListId
+                    {activeStageTakeItemListId
                       ? ` Perubahan manual tidak menambah atau melepas item yang Anda ambil (saat ini: ${myTakenCount} item).`
                       : ''}
                   </p>
                 </div>
               )}
 
-              {targetModalMode === 'create' && form.takeItemListId && (
+              {targetModalMode === 'create' && activeStageTakeItemListId && (
                 <div className="flex items-start justify-between gap-3 p-3 rounded-lg bg-brand-50/60 border border-brand-200 text-xs text-slate-700">
                   <p>
                     Anda juga dapat langsung klik <strong>Ambil</strong> pada daftar item agar target dibuat dan bertambah otomatis (+1 per item).
                   </p>
                   <Link
-                    to={`/take/${form.takeItemListId}?returnTo=${encodeURIComponent(`/f/${form.id}`)}`}
+                    to={`/take/${activeStageTakeItemListId}?returnTo=${encodeURIComponent(
+                      isStagedForm && activeStage
+                        ? `/f/${form.id}?stage=${encodeURIComponent(activeStage.stageId)}`
+                        : `/f/${form.id}`,
+                    )}`}
                     onClick={() => setTargetModalMode(null)}
                     className="font-semibold text-brand-700 hover:text-brand-800 whitespace-nowrap shrink-0"
                   >
@@ -3832,7 +4099,7 @@ export function FormFillPage() {
                 {targetModalMode === 'edit' && activeTarget && (
                   <p className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
                     Sudah tercatat: {activeTarget.completedQuantity}
-                    {form.takeItemListId ? ` · Item diambil: ${myTakenCount}` : ''}
+                    {activeStageTakeItemListId ? ` · Item diambil: ${myTakenCount}` : ''}
                   </p>
                 )}
               </div>

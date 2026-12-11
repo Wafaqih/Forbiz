@@ -11,6 +11,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import type { PdfWatermarkConfig } from '../config/plans.ts';
+import type { FirstPageSettings } from '../types/form.ts';
 
 // ============================================================================
 // Billing & Subscriptions (Existing - Preserved Verbatim)
@@ -394,6 +395,7 @@ export const forms = pgTable(
     }),
     allowEditAnswers: boolean('allow_edit_answers').notNull().default(false),
     bannerUrl: text('banner_url').notNull().default(''),
+    firstPageSettings: jsonb('first_page_settings').$type<FirstPageSettings | null>(),
     publishedAt: timestamp('published_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -480,6 +482,7 @@ export interface FormTemplateSettingsSnapshot {
   submissionTargetDeadlineMode?: 'respondent' | 'owner';
   submissionTargetFixedDeadlineAt?: string | null;
   bannerUrl?: string;
+  firstPageSettings?: FirstPageSettings | null;
 }
 
 export interface FormTemplateQuestionSnapshot {

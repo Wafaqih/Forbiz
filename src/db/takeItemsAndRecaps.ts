@@ -2065,7 +2065,12 @@ async function assertSharedTakeItemListAccess(
     .from(forms)
     .where(inArray(forms.id, allowedIds));
 
-  let linked = formRows.some((f) => f.takeItemListId === listId);
+  let linked = formRows.some(
+    (f) =>
+      f.takeItemListId === listId ||
+      (f.firstPageSettings as { takeItemListId?: string | null } | null)?.takeItemListId ===
+        listId,
+  );
   if (!linked && allowedIds.length > 0) {
     const stageBreakRows = await db
       .select({ pageBreakSettings: formQuestions.pageBreakSettings })
@@ -2077,8 +2082,8 @@ async function assertSharedTakeItemListAccess(
         ),
       );
     linked = stageBreakRows.some((row) => {
-      const settings = row.pageBreakSettings as { mode?: string; takeItemListId?: string | null } | null;
-      return settings?.mode === 'stage' && settings.takeItemListId === listId;
+      const settings = row.pageBreakSettings as { takeItemListId?: string | null } | null;
+      return settings?.takeItemListId === listId;
     });
   }
   if (!linked) {
