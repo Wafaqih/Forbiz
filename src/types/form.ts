@@ -104,6 +104,14 @@ export interface CopySnippetSettings {
   monospace?: boolean;
 }
 
+export interface FileAttachmentItem {
+  id?: string;
+  fileName: string;
+  fileUrl: string;
+  fileSize?: number;
+  contentType?: string;
+}
+
 export interface FileAttachmentSettings {
   title?: string;
   description?: string;
@@ -111,6 +119,7 @@ export interface FileAttachmentSettings {
   fileUrl: string;
   fileSize?: number;
   contentType?: string;
+  files?: FileAttachmentItem[];
   buttonLabel?: string;
 }
 
@@ -258,6 +267,23 @@ export type TakeItemSelectionMode = 'single' | 'custom' | 'unlimited';
 export type ApprovementRole = 'owner' | 'partner' | 'client';
 export type ApprovalStatus = 'pending' | 'approved' | 'revision' | 'rejected';
 
+export type CustomConditionTone =
+  | 'blue'
+  | 'emerald'
+  | 'amber'
+  | 'red'
+  | 'violet'
+  | 'teal'
+  | 'rose'
+  | 'slate';
+
+export interface CustomConditionDefinition {
+  id: string;
+  label: string;
+  tone: CustomConditionTone;
+  description?: string;
+}
+
 export interface FormSummary {
   id: string;
   title: string;
@@ -285,6 +311,7 @@ export interface FormSummary {
   submissionCloseAt?: Timestamp | null;
   approvementEnabled?: boolean;
   approvementRoles?: ApprovementRole[];
+  customConditions?: CustomConditionDefinition[];
   submissionTargetEnabled?: boolean;
   submissionTargetDescription?: string;
   submissionTargetDeadlineEnabled?: boolean;
@@ -437,6 +464,12 @@ export interface SubmissionSummary {
   approvalByName?: string | null;
   approvalUpdatedAt?: Timestamp | null;
   revisionSubmittedAt?: Timestamp | null;
+  customConditionId?: string | null;
+  customConditionLabel?: string | null;
+  customConditionTone?: CustomConditionTone | null;
+  customConditionNote?: string;
+  customConditionUpdatedAt?: Timestamp | null;
+  customConditionUpdatedByName?: string | null;
   submissionTargetId?: string | null;
   stageStates?: Record<string, SubmissionStageState>;
 }

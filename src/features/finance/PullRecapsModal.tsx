@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import type { RecapRecord, RecapShareRecord } from '@/src/types/recap';
+import { formatRecapConditionFilterSummary } from '@/src/utils/customCondition';
 import { formatIndonesianDateTime } from '@/src/utils/date';
 import { useModalFocusTrap } from '@/src/utils/useModalFocusTrap';
 
@@ -219,6 +220,19 @@ export function PullRecapsModal({
                         {filteredRecaps.map((recap) => {
                           const checked = selectedRecapIds.includes(recap.id);
                           const isQuota = recap.summaryData?.recapBasis === 'quota';
+                          const condLabelMap = new Map<string, string>();
+                          for (const s of recap.summaryData?.submissions ?? []) {
+                            if (s.customConditionId && s.customConditionLabel) {
+                              condLabelMap.set(
+                                s.customConditionId,
+                                s.customConditionLabel,
+                              );
+                            }
+                          }
+                          const condFilterText = formatRecapConditionFilterSummary(
+                            recap.summaryData?.conditionFilter,
+                            condLabelMap,
+                          );
                           return (
                             <label
                               key={recap.id}
@@ -242,6 +256,7 @@ export function PullRecapsModal({
                                     ? `${recap.summaryData?.totalQuota ?? 0} Kuota`
                                     : `${recap.summaryData?.totalSubmissions ?? 0} Jawaban`}{' '}
                                   · {formatIndonesianDateTime(recap.createdAt)}
+                                  {condFilterText ? ` · ${condFilterText}` : ''}
                                 </p>
                               </div>
                             </label>

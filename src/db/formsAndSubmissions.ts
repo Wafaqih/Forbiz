@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, notInArray, or, sql } from 'drizzle-orm';
 import {
   AppHttpError,
   isAppHttpError,
@@ -64,6 +64,7 @@ import {
   type ContentBlockVariant,
   type CopySnippetSettings,
   type DateQuestionSettings,
+  type FileAttachmentItem,
   type FileAttachmentSettings,
   type FormStatus,
   type ImageAlignment,
@@ -92,6 +93,11 @@ import {
   type VideoEmbedSettings,
   type WhatsAppQuestionSettings,
 } from '../types/form.ts';
+import {
+  CUSTOM_CONDITION_NOTE_MAX,
+  normalizeCustomConditionTone,
+  sanitizeCustomConditionDefinitions,
+} from '../utils/customCondition.ts';
 import type { SocialMediaQuestionSettings, SocialPlatform } from '../types/socialMedia.ts';
 import type {
   DashboardPerformanceSummary,
@@ -99,6 +105,8 @@ import type {
   DashboardTargetSummary,
 } from '../types/dashboard.ts';
 import {
+  CONTENT_ATTACHMENT_MAX_FILES,
+  extractFileNameFromUrl,
   isSafeHttpUrl,
   isValidContentAttachmentUrl,
 } from '../utils/contentMedia.ts';
@@ -193,7 +201,10 @@ export function sanitizeApprovementRoles(raw: unknown): ApprovementRole[] {
   return ordered.length > 0 ? ordered : ['owner'];
 }
 
-export function serializeFormSummary(row: typeof forms.$inferSelect) {
+export function serializeFormSummary(
+  row: typeof forms.$inferSelect,
+  options?: { includeCustomConditions?: boolean },
+) {
   return {
     id: row.id,
     title: row.title,
@@ -215,6 +226,13 @@ export function serializeFormSummary(row: typeof forms.$inferSelect) {
     submissionCloseAt: row.submissionCloseAt ? row.submissionCloseAt.toISOString() : null,
     approvementEnabled: Boolean(row.approvementEnabled),
     approvementRoles: sanitizeApprovementRoles(row.approvementRoles),
+    ...(options?.includeCustomConditions
+      ? {
+          customConditions: sanitizeCustomConditionDefinitions(
+            row.customConditions,
+          ),
+        }
+      : {}),
     submissionTargetEnabled: Boolean(row.submissionTargetEnabled),
     submissionTargetDescription: row.submissionTargetDescription ?? '',
     submissionTargetDeadlineEnabled: Boolean(row.submissionTargetDeadlineEnabled),
@@ -304,6 +322,7 @@ export function serializeBatchGroup(row: typeof batchGroups.$inferSelect) {
 export function serializeSubmission(
   row: typeof submissions.$inferSelect,
   approvementEnabled?: boolean,
+  options?: { includeCustomCondition?: boolean },
 ) {
   const status: ApprovalStatus =
     row.approvalStatus === 'approved' ||
@@ -353,6 +372,20 @@ export function serializeSubmission(
     revisionSubmittedAt: row.revisionSubmittedAt
       ? row.revisionSubmittedAt.toISOString()
       : null,
+    ...(options?.includeCustomCondition
+      ? {
+          customConditionId: row.customConditionId ?? null,
+          customConditionLabel: row.customConditionLabel ?? null,
+          customConditionTone: row.customConditionTone
+            ? normalizeCustomConditionTone(row.customConditionTone)
+            : null,
+          customConditionNote: row.customConditionNote ?? '',
+          customConditionUpdatedAt: row.customConditionUpdatedAt
+            ? row.customConditionUpdatedAt.toISOString()
+            : null,
+          customConditionUpdatedByName: row.customConditionUpdatedByName ?? null,
+        }
+      : {}),
     submissionTargetId: row.submissionTargetId ?? null,
     submittedAt: row.submittedAt.toISOString(),
   };
@@ -721,36 +754,72 @@ export function sanitizeFileAttachmentSettings(
     typeof fa?.description === 'string'
       ? fa.description.trim().slice(0, 300)
       : '';
-  const fileUrl =
-    typeof fa?.fileUrl === 'string' && isValidContentAttachmentUrl(fa.fileUrl.trim())
-      ? fa.fileUrl.trim()
-      : '';
-  const fileName =
-    typeof fa?.fileName === 'string'
-      ? fa.fileName.trim().slice(0, 180)
-      : '';
-  const fileSize =
-    typeof fa?.fileSize === 'number' &&
-    Number.isFinite(fa.fileSize) &&
-    fa.fileSize > 0
-      ? Math.min(100 * 1024 * 1024, Math.round(fa.fileSize))
-      : undefined;
-  const contentType =
-    typeof fa?.contentType === 'string'
-      ? fa.contentType.trim().slice(0, 120)
-      : '';
   const buttonLabel =
     typeof fa?.buttonLabel === 'string'
       ? fa.buttonLabel.trim().slice(0, 40)
       : '';
 
+  const sanitizeFileEntry = (
+    raw: Partial<FileAttachmentItem> | undefined,
+    index: number,
+  ): FileAttachmentItem | null => {
+    const fileUrl =
+      typeof raw?.fileUrl === 'string' && isValidContentAttachmentUrl(raw.fileUrl.trim())
+        ? raw.fileUrl.trim()
+        : '';
+    if (!fileUrl) return null;
+
+    const rawName =
+      typeof raw?.fileName === 'string' ? raw.fileName.trim().slice(0, 180) : '';
+    const fileName =
+      rawName || extractFileNameFromUrl(fileUrl) || `Lampiran File ${index + 1}`;
+    const fileSize =
+      typeof raw?.fileSize === 'number' &&
+      Number.isFinite(raw.fileSize) &&
+      raw.fileSize > 0
+        ? Math.min(100 * 1024 * 1024, Math.round(raw.fileSize))
+        : undefined;
+    const contentType =
+      typeof raw?.contentType === 'string'
+        ? raw.contentType.trim().slice(0, 120)
+        : '';
+    const id =
+      typeof raw?.id === 'string' && raw.id.trim()
+        ? raw.id.trim().slice(0, 64)
+        : undefined;
+
+    return {
+      ...(id ? { id } : {}),
+      fileName,
+      fileUrl,
+      ...(fileSize !== undefined ? { fileSize } : {}),
+      ...(contentType ? { contentType } : {}),
+    };
+  };
+
+  let sanitizedFiles: FileAttachmentItem[] = [];
+  if (Array.isArray(fa?.files)) {
+    sanitizedFiles = fa.files
+      .slice(0, CONTENT_ATTACHMENT_MAX_FILES)
+      .map((entry, idx) => sanitizeFileEntry(entry, idx))
+      .filter((entry): entry is FileAttachmentItem => entry !== null);
+  } else {
+    const legacyEntry = sanitizeFileEntry(fa, 0);
+    if (legacyEntry) {
+      sanitizedFiles = [legacyEntry];
+    }
+  }
+
+  const primary = sanitizedFiles[0];
+
   return {
     ...(title ? { title } : {}),
     ...(description ? { description } : {}),
-    fileName,
-    fileUrl,
-    ...(fileSize !== undefined ? { fileSize } : {}),
-    ...(contentType ? { contentType } : {}),
+    fileName: primary?.fileName ?? '',
+    fileUrl: primary?.fileUrl ?? '',
+    ...(primary?.fileSize !== undefined ? { fileSize: primary.fileSize } : {}),
+    ...(primary?.contentType ? { contentType: primary.contentType } : {}),
+    files: sanitizedFiles,
     ...(buttonLabel ? { buttonLabel } : {}),
   };
 }
@@ -1060,6 +1129,7 @@ function getDefaultQuestionPayload(type: QuestionType, uploadMaxSizeMB = 5) {
           description: '',
           fileName: '',
           fileUrl: '',
+          files: [],
           buttonLabel: 'Unduh File',
         },
       };
@@ -1160,6 +1230,7 @@ export async function ensureFormQuotaColumnsDb(): Promise<void> {
         submission_close_at timestamp with time zone,
         approvement_enabled boolean NOT NULL DEFAULT false,
         approvement_roles jsonb NOT NULL DEFAULT '["owner"]'::jsonb,
+        custom_conditions jsonb NOT NULL DEFAULT '[]'::jsonb,
         submission_target_enabled boolean NOT NULL DEFAULT false,
         submission_target_description text NOT NULL DEFAULT '',
         submission_target_deadline_enabled boolean NOT NULL DEFAULT false,
@@ -1275,7 +1346,31 @@ export async function ensureFormQuotaColumnsDb(): Promise<void> {
       sql`ALTER TABLE form_questions ADD COLUMN IF NOT EXISTS page_break_settings jsonb`,
     );
     await db.execute(
+      sql`ALTER TABLE forms ADD COLUMN IF NOT EXISTS custom_conditions jsonb NOT NULL DEFAULT '[]'::jsonb`,
+    );
+    await db.execute(
       sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS stage_states jsonb`,
+    );
+    await db.execute(
+      sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS custom_condition_id text`,
+    );
+    await db.execute(
+      sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS custom_condition_label text`,
+    );
+    await db.execute(
+      sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS custom_condition_tone text`,
+    );
+    await db.execute(
+      sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS custom_condition_note text NOT NULL DEFAULT ''`,
+    );
+    await db.execute(
+      sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS custom_condition_updated_at timestamp with time zone`,
+    );
+    await db.execute(
+      sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS custom_condition_updated_by_uid text`,
+    );
+    await db.execute(
+      sql`ALTER TABLE submissions ADD COLUMN IF NOT EXISTS custom_condition_updated_by_name text`,
     );
     await ensureBillingSchemaColumnsDb();
     formQuotaColumnsEnsured = true;
@@ -1348,7 +1443,7 @@ export async function listUserFormsDb(
     }
 
     return rows.map((row) => {
-      const summary = serializeFormSummary(row);
+      const summary = serializeFormSummary(row, { includeCustomConditions: true });
       const stats = stageStats.get(row.id);
       if (stats && stats.stageBreaks > 0) {
         return {
@@ -1444,12 +1539,18 @@ export async function createDraftFormDb(
   }
 }
 
-export async function getFormByIdDb(formId: string) {
+export async function getFormByIdDb(formId: string, viewerUid?: string) {
   if (!isSafeId(formId)) return null;
   try {
     await ensureFormQuotaColumnsDb();
     const rows = await db.select().from(forms).where(eq(forms.id, formId)).limit(1);
-    return rows[0] ? serializeFormSummary(rows[0]) : null;
+    return rows[0]
+      ? serializeFormSummary(rows[0], {
+          includeCustomConditions: Boolean(
+            viewerUid && rows[0].ownerId === viewerUid,
+          ),
+        })
+      : null;
   } catch (error) {
     logDbError('getFormByIdDb', error);
     throw new Error('Gagal memuat formulir.', { cause: error });
@@ -2203,6 +2304,7 @@ export async function createFormBatchDb(
         submissionCloseAt: sourceForm.submissionCloseAt ?? null,
         approvementEnabled: Boolean(sourceForm.approvementEnabled),
         approvementRoles: sanitizeApprovementRoles(sourceForm.approvementRoles),
+        customConditions: sanitizeCustomConditionDefinitions(sourceForm.customConditions),
         submissionTargetEnabled: Boolean(sourceForm.submissionTargetEnabled),
         submissionTargetDescription: sourceForm.submissionTargetDescription ?? '',
         submissionTargetDeadlineEnabled: Boolean(sourceForm.submissionTargetDeadlineEnabled),
@@ -3186,8 +3288,9 @@ function serializeSubmissionMasked(
   row: typeof submissions.$inferSelect,
   approvementEnabled: boolean | undefined,
   sensitiveQuestionIds?: Set<string>,
+  options?: { includeCustomCondition?: boolean },
 ) {
-  const base = serializeSubmission(row, approvementEnabled);
+  const base = serializeSubmission(row, approvementEnabled, options);
   return {
     ...base,
     answers: maskSensitiveAnswersMap(base.answers, sensitiveQuestionIds),
@@ -4118,6 +4221,7 @@ export async function getSubmissionByIdDb(submissionId: string, viewerUid: strin
       sub,
       Boolean(formRows[0]?.approvementEnabled),
       sensitiveQuestionIds,
+      { includeCustomCondition: sub.formOwnerId === viewerUid },
     );
   } catch (error) {
     if (isAppHttpError(error)) throw error;
@@ -4946,6 +5050,7 @@ export async function updateSubmissionApprovalDb(input: {
           updatedRow,
           true,
           await getSensitiveQuestionIdsForFormDb(form.id),
+          { includeCustomCondition: true },
         ),
         formId: form.id,
         formTitle: form.title,
@@ -5132,6 +5237,7 @@ export async function listFormSubmissionsDb(formId: string, ownerId: string) {
     throw new AppHttpError(400, 'ID formulir tidak valid.');
   }
   try {
+    await ensureFormQuotaColumnsDb();
     const formRows = await db.select().from(forms).where(eq(forms.id, formId)).limit(1);
     if (formRows[0] && formRows[0].ownerId !== ownerId) {
       throw new AppHttpError(403, 'Anda tidak memiliki akses ke respons formulir ini.');
@@ -5150,12 +5256,319 @@ export async function listFormSubmissionsDb(formId: string, ownerId: string) {
 
     const approvementEnabled = Boolean(formRows[0]?.approvementEnabled);
     return rows.map((row) =>
-      serializeSubmissionMasked(row, approvementEnabled, sensitiveQuestionIds),
+      serializeSubmissionMasked(row, approvementEnabled, sensitiveQuestionIds, {
+        includeCustomCondition: true,
+      }),
     );
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     logDbError('listFormSubmissionsDb', error);
     throw new Error('Gagal memuat respons formulir.', { cause: error });
+  }
+}
+
+export async function updateFormCustomConditionsDb(input: {
+  formId: string;
+  ownerId: string;
+  conditions: unknown;
+}) {
+  if (!isSafeId(input.formId)) {
+    throw new AppHttpError(400, 'ID formulir tidak valid.');
+  }
+  if (!isSafeId(input.ownerId)) {
+    throw new AppHttpError(401, 'Pengguna tidak valid.');
+  }
+  if (!Array.isArray(input.conditions)) {
+    throw new AppHttpError(400, 'Daftar kondisi kustom tidak valid.');
+  }
+
+  try {
+    await ensureFormQuotaColumnsDb();
+    const formRows = await db
+      .select()
+      .from(forms)
+      .where(eq(forms.id, input.formId))
+      .limit(1);
+
+    const form = formRows[0];
+    if (!form) {
+      throw new AppHttpError(404, 'Formulir tidak ditemukan.');
+    }
+    if (form.ownerId !== input.ownerId) {
+      throw new AppHttpError(
+        403,
+        'Hanya pembuat formulir yang dapat mengelola kondisi kustom.',
+      );
+    }
+
+    const sanitized = sanitizeCustomConditionDefinitions(input.conditions);
+    const sanitizedIds = sanitized.map((c) => c.id);
+
+    let targetFormIds = [form.id];
+    if (form.batchGroupId) {
+      const siblingForms = await db
+        .select({ id: forms.id })
+        .from(forms)
+        .where(
+          and(
+            eq(forms.ownerId, input.ownerId),
+            eq(forms.batchGroupId, form.batchGroupId),
+          ),
+        );
+      if (siblingForms.length > 0) {
+        targetFormIds = siblingForms.map((f) => f.id);
+      }
+    }
+
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      await tx
+        .update(forms)
+        .set({
+          customConditions: sanitized,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(forms.ownerId, input.ownerId),
+            inArray(forms.id, targetFormIds),
+          ),
+        );
+
+      for (const cond of sanitized) {
+        await tx
+          .update(submissions)
+          .set({
+            customConditionLabel: cond.label,
+            customConditionTone: cond.tone,
+          })
+          .where(
+            and(
+              eq(submissions.formOwnerId, input.ownerId),
+              inArray(submissions.formId, targetFormIds),
+              eq(submissions.customConditionId, cond.id),
+            ),
+          );
+      }
+
+      if (sanitizedIds.length === 0) {
+        await tx
+          .update(submissions)
+          .set({
+            customConditionId: null,
+            customConditionLabel: null,
+            customConditionTone: null,
+            customConditionNote: '',
+            customConditionUpdatedAt: now,
+            customConditionUpdatedByUid: input.ownerId,
+          })
+          .where(
+            and(
+              eq(submissions.formOwnerId, input.ownerId),
+              inArray(submissions.formId, targetFormIds),
+              isNotNull(submissions.customConditionId),
+            ),
+          );
+      } else {
+        await tx
+          .update(submissions)
+          .set({
+            customConditionId: null,
+            customConditionLabel: null,
+            customConditionTone: null,
+            customConditionNote: '',
+            customConditionUpdatedAt: now,
+            customConditionUpdatedByUid: input.ownerId,
+          })
+          .where(
+            and(
+              eq(submissions.formOwnerId, input.ownerId),
+              inArray(submissions.formId, targetFormIds),
+              isNotNull(submissions.customConditionId),
+              notInArray(submissions.customConditionId, sanitizedIds),
+            ),
+          );
+      }
+    });
+
+    return {
+      conditions: sanitized,
+      affectedFormIds: targetFormIds,
+      ownerId: input.ownerId,
+    };
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('updateFormCustomConditionsDb', error);
+    throw new Error('Gagal menyimpan daftar kondisi kustom.', { cause: error });
+  }
+}
+
+export async function applySubmissionCustomConditionDb(input: {
+  submissionIds: unknown;
+  ownerId: string;
+  actorName?: string | null;
+  conditionId?: unknown;
+  note?: unknown;
+}) {
+  if (!isSafeId(input.ownerId)) {
+    throw new AppHttpError(401, 'Pengguna tidak valid.');
+  }
+  if (!Array.isArray(input.submissionIds)) {
+    throw new AppHttpError(400, 'Daftar respons tidak valid.');
+  }
+
+  const uniqueIds: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of input.submissionIds) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    uniqueIds.push(trimmed);
+  }
+
+  if (uniqueIds.length === 0) {
+    throw new AppHttpError(400, 'Pilih minimal satu respons untuk ditandai.');
+  }
+  if (uniqueIds.length > MAX_BULK_APPROVAL_BATCH) {
+    throw new AppHttpError(
+      400,
+      `Maksimal ${MAX_BULK_APPROVAL_BATCH} respons dapat ditandai sekaligus.`,
+    );
+  }
+  if (!uniqueIds.every((id) => isSafeId(id))) {
+    throw new AppHttpError(400, 'Terdapat ID respons yang tidak valid.');
+  }
+
+  const rawConditionId =
+    typeof input.conditionId === 'string' ? input.conditionId.trim() : '';
+  const isClearing = !rawConditionId;
+  const cleanNote = isClearing
+    ? ''
+    : typeof input.note === 'string'
+      ? input.note.trim().slice(0, CUSTOM_CONDITION_NOTE_MAX)
+      : '';
+
+  try {
+    await ensureFormQuotaColumnsDb();
+
+    let resolvedActorName = (input.actorName ?? '').trim().slice(0, 80);
+    if (!resolvedActorName) {
+      const userRows = await db
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.uid, input.ownerId))
+        .limit(1);
+      resolvedActorName = (userRows[0]?.name ?? '').trim().slice(0, 80);
+    }
+
+    const subRows = await db
+      .select()
+      .from(submissions)
+      .where(inArray(submissions.id, uniqueIds));
+
+    if (subRows.length === 0) {
+      throw new AppHttpError(404, 'Respons yang dipilih tidak ditemukan.');
+    }
+    if (subRows.some((s) => s.formOwnerId !== input.ownerId)) {
+      throw new AppHttpError(
+        403,
+        'Hanya pembuat formulir yang dapat menandai kondisi pada respons ini.',
+      );
+    }
+
+    const involvedFormIds = Array.from(new Set(subRows.map((s) => s.formId)));
+    const formRows = await db
+      .select({
+        id: forms.id,
+        approvementEnabled: forms.approvementEnabled,
+        customConditions: forms.customConditions,
+      })
+      .from(forms)
+      .where(
+        and(
+          eq(forms.ownerId, input.ownerId),
+          inArray(forms.id, involvedFormIds),
+        ),
+      );
+
+    const formMap = new Map(formRows.map((f) => [f.id, f]));
+    let targetCondition: { id: string; label: string; tone: string } | null = null;
+
+    if (!isClearing) {
+      for (const fId of involvedFormIds) {
+        const f = formMap.get(fId);
+        if (!f) {
+          throw new AppHttpError(404, 'Formulir terkait tidak ditemukan.');
+        }
+        const defs = sanitizeCustomConditionDefinitions(f.customConditions);
+        const match = defs.find((d) => d.id === rawConditionId);
+        if (!match) {
+          throw new AppHttpError(
+            400,
+            'Kondisi kustom yang dipilih tidak tersedia pada formulir ini.',
+          );
+        }
+        targetCondition = match;
+      }
+    }
+
+    const now = new Date();
+    await db
+      .update(submissions)
+      .set({
+        customConditionId: targetCondition ? targetCondition.id : null,
+        customConditionLabel: targetCondition ? targetCondition.label : null,
+        customConditionTone: targetCondition ? targetCondition.tone : null,
+        customConditionNote: cleanNote,
+        customConditionUpdatedAt: now,
+        customConditionUpdatedByUid: input.ownerId,
+        customConditionUpdatedByName: resolvedActorName || null,
+      })
+      .where(
+        and(
+          eq(submissions.formOwnerId, input.ownerId),
+          inArray(submissions.id, uniqueIds),
+        ),
+      );
+
+    const [updatedRows, sensitiveByForm] = await Promise.all([
+      db
+        .select()
+        .from(submissions)
+        .where(
+          and(
+            eq(submissions.formOwnerId, input.ownerId),
+            inArray(submissions.id, uniqueIds),
+          ),
+        ),
+      Promise.all(
+        involvedFormIds.map(async (fId) => [
+          fId,
+          await getSensitiveQuestionIdsForFormDb(fId),
+        ] as const),
+      ),
+    ]);
+
+    const sensitiveMap = new Map(sensitiveByForm);
+    const serialized = updatedRows.map((row) =>
+      serializeSubmissionMasked(
+        row,
+        Boolean(formMap.get(row.formId)?.approvementEnabled),
+        sensitiveMap.get(row.formId),
+        { includeCustomCondition: true },
+      ),
+    );
+
+    return {
+      submissions: serialized,
+      affectedFormIds: involvedFormIds,
+      ownerId: input.ownerId,
+    };
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('applySubmissionCustomConditionDb', error);
+    throw new Error('Gagal menerapkan kondisi kustom pada respons.', { cause: error });
   }
 }
 

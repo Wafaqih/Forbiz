@@ -266,7 +266,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   );
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row">
+    <div className="min-h-screen bg-slate-50 flex flex-col md:flex-row overflow-x-clip">
       {/* Desktop Sidebar */}
       <aside
         className={`hidden md:flex md:flex-col md:shrink-0 bg-white border-r border-slate-200 py-6 justify-between transition-[width] duration-200 ease-out motion-reduce:transition-none ${
@@ -546,8 +546,8 @@ export function AppLayout({ children }: AppLayoutProps) {
         <div
           className={
             isWideSheetRoute
-              ? 'w-full max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8'
-              : 'w-full flex-1 flex flex-col px-4 sm:px-8 py-8'
+              ? 'w-full min-w-0 max-w-screen-2xl mx-auto px-4 sm:px-6 lg:px-8 py-8'
+              : 'w-full min-w-0 flex-1 flex flex-col px-4 sm:px-8 py-6 sm:py-8'
           }
         >
           {children}

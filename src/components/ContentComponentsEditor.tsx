@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import type {
   CopySnippetSettings,
+  FileAttachmentItem,
   FileAttachmentSettings,
   FormQuestion,
   ImageAlignment,
@@ -33,11 +34,13 @@ import type {
 } from '@/src/types/form';
 import { uploadContentAttachmentFile } from '@/src/services/formBuilderService';
 import {
+  CONTENT_ATTACHMENT_MAX_FILES,
   extractDisplayHostname,
   extractFileNameFromUrl,
   formatFileSizeLabel,
   isSafeHttpUrl,
   isValidContentAttachmentUrl,
+  normalizeFileAttachmentItems,
   parseVideoEmbedUrl,
 } from '@/src/utils/contentMedia';
 import {
@@ -563,6 +566,9 @@ export function CopySnippetEditor({
 /* 3. File Attachment Editor                                                  */
 /* -------------------------------------------------------------------------- */
 
+const createAttachmentItemId = () =>
+  `att_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
 export function FileAttachmentEditor({
   question,
   formId = '',
@@ -578,7 +584,10 @@ export function FileAttachmentEditor({
 }: ContentComponentEditorProps) {
   const [urlInputOpen, setUrlInputOpen] = useState(false);
   const [urlDraft, setUrlDraft] = useState('');
-  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const settings: FileAttachmentSettings = question.fileAttachmentSettings ?? {
@@ -586,38 +595,103 @@ export function FileAttachmentEditor({
     description: '',
     fileName: '',
     fileUrl: '',
+    files: [],
     buttonLabel: 'Unduh File',
   };
 
-  const updateSettings = (patch: Partial<FileAttachmentSettings>) => {
-    const next: FileAttachmentSettings = { ...settings, ...patch };
+  const files = normalizeFileAttachmentItems(settings);
+  const uploading = uploadProgress !== null;
+  const remainingSlots = Math.max(0, CONTENT_ATTACHMENT_MAX_FILES - files.length);
+
+  const emitSettings = (next: FileAttachmentSettings) => {
+    const firstFileName = next.files?.[0]?.fileName?.trim() || next.fileName.trim();
     onChange({
       ...question,
-      title: (next.title ?? '').trim() || next.fileName.trim() || 'File Unduhan',
+      title: (next.title ?? '').trim() || firstFileName || 'File Unduhan',
       required: false,
       fileAttachmentSettings: next,
     });
   };
 
+  const updateSettings = (patch: Partial<FileAttachmentSettings>) => {
+    const next: FileAttachmentSettings = {
+      ...settings,
+      files,
+      ...patch,
+    };
+    emitSettings(next);
+  };
+
+  const commitFiles = (
+    nextFiles: FileAttachmentItem[],
+    patch?: Partial<FileAttachmentSettings>,
+  ) => {
+    const primary = nextFiles[0];
+    const next: FileAttachmentSettings = {
+      ...settings,
+      ...patch,
+      files: nextFiles,
+      fileName: primary?.fileName ?? '',
+      fileUrl: primary?.fileUrl ?? '',
+      fileSize: primary?.fileSize,
+      contentType: primary?.contentType,
+    };
+    emitSettings(next);
+  };
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const selectedFiles = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (!file) return;
+    if (selectedFiles.length === 0) return;
+
+    if (remainingSlots <= 0) {
+      setErrorMsg(`Maksimal ${CONTENT_ATTACHMENT_MAX_FILES} file dalam satu blok.`);
+      return;
+    }
+
+    const filesToUpload = selectedFiles.slice(0, remainingSlots);
+    const truncatedByLimit = selectedFiles.length > remainingSlots;
     setErrorMsg(null);
-    setUploading(true);
-    try {
-      const uploaded = await uploadContentAttachmentFile(formId, question.id, file);
-      updateSettings({
-        fileName: uploaded.fileName,
-        fileUrl: uploaded.fileUrl,
-        fileSize: uploaded.fileSize,
-        contentType: uploaded.contentType,
-      });
+
+    const uploadedItems: FileAttachmentItem[] = [];
+    const failedNames: string[] = [];
+    let lastError = '';
+
+    for (let i = 0; i < filesToUpload.length; i += 1) {
+      const file = filesToUpload[i];
+      setUploadProgress({ current: i + 1, total: filesToUpload.length });
+      try {
+        const uploaded = await uploadContentAttachmentFile(formId, question.id, file);
+        uploadedItems.push({
+          id: createAttachmentItemId(),
+          fileName: uploaded.fileName,
+          fileUrl: uploaded.fileUrl,
+          fileSize: uploaded.fileSize,
+          contentType: uploaded.contentType,
+        });
+      } catch (err) {
+        failedNames.push(file.name);
+        lastError = err instanceof Error ? err.message : 'Gagal mengunggah file.';
+      }
+    }
+
+    setUploadProgress(null);
+
+    if (uploadedItems.length > 0) {
+      commitFiles([...files, ...uploadedItems]);
       setUrlInputOpen(false);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Gagal mengunggah file.');
-    } finally {
-      setUploading(false);
+    }
+
+    if (failedNames.length > 0) {
+      setErrorMsg(
+        failedNames.length === 1
+          ? `${failedNames[0]}: ${lastError}`
+          : `${failedNames.length} file gagal diunggah (${lastError}).`,
+      );
+    } else if (truncatedByLimit) {
+      setErrorMsg(
+        `Maksimal ${CONTENT_ATTACHMENT_MAX_FILES} file per blok. Sebagian file tidak ditambahkan.`,
+      );
     }
   };
 
@@ -627,19 +701,46 @@ export function FileAttachmentEditor({
       setErrorMsg('Masukkan tautan file http/https yang valid.');
       return;
     }
+    if (remainingSlots <= 0) {
+      setErrorMsg(`Maksimal ${CONTENT_ATTACHMENT_MAX_FILES} file dalam satu blok.`);
+      return;
+    }
     setErrorMsg(null);
     const derivedName =
-      settings.fileName.trim() ||
-      extractFileNameFromUrl(trimmed) ||
-      'Lampiran File';
-    updateSettings({
-      fileUrl: trimmed,
-      fileName: derivedName,
-      fileSize: undefined,
-      contentType: undefined,
-    });
+      extractFileNameFromUrl(trimmed) || `Lampiran File ${files.length + 1}`;
+    const nextFiles: FileAttachmentItem[] = [
+      ...files,
+      {
+        id: createAttachmentItemId(),
+        fileName: derivedName,
+        fileUrl: trimmed,
+      },
+    ];
+    commitFiles(nextFiles);
     setUrlDraft('');
     setUrlInputOpen(false);
+  };
+
+  const handleRenameFile = (index: number, nextName: string) => {
+    const nextFiles = files.map((item, idx) =>
+      idx === index ? { ...item, fileName: nextName } : item,
+    );
+    commitFiles(nextFiles);
+  };
+
+  const handleMoveFile = (index: number, direction: 'up' | 'down') => {
+    const targetIndex = direction === 'up' ? index - 1 : index + 1;
+    if (targetIndex < 0 || targetIndex >= files.length) return;
+    const nextFiles = [...files];
+    const [moved] = nextFiles.splice(index, 1);
+    nextFiles.splice(targetIndex, 0, moved);
+    commitFiles(nextFiles);
+  };
+
+  const handleRemoveFile = (index: number) => {
+    const nextFiles = files.filter((_, idx) => idx !== index);
+    commitFiles(nextFiles);
+    setErrorMsg(null);
   };
 
   return (
@@ -655,6 +756,13 @@ export function FileAttachmentEditor({
       onDelete={onDelete}
       onMoveUp={onMoveUp}
       onMoveDown={onMoveDown}
+      headerRight={
+        files.length > 0 ? (
+          <span className="text-xs text-slate-500 tabular-nums">
+            {files.length} file
+          </span>
+        ) : undefined
+      }
     >
       <input
         type="text"
@@ -682,48 +790,99 @@ export function FileAttachmentEditor({
         />
       </div>
 
-      {settings.fileUrl ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
-              <Paperclip className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
-                {settings.fileName || 'File Terpasang'}
-              </p>
-              <p className="text-xs text-slate-500 truncate">
-                {formatFileSizeLabel(settings.fileSize) ||
-                  extractDisplayHostname(settings.fileUrl) ||
-                  'Siap diunduh'}
-              </p>
-            </div>
-          </div>
-          {!disabled && (
-            <button
-              type="button"
-              onClick={() =>
-                updateSettings({
-                  fileUrl: '',
-                  fileSize: undefined,
-                  contentType: undefined,
-                })
-              }
-              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-full transition-colors cursor-pointer"
+      {files.length > 0 ? (
+        <div className="space-y-2.5">
+          {files.map((item, index) => (
+            <div
+              key={item.id ?? `${item.fileUrl}_${index}`}
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-2xl bg-slate-50 border border-slate-200"
             >
-              <X className="w-3.5 h-3.5" />
-              <span>Lepas File</span>
-            </button>
-          )}
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="w-9 h-9 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+                  <Paperclip className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <input
+                    type="text"
+                    disabled={disabled}
+                    maxLength={180}
+                    value={item.fileName}
+                    onChange={(e) => handleRenameFile(index, e.target.value)}
+                    placeholder={`Nama file ${index + 1}`}
+                    aria-label={`Nama file ${index + 1}`}
+                    className="w-full px-2.5 py-1 text-xs sm:text-sm font-semibold text-slate-900 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-brand-600 disabled:opacity-75 disabled:bg-transparent disabled:border-transparent disabled:px-0"
+                  />
+                  <p className="text-xs text-slate-500 truncate">
+                    {formatFileSizeLabel(item.fileSize) ||
+                      extractDisplayHostname(item.fileUrl) ||
+                      'Siap diunduh'}
+                  </p>
+                </div>
+              </div>
+
+              {!disabled && (
+                <div className="flex items-center justify-end gap-1 shrink-0">
+                  {files.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={index === 0}
+                        onClick={() => handleMoveFile(index, 'up')}
+                        title="Pindah file ke atas"
+                        aria-label={`Pindah ${item.fileName || `file ${index + 1}`} ke atas`}
+                        className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-xl disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                      >
+                        <ChevronUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={index === files.length - 1}
+                        onClick={() => handleMoveFile(index, 'down')}
+                        title="Pindah file ke bawah"
+                        aria-label={`Pindah ${item.fileName || `file ${index + 1}`} ke bawah`}
+                        className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 rounded-xl disabled:opacity-25 disabled:pointer-events-none transition-colors cursor-pointer"
+                      >
+                        <ChevronDown className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveFile(index)}
+                    title="Hapus file"
+                    aria-label={`Hapus ${item.fileName || `file ${index + 1}`}`}
+                    className="min-w-9 min-h-9 inline-flex items-center justify-center text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
         </div>
-      ) : !disabled ? (
+      ) : (
+        disabled && (
+          <p className="text-xs text-slate-500 italic">Belum ada file terpasang.</p>
+        )
+      )}
+
+      {!disabled && remainingSlots > 0 && (
         <div className="p-4 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full cursor-pointer transition-colors">
               <Upload className="w-3.5 h-3.5" />
-              <span>{uploading ? 'Mengunggah...' : 'Unggah File'}</span>
+              <span>
+                {uploading
+                  ? uploadProgress.total > 1
+                    ? `Mengunggah ${uploadProgress.current}/${uploadProgress.total}...`
+                    : 'Mengunggah...'
+                  : files.length > 0
+                    ? 'Tambah File'
+                    : 'Unggah File'}
+              </span>
               <input
                 type="file"
+                multiple
                 accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip,.png,.jpg,.jpeg,.webp"
                 disabled={uploading}
                 onChange={(e) => void handleFileUpload(e)}
@@ -768,49 +927,37 @@ export function FileAttachmentEditor({
                 onClick={handleApplyUrl}
                 className="px-4 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-full transition-colors cursor-pointer"
               >
-                Pasang
+                Tambah
               </button>
             </div>
           )}
 
           {errorMsg && <p className="text-xs text-red-600">{errorMsg}</p>}
           <p className="text-xs text-slate-500">
-            Mendukung PDF, Dokumen, Excel/CSV, ZIP, atau Gambar; bisa juga menempel tautan Google Drive/URL langsung.
+            Bisa memilih beberapa file sekaligus (maks. {CONTENT_ATTACHMENT_MAX_FILES} file). Mendukung PDF, Dokumen, Excel/CSV, ZIP, Gambar, atau tautan Google Drive/URL.
           </p>
         </div>
-      ) : (
-        <p className="text-xs text-slate-500 italic">Belum ada file terpasang.</p>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">
-            Nama File yang Ditampilkan
-          </label>
-          <input
-            type="text"
-            disabled={disabled}
-            maxLength={180}
-            value={settings.fileName}
-            onChange={(e) => updateSettings({ fileName: e.target.value })}
-            placeholder="Contoh: Brief_Kampanye_Desember.pdf"
-            className="w-full px-3 py-2 text-xs sm:text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-brand-600 disabled:opacity-70"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">
-            Label Tombol (opsional)
-          </label>
-          <input
-            type="text"
-            disabled={disabled}
-            maxLength={40}
-            value={settings.buttonLabel ?? ''}
-            onChange={(e) => updateSettings({ buttonLabel: e.target.value })}
-            placeholder="Unduh File"
-            className="w-full px-3 py-2 text-xs sm:text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-brand-600 disabled:opacity-70"
-          />
-        </div>
+      {!disabled && remainingSlots <= 0 && (
+        <p className="text-xs text-slate-500">
+          Batas maksimal {CONTENT_ATTACHMENT_MAX_FILES} file pada blok ini telah tercapai. Hapus salah satu file jika ingin mengganti.
+        </p>
+      )}
+
+      <div>
+        <label className="block text-xs font-medium text-slate-700 mb-1">
+          Label Tombol Unduh (opsional)
+        </label>
+        <input
+          type="text"
+          disabled={disabled}
+          maxLength={40}
+          value={settings.buttonLabel ?? ''}
+          onChange={(e) => updateSettings({ buttonLabel: e.target.value })}
+          placeholder="Unduh File"
+          className="w-full sm:max-w-xs px-3 py-2 text-xs sm:text-sm text-slate-900 bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-brand-600 disabled:opacity-70"
+        />
       </div>
     </ContentEditorCardShell>
   );

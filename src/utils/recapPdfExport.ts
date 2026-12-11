@@ -603,3 +603,270 @@ export async function exportRecapToPdf(
 
   doc.save(`${safeFileName || 'rekap-forbuz'}.pdf`);
 }
+
+export interface PivotPdfExportInput {
+  title: string;
+  createdAtText: string;
+  ownerName?: string;
+  slicerSummary?: string;
+  matrix: import('@/src/utils/recapPivot').PivotMatrixResult;
+  watermark?: boolean;
+  allowCustomWatermark?: boolean;
+  customWatermark?: PdfWatermarkConfig | null;
+}
+
+export async function exportPivotToPdf(
+  input: PivotPdfExportInput,
+): Promise<void> {
+  const { matrix } = input;
+  const useLandscape = matrix.hasColumnAxis && matrix.columns.length > 4;
+
+  const doc = new jsPDF({
+    orientation: useLandscape ? 'landscape' : 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const customCfg =
+    input.allowCustomWatermark && input.customWatermark?.enabled
+      ? input.customWatermark
+      : null;
+  const customLogoSrc = customCfg?.logoUrl?.trim() || '';
+  const customText = customCfg?.text?.trim() || '';
+  const customStyle = customCfg?.style === 'footer' ? 'footer' : 'diagonal';
+  const hasCustomBranding = Boolean(customLogoSrc || customText);
+
+  const customLogo = customLogoSrc ? await loadLogoPngDataUrl(customLogoSrc) : null;
+  const fallbackLogo = customLogo
+    ? null
+    : await loadLogoPngDataUrl('/assets/logo/Forbuz-logo-new.png');
+  const headerLogo = customLogo ?? fallbackLogo;
+
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 14;
+  const contentWidth = pageWidth - margin * 2;
+  let cursorY = 14;
+
+  if (headerLogo) {
+    const maxLogoH = customLogo ? 9.5 : 7.5;
+    const maxLogoW = 46;
+    const aspect =
+      headerLogo.height > 0 ? headerLogo.width / headerLogo.height : 1;
+    let logoHeightMm = maxLogoH;
+    let logoWidthMm = logoHeightMm * aspect;
+    if (logoWidthMm > maxLogoW) {
+      logoWidthMm = maxLogoW;
+      logoHeightMm = logoWidthMm / aspect;
+    }
+    const logoOffsetY = (maxLogoH - logoHeightMm) / 2;
+    doc.addImage(
+      headerLogo.dataUrl,
+      'PNG',
+      margin,
+      cursorY - 1 + logoOffsetY,
+      logoWidthMm,
+      logoHeightMm,
+    );
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(37, 99, 235);
+    doc.text('TABEL PIVOT REKAPITULASI', pageWidth - margin, cursorY + 4, {
+      align: 'right',
+    });
+    cursorY += 12;
+  } else {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(37, 99, 235);
+    doc.text('FORBUZ · TABEL PIVOT REKAPITULASI', margin, cursorY);
+    cursorY += 6;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(15, 23, 42);
+  const titleLines = doc.splitTextToSize(input.title || 'Rekapitulasi', contentWidth);
+  doc.text(titleLines, margin, cursorY);
+  cursorY += titleLines.length * 6;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(100, 116, 139);
+  const metaParts = [`Tanggal Rekap: ${input.createdAtText}`];
+  if (input.ownerName) {
+    metaParts.push(`Dibagikan oleh: ${input.ownerName}`);
+  }
+  doc.text(metaParts.join('   ·   '), margin, cursorY);
+  cursorY += 4.5;
+
+  const configLine = `Baris: ${matrix.rowDimensionLabel}   ·   Kolom: ${matrix.colDimensionLabel}   ·   Nilai: ${matrix.metricLabel} (${matrix.aggregationLabel})`;
+  const configLines = doc.splitTextToSize(configLine, contentWidth);
+  doc.text(configLines, margin, cursorY);
+  cursorY += configLines.length * 4;
+
+  if (input.slicerSummary) {
+    const slicerLines = doc.splitTextToSize(
+      `Filter Slicer: ${input.slicerSummary}`,
+      contentWidth,
+    );
+    doc.text(slicerLines, margin, cursorY);
+    cursorY += slicerLines.length * 4;
+  }
+
+  cursorY += 2;
+  doc.setDrawColor(226, 232, 240);
+  doc.setLineWidth(0.3);
+  doc.line(margin, cursorY, pageWidth - margin, cursorY);
+  cursorY += 5;
+
+  const headRow: string[] = [matrix.rowDimensionLabel];
+  if (matrix.hasColumnAxis) {
+    for (const col of matrix.columns) {
+      headRow.push(col.label);
+    }
+    headRow.push('Total');
+  } else {
+    headRow.push(`${matrix.metricLabel} (${matrix.aggregationLabel})`);
+  }
+
+  const bodyRows = matrix.rows.map((row) => {
+    const cells = [row.bucket.label];
+    if (matrix.hasColumnAxis) {
+      for (const col of matrix.columns) {
+        cells.push(row.cells[col.key]?.formattedValue ?? '-');
+      }
+    }
+    cells.push(row.total.formattedValue);
+    return cells;
+  });
+
+  const footRow: string[] = [`Grand Total (${matrix.rows.length})`];
+  if (matrix.hasColumnAxis) {
+    for (const col of matrix.columns) {
+      footRow.push(matrix.colTotals[col.key]?.formattedValue ?? '-');
+    }
+  }
+  footRow.push(matrix.grandTotal.formattedValue);
+
+  const columnStyles: Record<
+    number,
+    { halign?: 'left' | 'right' | 'center'; cellWidth?: number }
+  > = { 0: { halign: 'left' } };
+  const totalColCount = headRow.length;
+  for (let c = 1; c < totalColCount; c += 1) {
+    columnStyles[c] = { halign: 'right' };
+  }
+
+  autoTable(doc, {
+    startY: cursorY,
+    margin: { left: margin, right: margin },
+    head: [headRow],
+    body: bodyRows,
+    foot: [footRow],
+    showFoot: 'lastPage',
+    styles: {
+      font: 'helvetica',
+      fontSize: matrix.columns.length > 8 ? 7.5 : 8.5,
+      cellPadding: { top: 2.2, right: 2.5, bottom: 2.2, left: 2.5 },
+      textColor: [30, 41, 59],
+      lineColor: [226, 232, 240],
+      lineWidth: 0.2,
+    },
+    headStyles: {
+      fillColor: [241, 245, 249],
+      textColor: [51, 65, 85],
+      fontStyle: 'bold',
+    },
+    footStyles: {
+      fillColor: [248, 250, 252],
+      textColor: [15, 23, 42],
+      fontStyle: 'bold',
+    },
+    columnStyles,
+    theme: 'grid',
+  });
+
+  const totalPages = doc.getNumberOfPages();
+  const exportTimeText = new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date());
+
+  for (let i = 1; i <= totalPages; i += 1) {
+    doc.setPage(i);
+    const pageHeight = doc.internal.pageSize.getHeight();
+
+    if (hasCustomBranding && customStyle === 'diagonal') {
+      if (customText) {
+        doc.saveGraphicsState();
+        doc.setGState(new GState({ opacity: 0.09 }));
+        doc.setFont('helvetica', 'bold');
+        const watermarkFontSize =
+          customText.length > 36 ? 22 : customText.length > 22 ? 28 : 34;
+        doc.setFontSize(watermarkFontSize);
+        doc.setTextColor(71, 85, 105);
+        doc.text(customText, pageWidth / 2, pageHeight / 2, {
+          align: 'center',
+          baseline: 'middle',
+          angle: 35,
+        });
+        doc.restoreGraphicsState();
+      } else if (customLogo) {
+        const maxWmSize = 68;
+        const wmAspect =
+          customLogo.height > 0 ? customLogo.width / customLogo.height : 1;
+        let wmW = maxWmSize;
+        let wmH = wmW / wmAspect;
+        if (wmH > maxWmSize) {
+          wmH = maxWmSize;
+          wmW = wmH * wmAspect;
+        }
+        doc.saveGraphicsState();
+        doc.setGState(new GState({ opacity: 0.08 }));
+        doc.addImage(
+          customLogo.dataUrl,
+          'PNG',
+          (pageWidth - wmW) / 2,
+          (pageHeight - wmH) / 2,
+          wmW,
+          wmH,
+        );
+        doc.restoreGraphicsState();
+      }
+    }
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(148, 163, 184);
+    doc.text(`Diekspor ${exportTimeText}`, margin, pageHeight - 8);
+    if (hasCustomBranding) {
+      if (customText) {
+        doc.text(customText, pageWidth / 2, pageHeight - 8, {
+          align: 'center',
+        });
+      }
+    } else if (input.watermark !== false) {
+      doc.text('Dibuat dengan Forbuz', pageWidth / 2, pageHeight - 8, {
+        align: 'center',
+      });
+    }
+    doc.text(
+      `Halaman ${i} dari ${totalPages}`,
+      pageWidth - margin,
+      pageHeight - 8,
+      { align: 'right' },
+    );
+  }
+
+  const safeFileName = (input.title.trim() || 'pivot-forbuz')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+
+  doc.save(`${safeFileName || 'pivot-forbuz'}-pivot.pdf`);
+}
+

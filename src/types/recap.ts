@@ -1,6 +1,10 @@
 import type { CompatTimestamp as Timestamp } from '@/src/types/timestamp';
 
-import type { ApprovalStatus, ApprovementRole } from '@/src/types/form';
+import type {
+  ApprovalStatus,
+  ApprovementRole,
+  CustomConditionTone,
+} from '@/src/types/form';
 
 export type RecapApprovalFilter =
   | 'all'
@@ -9,6 +13,13 @@ export type RecapApprovalFilter =
   | 'pending'
   | 'revision'
   | 'rejected';
+
+export type RecapConditionFilterMode = 'all' | 'include' | 'exclude';
+
+export interface RecapConditionFilter {
+  mode: RecapConditionFilterMode;
+  conditionIds: string[];
+}
 
 export interface RecapSubmissionStageItem {
   stageId: string;
@@ -39,6 +50,10 @@ export interface RecapSubmissionItem {
   approvalNote?: string;
   approvalByRole?: ApprovementRole | null;
   approvalByName?: string | null;
+  customConditionId?: string | null;
+  customConditionLabel?: string | null;
+  customConditionTone?: CustomConditionTone | null;
+  customConditionNote?: string;
   stageProgress?: RecapSubmissionStageProgress;
   questionSnapshots?: Array<{
     id: string;
@@ -102,7 +117,9 @@ export interface RecapRecord {
     recapBasis?: RecapBasis;
     hasApprovement?: boolean;
     hasStagedForms?: boolean;
+    hasCustomConditions?: boolean;
     approvalFilter?: RecapApprovalFilter;
+    conditionFilter?: RecapConditionFilter;
     totalForms: number;
     totalSubmissions: number;
     totalQuota?: number;

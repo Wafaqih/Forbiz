@@ -27,9 +27,11 @@ import type {
 } from '@/src/types/form';
 import {
   extractDisplayHostname,
+  extractFileNameFromUrl,
   formatFileSizeLabel,
   isSafeHttpUrl,
   isValidContentAttachmentUrl,
+  normalizeFileAttachmentItems,
   parseVideoEmbedUrl,
 } from '@/src/utils/contentMedia';
 import { isValidContentBlockImageUrl } from '@/src/utils/imageCompression';
@@ -89,7 +91,7 @@ export function ImageContentDisplay({
 
   return (
     <>
-      <figure className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 ${className}`}>
+      <figure className={`w-full min-w-0 max-w-full overflow-hidden bg-white border border-slate-200 rounded-xl p-4 sm:p-5 ${className}`}>
         <div className={`flex min-w-0 ${alignClass}`}>
           <div className={`relative group ${sizeClass} w-full min-w-0`}>
             {allowZoom ? (
@@ -127,7 +129,7 @@ export function ImageContentDisplay({
         </div>
         {caption && (
           <figcaption
-            className={`mt-2.5 text-xs sm:text-sm text-slate-600 ${
+            className={`mt-2.5 text-xs sm:text-sm text-slate-600 break-words [overflow-wrap:anywhere] ${
               settings?.alignment === 'right'
                 ? 'text-right'
                 : settings?.alignment === 'left'
@@ -226,13 +228,13 @@ export function CopySnippetDisplay({
   };
 
   return (
-    <div className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
+    <div className={`w-full min-w-0 max-w-full overflow-hidden bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
             <Copy className="w-4 h-4" />
           </div>
-          <h3 className="text-sm sm:text-base font-semibold text-slate-900 truncate">
+          <h3 className="min-w-0 flex-1 text-sm sm:text-base font-semibold text-slate-900 break-words [overflow-wrap:anywhere] line-clamp-2">
             {displayTitle || 'Teks untuk Disalin'}
           </h3>
         </div>
@@ -242,7 +244,7 @@ export function CopySnippetDisplay({
           disabled={!content}
           onClick={() => void handleCopy()}
           aria-live="polite"
-          className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-xl border transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${
+          className={`w-full sm:w-auto max-w-full inline-flex items-center justify-center gap-1.5 min-h-[42px] sm:min-h-[38px] px-3.5 py-1.5 text-xs sm:text-sm font-semibold rounded-xl border transition-colors cursor-pointer disabled:opacity-50 shrink-0 ${
             copied
               ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
               : 'bg-brand-600 hover:bg-brand-700 border-brand-600 text-white'
@@ -319,27 +321,38 @@ export function FileAttachmentDisplay({
   settings,
   className = '',
 }: FileAttachmentDisplayProps) {
-  const fileUrl = settings?.fileUrl?.trim() ?? '';
-  if (!fileUrl || !isValidContentAttachmentUrl(fileUrl)) {
+  const files = normalizeFileAttachmentItems(settings).filter((item) =>
+    isValidContentAttachmentUrl(item.fileUrl),
+  );
+  if (files.length === 0) {
     return null;
   }
 
   const displayTitle = (settings?.title ?? title ?? '').trim();
   const description = settings?.description?.trim() ?? '';
-  const fileName = settings?.fileName?.trim() || 'Lampiran File';
-  const sizeLabel = formatFileSizeLabel(settings?.fileSize);
   const buttonLabel = settings?.buttonLabel?.trim() || 'Unduh File';
-  const isDataUrl = fileUrl.startsWith('data:');
-  const FileIcon = getAttachmentIcon(fileName, settings?.contentType);
 
   return (
-    <div className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
-      {(displayTitle || description) && (
+    <div
+      className={`w-full min-w-0 max-w-full overflow-hidden bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}
+    >
+      {(displayTitle || description || files.length > 1) && (
         <div className="space-y-1 min-w-0">
-          {displayTitle && (
-            <h3 className="text-sm sm:text-base font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
-              {displayTitle}
-            </h3>
+          {(displayTitle || files.length > 1) && (
+            <div className="flex items-start justify-between gap-2 min-w-0">
+              {displayTitle ? (
+                <h3 className="min-w-0 flex-1 text-sm sm:text-base font-semibold text-slate-900 break-words [overflow-wrap:anywhere]">
+                  {displayTitle}
+                </h3>
+              ) : (
+                <span className="flex-1" />
+              )}
+              {files.length > 1 && (
+                <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap shrink-0 pt-0.5">
+                  {files.length} file
+                </span>
+              )}
+            </div>
           )}
           {description && (
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed break-words [overflow-wrap:anywhere]">
@@ -349,32 +362,50 @@ export function FileAttachmentDisplay({
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 min-w-0">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
-            <FileIcon className="w-5 h-5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold text-slate-900 truncate">
-              {fileName}
-            </p>
-            <p className="text-xs text-slate-500 truncate">
-              {sizeLabel || extractDisplayHostname(fileUrl) || 'Siap diunduh'}
-            </p>
-          </div>
-        </div>
+      <ul className="w-full min-w-0 space-y-2.5">
+        {files.map((item, index) => {
+          const fileUrl = item.fileUrl.trim();
+          const fileName =
+            item.fileName?.trim() ||
+            extractFileNameFromUrl(fileUrl) ||
+            `Lampiran File ${index + 1}`;
+          const sizeLabel = formatFileSizeLabel(item.fileSize);
+          const isDataUrl = fileUrl.startsWith('data:');
+          const FileIcon = getAttachmentIcon(fileName, item.contentType);
 
-        <a
-          href={fileUrl}
-          download={isDataUrl ? fileName : undefined}
-          target={isDataUrl ? undefined : '_blank'}
-          rel={isDataUrl ? undefined : 'noopener noreferrer'}
-          className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors sm:whitespace-nowrap shrink-0 text-center"
-        >
-          <Download className="w-4 h-4 shrink-0" />
-          <span>{buttonLabel}</span>
-        </a>
-      </div>
+          return (
+            <li
+              key={item.id ?? `${fileUrl}_${index}`}
+              className="w-full min-w-0 max-w-full overflow-hidden flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3 sm:p-3.5 rounded-xl bg-slate-50 border border-slate-200/80"
+            >
+              <div className="w-full sm:w-auto flex items-start sm:items-center gap-3 min-w-0 sm:flex-1">
+                <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+                  <FileIcon className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="text-sm font-semibold text-slate-900 leading-snug break-words [overflow-wrap:anywhere] line-clamp-2">
+                    {fileName}
+                  </p>
+                  <p className="text-xs text-slate-500 break-all line-clamp-1">
+                    {sizeLabel || extractDisplayHostname(fileUrl) || 'Siap diunduh'}
+                  </p>
+                </div>
+              </div>
+
+              <a
+                href={fileUrl}
+                download={isDataUrl ? fileName : undefined}
+                target={isDataUrl ? undefined : '_blank'}
+                rel={isDataUrl ? undefined : 'noopener noreferrer'}
+                className="w-full sm:w-auto max-w-full inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors sm:whitespace-nowrap shrink-0 text-center"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span className="break-words [overflow-wrap:anywhere]">{buttonLabel}</span>
+              </a>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -410,13 +441,13 @@ export function VideoEmbedDisplay({
         : 'aspect-video w-full';
 
   return (
-    <div className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
+    <div className={`w-full min-w-0 max-w-full overflow-hidden bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3 ${className}`}>
       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <div className="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
             <Video className="w-4 h-4" />
           </div>
-          <h3 className="text-sm sm:text-base font-semibold text-slate-900 truncate">
+          <h3 className="min-w-0 flex-1 text-sm sm:text-base font-semibold text-slate-900 break-words [overflow-wrap:anywhere] line-clamp-2">
             {displayTitle || 'Video Panduan'}
           </h3>
         </div>
@@ -453,23 +484,23 @@ export function VideoEmbedDisplay({
           />
         </div>
       ) : (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 min-w-0">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
+        <div className="w-full min-w-0 max-w-full overflow-hidden flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3 sm:p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+          <div className="w-full sm:w-auto flex items-center gap-3 min-w-0 sm:flex-1">
             <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
               <PlayCircle className="w-5 h-5" />
             </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900 truncate">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="text-sm font-semibold text-slate-900 break-words [overflow-wrap:anywhere] line-clamp-2">
                 {displayTitle || 'Tonton Video Panduan'}
               </p>
-              <p className="text-xs text-slate-500 truncate">{parsed.provider}</p>
+              <p className="text-xs text-slate-500 break-all line-clamp-1">{parsed.provider}</p>
             </div>
           </div>
           <a
             href={parsed.originalUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors sm:whitespace-nowrap shrink-0 text-center"
+            className="w-full sm:w-auto max-w-full inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition-colors sm:whitespace-nowrap shrink-0 text-center"
           >
             <PlayCircle className="w-4 h-4 shrink-0" />
             <span>Tonton Video</span>
@@ -521,9 +552,9 @@ export function LinkCardDisplay({
 
   return (
     <div
-      className={`w-full min-w-0 bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${className}`}
+      className={`w-full min-w-0 max-w-full overflow-hidden bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3.5 ${className}`}
     >
-      <div className="flex items-start gap-3 min-w-0 flex-1">
+      <div className="w-full sm:w-auto flex items-start gap-3 min-w-0 sm:flex-1">
         <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0 mt-0.5">
           <Icon className="w-5 h-5" />
         </div>
@@ -537,7 +568,7 @@ export function LinkCardDisplay({
             </p>
           )}
           {hostname && (
-            <p className="text-xs text-slate-400 truncate">{hostname}</p>
+            <p className="text-xs text-slate-400 break-all line-clamp-1">{hostname}</p>
           )}
         </div>
       </div>
@@ -546,9 +577,9 @@ export function LinkCardDisplay({
         href={url}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors sm:whitespace-nowrap shrink-0 text-center"
+        className="w-full sm:w-auto max-w-full inline-flex items-center justify-center gap-2 min-h-[44px] sm:min-h-[42px] px-4 py-2 text-xs sm:text-sm font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors sm:whitespace-nowrap shrink-0 text-center"
       >
-        <span className="break-words">{buttonLabel}</span>
+        <span className="break-words [overflow-wrap:anywhere]">{buttonLabel}</span>
         <ExternalLink className="w-4 h-4 shrink-0" />
       </a>
     </div>

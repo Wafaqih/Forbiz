@@ -19,7 +19,13 @@ import {
   type SummaryGroupBy,
   type SummaryRow,
 } from '@/src/services/liveSheetService';
-import type { FormQuestion, SubmissionRecord } from '@/src/types/form';
+import type {
+  CustomConditionDefinition,
+  CustomConditionTone,
+  FormQuestion,
+  SubmissionRecord,
+} from '@/src/types/form';
+import { CUSTOM_CONDITION_UNASSIGNED_KEY } from '@/src/utils/customCondition';
 import { formatNumberValue } from '@/src/utils/formFieldUtils';
 
 export interface SummaryCrossFilter {
@@ -34,6 +40,8 @@ interface LiveSheetSummaryCardProps {
   columns: SheetColumn[];
   questions?: FormQuestion[];
   hasApprovement?: boolean;
+  hasCustomConditions?: boolean;
+  customConditions?: CustomConditionDefinition[];
   getApprovalStatus?: ApprovalStatusResolver;
   activeFilter?: SummaryCrossFilter | null;
   onSelectFilter?: (filter: SummaryCrossFilter | null) => void;
@@ -110,7 +118,33 @@ const CHART_VARIANT_OPTIONS: Array<{
   },
 ];
 
-function getBarColorClass(groupBy: SummaryGroupBy, row: SummaryRow): string {
+const CONDITION_TONE_BAR_CLASSES: Record<CustomConditionTone, string> = {
+  blue: 'bg-blue-600',
+  emerald: 'bg-emerald-600',
+  amber: 'bg-amber-500',
+  red: 'bg-red-500',
+  violet: 'bg-violet-600',
+  teal: 'bg-teal-600',
+  rose: 'bg-rose-600',
+  slate: 'bg-slate-500',
+};
+
+const CONDITION_TONE_HEX_COLORS: Record<CustomConditionTone, string> = {
+  blue: '#2563EB',
+  emerald: '#059669',
+  amber: '#D97706',
+  red: '#DC2626',
+  violet: '#7C3AED',
+  teal: '#0D9488',
+  rose: '#E11D48',
+  slate: '#64748B',
+};
+
+function getBarColorClass(
+  groupBy: SummaryGroupBy,
+  row: SummaryRow,
+  conditionToneMap?: Map<string, CustomConditionTone>,
+): string {
   if (row.isEmpty) {
     return 'bg-slate-300 dark:bg-slate-600';
   }
@@ -120,6 +154,10 @@ function getBarColorClass(groupBy: SummaryGroupBy, row: SummaryRow): string {
     if (row.key === 'rejected') return 'bg-red-500';
     return 'bg-slate-500';
   }
+  if (groupBy === '__customCondition__') {
+    const tone = conditionToneMap?.get(row.key);
+    return tone ? CONDITION_TONE_BAR_CLASSES[tone] : 'bg-brand-600';
+  }
   return 'bg-brand-600';
 }
 
@@ -127,6 +165,7 @@ function getSeriesHexColor(
   groupBy: SummaryGroupBy,
   row: SummaryRow,
   index: number,
+  conditionToneMap?: Map<string, CustomConditionTone>,
 ): string {
   if (row.isEmpty) return EMPTY_SERIES_COLOR;
   if (groupBy === '__approvalStatus__') {
@@ -134,6 +173,11 @@ function getSeriesHexColor(
     if (row.key === 'revision') return '#D97706';
     if (row.key === 'rejected') return '#DC2626';
     return '#64748B';
+  }
+  if (groupBy === '__customCondition__') {
+    if (row.key === CUSTOM_CONDITION_UNASSIGNED_KEY) return EMPTY_SERIES_COLOR;
+    const tone = conditionToneMap?.get(row.key);
+    if (tone) return CONDITION_TONE_HEX_COLORS[tone];
   }
   return CHART_SERIES_COLORS[index % CHART_SERIES_COLORS.length];
 }
@@ -276,6 +320,8 @@ export function LiveSheetSummaryCard({
   columns,
   questions,
   hasApprovement = false,
+  hasCustomConditions = false,
+  customConditions,
   getApprovalStatus,
   activeFilter = null,
   onSelectFilter,
@@ -289,6 +335,19 @@ export function LiveSheetSummaryCard({
   );
   const [showAllBars, setShowAllBars] = useState(false);
 
+  const conditionToneMap = useMemo(() => {
+    const map = new Map<string, CustomConditionTone>();
+    for (const c of customConditions ?? []) {
+      map.set(c.id, c.tone);
+    }
+    for (const sub of submissions) {
+      if (sub.customConditionId && sub.customConditionTone && !map.has(sub.customConditionId)) {
+        map.set(sub.customConditionId, sub.customConditionTone);
+      }
+    }
+    return map;
+  }, [customConditions, submissions]);
+
   const options = useMemo(() => {
     const items: Array<{ value: SummaryGroupBy; label: string }> = [
       { value: '__userName__', label: 'Nama Pengguna' },
@@ -296,13 +355,16 @@ export function LiveSheetSummaryCard({
       ...(hasApprovement
         ? [{ value: '__approvalStatus__', label: 'Status Review & Approval' }]
         : []),
+      ...(hasCustomConditions
+        ? [{ value: '__customCondition__', label: 'Kondisi Kustom' }]
+        : []),
       ...columns.map((col) => ({
         value: col.id,
         label: col.isArchived ? `${col.title} (Lama)` : col.title,
       })),
     ];
     return items;
-  }, [columns, hasApprovement]);
+  }, [columns, hasApprovement, hasCustomConditions]);
 
   const activeGroupBy = useMemo(() => {
     const exists = options.some((opt) => opt.value === groupBy);
@@ -631,7 +693,7 @@ export function LiveSheetSummaryCard({
                 );
                 const isRowSelected = activeFilterKey === row.key;
                 const isDimmed = Boolean(activeFilterKey && !isRowSelected);
-                const barColor = getBarColorClass(activeGroupBy, row);
+                const barColor = getBarColorClass(activeGroupBy, row, conditionToneMap);
 
                 return (
                   <button
@@ -684,6 +746,7 @@ export function LiveSheetSummaryCard({
             <VerticalBarChart
               rows={visibleChartRows}
               groupBy={activeGroupBy}
+              conditionToneMap={conditionToneMap}
               maxCount={maxCount}
               totalForPercent={totalForPercent}
               isDateAxis={isDateAxisChart}
@@ -698,6 +761,7 @@ export function LiveSheetSummaryCard({
               variant={activeChartVariant}
               rows={visibleChartRows}
               groupBy={activeGroupBy}
+              conditionToneMap={conditionToneMap}
               totalMatches={summary.totalMatches}
               hiddenRowsCount={hiddenRowsCount}
               hiddenRowsSum={hiddenRowsSum}
@@ -724,6 +788,7 @@ export function LiveSheetSummaryCard({
             <TreemapChart
               rows={visibleChartRows}
               groupBy={activeGroupBy}
+              conditionToneMap={conditionToneMap}
               totalMatches={summary.totalMatches}
               hiddenRowsCount={hiddenRowsCount}
               hiddenRowsSum={hiddenRowsSum}
@@ -844,6 +909,7 @@ export function LiveSheetSummaryCard({
 interface VerticalBarChartProps {
   rows: SummaryRow[];
   groupBy: SummaryGroupBy;
+  conditionToneMap?: Map<string, CustomConditionTone>;
   maxCount: number;
   totalForPercent: number;
   isDateAxis: boolean;
@@ -855,6 +921,7 @@ interface VerticalBarChartProps {
 function VerticalBarChart({
   rows,
   groupBy,
+  conditionToneMap,
   maxCount,
   totalForPercent,
   isDateAxis,
@@ -924,8 +991,8 @@ function VerticalBarChart({
             const isSelected = activeFilterKey === row.key;
             const isDimmed = Boolean(activeFilterKey && !isSelected);
             const barColor =
-              groupBy === '__approvalStatus__'
-                ? getBarColorClass(groupBy, row)
+              groupBy === '__approvalStatus__' || groupBy === '__customCondition__'
+                ? getBarColorClass(groupBy, row, conditionToneMap)
                 : row.isEmpty
                   ? 'bg-slate-300 dark:bg-slate-600'
                   : isSelected
@@ -954,7 +1021,9 @@ function VerticalBarChart({
                 </span>
                 <div
                   className={`w-full max-w-[32px] rounded-t-md transition-all ${barColor} ${
-                    isSelected && groupBy === '__approvalStatus__'
+                    isSelected &&
+                    (groupBy === '__approvalStatus__' ||
+                      groupBy === '__customCondition__')
                       ? 'ring-2 ring-brand-400'
                       : ''
                   }`}
@@ -1007,6 +1076,7 @@ interface PieOrDonutChartProps {
   variant: 'pie' | 'donut';
   rows: SummaryRow[];
   groupBy: SummaryGroupBy;
+  conditionToneMap?: Map<string, CustomConditionTone>;
   totalMatches: number;
   hiddenRowsCount: number;
   hiddenRowsSum: number;
@@ -1020,6 +1090,7 @@ function PieOrDonutChart({
   variant,
   rows,
   groupBy,
+  conditionToneMap,
   totalMatches,
   hiddenRowsCount,
   hiddenRowsSum,
@@ -1048,7 +1119,7 @@ function PieOrDonutChart({
       key: row.key,
       label: row.label,
       count: row.count,
-      color: getSeriesHexColor(groupBy, row, idx),
+      color: getSeriesHexColor(groupBy, row, idx, conditionToneMap),
       row,
     }));
 
@@ -1606,6 +1677,7 @@ function AreaLineChart({
 interface TreemapChartProps {
   rows: SummaryRow[];
   groupBy: SummaryGroupBy;
+  conditionToneMap?: Map<string, CustomConditionTone>;
   totalMatches: number;
   hiddenRowsCount: number;
   hiddenRowsSum: number;
@@ -1618,6 +1690,7 @@ interface TreemapChartProps {
 function TreemapChart({
   rows,
   groupBy,
+  conditionToneMap,
   totalMatches,
   hiddenRowsCount,
   hiddenRowsSum,
@@ -1641,7 +1714,7 @@ function TreemapChart({
       key: row.key,
       label: row.label,
       count: row.count,
-      color: getSeriesHexColor(groupBy, row, idx),
+      color: getSeriesHexColor(groupBy, row, idx, conditionToneMap),
       row,
     }));
 
@@ -1657,7 +1730,7 @@ function TreemapChart({
     }
 
     return base;
-  }, [groupBy, hiddenRowsCount, hiddenRowsSum, rows]);
+  }, [conditionToneMap, groupBy, hiddenRowsCount, hiddenRowsSum, rows]);
 
   const boxes = useMemo(
     () => layoutTreemap(items, { x: 0, y: 0, w: 100, h: 100 }),

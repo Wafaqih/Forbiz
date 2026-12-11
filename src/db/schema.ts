@@ -353,6 +353,25 @@ export const forms = pgTable(
       .$type<Array<'owner' | 'partner' | 'client'>>()
       .notNull()
       .default(['owner']),
+    customConditions: jsonb('custom_conditions')
+      .$type<
+        Array<{
+          id: string;
+          label: string;
+          tone:
+            | 'blue'
+            | 'emerald'
+            | 'amber'
+            | 'red'
+            | 'violet'
+            | 'teal'
+            | 'rose'
+            | 'slate';
+          description?: string;
+        }>
+      >()
+      .notNull()
+      .default([]),
     submissionTargetEnabled: boolean('submission_target_enabled')
       .notNull()
       .default(false),
@@ -534,6 +553,15 @@ export const submissions = pgTable(
     approvalByName: text('approval_by_name'),
     approvalUpdatedAt: timestamp('approval_updated_at', { withTimezone: true }),
     revisionSubmittedAt: timestamp('revision_submitted_at', { withTimezone: true }),
+    customConditionId: text('custom_condition_id'),
+    customConditionLabel: text('custom_condition_label'),
+    customConditionTone: text('custom_condition_tone'),
+    customConditionNote: text('custom_condition_note').notNull().default(''),
+    customConditionUpdatedAt: timestamp('custom_condition_updated_at', {
+      withTimezone: true,
+    }),
+    customConditionUpdatedByUid: text('custom_condition_updated_by_uid'),
+    customConditionUpdatedByName: text('custom_condition_updated_by_name'),
     submissionTargetId: text('submission_target_id'),
     stageStates: jsonb('stage_states').$type<Record<string, unknown>>(),
     submittedAt: timestamp('submitted_at', { withTimezone: true }).defaultNow().notNull(),

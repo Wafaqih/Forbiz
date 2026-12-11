@@ -1107,7 +1107,7 @@ export function PageStepNavigator({
     );
 
   return (
-    <div className="w-full min-w-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+    <div className="w-full min-w-0 max-w-full overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
         <span className="font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
           {`Halaman ${currentPageIndex + 1} dari ${pages.length}`}
@@ -1198,14 +1198,14 @@ export function PageStepNavigator({
             </div>
           )}
           {(activePage.title.trim() || activePage.description?.trim()) && (
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               {activePage.title.trim() && (
-                <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100">
+                <h2 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 break-words [overflow-wrap:anywhere]">
                   {activePage.title}
                 </h2>
               )}
               {activePage.description?.trim() && (
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed">
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 whitespace-pre-line leading-relaxed break-words [overflow-wrap:anywhere]">
                   <LinkifiedText text={activePage.description} />
                 </p>
               )}

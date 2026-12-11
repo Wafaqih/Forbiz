@@ -276,6 +276,7 @@ function buildDefaultTemplateQuestion(
           description: '',
           fileName: '',
           fileUrl: '',
+          files: [],
           buttonLabel: 'Unduh File',
         },
       };

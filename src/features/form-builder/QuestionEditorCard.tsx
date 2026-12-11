@@ -134,6 +134,7 @@ export function getQuestionPreviewLabel(question: FormQuestion): string {
     case 'file_attachment':
       return (
         question.fileAttachmentSettings?.title?.trim() ||
+        question.fileAttachmentSettings?.files?.[0]?.fileName?.trim() ||
         question.fileAttachmentSettings?.fileName?.trim() ||
         title ||
         'File Unduhan'

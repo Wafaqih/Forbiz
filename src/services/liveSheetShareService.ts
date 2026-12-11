@@ -11,6 +11,7 @@ import {
   isPermissionDeniedError,
   notifyTopic,
 } from '@/src/utils/apiClient';
+import { CUSTOM_CONDITION_NOTE_MAX } from '@/src/utils/customCondition';
 
 export type LiveSheetAccessMode = 'public' | 'client' | 'partner';
 
@@ -362,4 +363,37 @@ export async function bulkUpdateSharedSubmissionApproval(
     updated: hydrated,
     failed: res.failed ?? [],
   };
+}
+
+export async function applySharedSubmissionsCustomCondition(
+  shareToken: string,
+  input: {
+    submissionIds: string[];
+    conditionId: string | null;
+    note?: string;
+  },
+): Promise<SubmissionRecord[]> {
+  const res = await apiFetch<{ submissions: SubmissionRecord[] }>(
+    `/api/shared-sheets/${encodeURIComponent(shareToken)}/submissions/custom-condition`,
+    {
+      method: 'PATCH',
+      authMode: 'optional',
+      body: {
+        submissionIds: input.submissionIds,
+        conditionId: input.conditionId ?? null,
+        note: (input.note ?? '').trim().slice(0, CUSTOM_CONDITION_NOTE_MAX),
+      },
+    },
+  );
+  const hydrated = (res.submissions ?? []).map((item) => hydrateTimestamps(item));
+  if (hydrated.length > 0) {
+    const sharedTopics = Array.from(
+      new Set(hydrated.map((item) => `shared-submissions:${shareToken}:${item.formId}`)),
+    );
+    const formTopics = Array.from(
+      new Set(hydrated.map((item) => `submissions:form:${item.formId}`)),
+    );
+    notifyTopic(...sharedTopics, ...formTopics, 'submissions:form');
+  }
+  return hydrated;
 }

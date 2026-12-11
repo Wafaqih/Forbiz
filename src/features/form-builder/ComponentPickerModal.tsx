@@ -204,7 +204,7 @@ export const COMPONENT_CATEGORIES: ComponentCategoryConfig[] = [
         id: 'file_attachment',
         type: 'file_attachment',
         label: 'File Unduhan',
-        description: 'Sediakan file brief atau template yang dapat diunduh responden.',
+        description: 'Sediakan satu atau beberapa file brief maupun template untuk diunduh responden.',
         icon: Paperclip,
         available: true,
       },

@@ -1,6 +1,7 @@
 import {
   isNonInputQuestionType,
   type ApprovalStatus,
+  type CustomConditionDefinition,
   type FormQuestion,
   type FormSummary,
   type QuestionAnswerValue,
@@ -17,6 +18,10 @@ import {
   formatApprovalActionLabel,
   normalizeApprovalStatus,
 } from '@/src/utils/approvement';
+import {
+  CUSTOM_CONDITION_NOTE_MAX,
+  CUSTOM_CONDITION_UNASSIGNED_KEY,
+} from '@/src/utils/customCondition';
 import { formatIndonesianDate, formatIndonesianDateTime } from '@/src/utils/date';
 import {
   formatMetricsRowAsText,
@@ -73,6 +78,7 @@ export type SummaryGroupBy =
   | '__userName__'
   | '__submittedDate__'
   | '__approvalStatus__'
+  | '__customCondition__'
   | string;
 
 export interface SummaryEntry {
@@ -136,6 +142,26 @@ export function extractSubmissionSummaryEntries(
       {
         key: normalized,
         label: APPROVAL_STATUS_META[normalized].label,
+        isEmpty: false,
+      },
+    ];
+  }
+
+  if (groupBy === '__customCondition__') {
+    const condId = (sub.customConditionId ?? '').trim();
+    if (!condId) {
+      return [
+        {
+          key: CUSTOM_CONDITION_UNASSIGNED_KEY,
+          label: 'Tanpa Kondisi',
+          isEmpty: true,
+        },
+      ];
+    }
+    return [
+      {
+        key: condId,
+        label: (sub.customConditionLabel ?? '').trim() || 'Kondisi Kustom',
         isEmpty: false,
       },
     ];
@@ -245,7 +271,8 @@ export function buildSheetSummary(
       isNumberColumn &&
       groupBy !== '__userName__' &&
       groupBy !== '__submittedDate__' &&
-      groupBy !== '__approvalStatus__'
+      groupBy !== '__approvalStatus__' &&
+      groupBy !== '__customCondition__'
     ) {
       const parsedNum = parseNumericValue(sub.answers?.[groupBy]);
       if (parsedNum !== null) {
@@ -414,6 +441,59 @@ export async function bulkUpdateSubmissionApproval(input: {
   };
 }
 
+export async function updateFormCustomConditions(
+  formId: string,
+  conditions: CustomConditionDefinition[],
+): Promise<{
+  conditions: CustomConditionDefinition[];
+  affectedFormIds: string[];
+}> {
+  const res = await apiFetch<{
+    conditions: CustomConditionDefinition[];
+    affectedFormIds: string[];
+  }>(`/api/forms/${encodeURIComponent(formId)}/custom-conditions`, {
+    method: 'PUT',
+    body: { conditions },
+  });
+
+  const affectedTopics = (res.affectedFormIds ?? [formId]).flatMap((fId) => [
+    `form:${fId}`,
+    `submissions:form:${fId}`,
+  ]);
+  notifyTopic(...affectedTopics, 'forms:mine', 'submissions:form');
+
+  return {
+    conditions: res.conditions ?? [],
+    affectedFormIds: res.affectedFormIds ?? [formId],
+  };
+}
+
+export async function applySubmissionsCustomCondition(input: {
+  submissionIds: string[];
+  conditionId: string | null;
+  note?: string;
+}): Promise<SubmissionRecord[]> {
+  const res = await apiFetch<{ submissions: SubmissionRecord[] }>(
+    '/api/submissions/custom-condition',
+    {
+      method: 'PATCH',
+      body: {
+        submissionIds: input.submissionIds,
+        conditionId: input.conditionId ?? null,
+        note: (input.note ?? '').trim().slice(0, CUSTOM_CONDITION_NOTE_MAX),
+      },
+    },
+  );
+  const hydrated = (res.submissions ?? []).map((item) => hydrateTimestamps(item));
+  if (hydrated.length > 0) {
+    const formTopics = Array.from(
+      new Set(hydrated.map((item) => `submissions:form:${item.formId}`)),
+    );
+    notifyTopic(...formTopics, 'submissions:form');
+  }
+  return hydrated;
+}
+
 export function buildDynamicSheetColumns(
   currentQuestions: FormQuestion[],
   submissions: SubmissionRecord[],
@@ -485,7 +565,7 @@ export function exportSubmissionsToCsv(
   formTitle: string,
   columns: SheetColumn[],
   submissions: SubmissionRecord[],
-  options?: { includeApprovement?: boolean },
+  options?: { includeApprovement?: boolean; includeCustomConditions?: boolean },
 ): void {
   const includeApprovement =
     options?.includeApprovement ??
@@ -494,12 +574,16 @@ export function exportSubmissionsToCsv(
         Boolean(s.approvementEnabled) ||
         (Boolean(s.approvalStatus) && s.approvalStatus !== 'pending'),
     );
+  const includeCustomConditions =
+    options?.includeCustomConditions ??
+    submissions.some((s) => Boolean(s.customConditionId));
 
   const headers = [
     'Nama Pengguna',
     'Waktu Pengiriman',
     ...columns.map((c) => (c.isArchived ? `${c.title} (Versi Lama)` : c.title)),
     ...(includeApprovement ? ['Status Review & Approval', 'Catatan Review & Approval'] : []),
+    ...(includeCustomConditions ? ['Kondisi Kustom', 'Catatan Kondisi'] : []),
   ];
 
   const rows = submissions.map((sub) => {
@@ -520,6 +604,9 @@ export function exportSubmissionsToCsv(
             ),
             sub.approvalNote ?? '',
           ]
+        : []),
+      ...(includeCustomConditions
+        ? [sub.customConditionLabel ?? '', sub.customConditionNote ?? '']
         : []),
     ];
   });
@@ -632,12 +719,16 @@ export async function exportBatchGroupToExcel(
           Boolean(s.approvementEnabled) ||
           (Boolean(s.approvalStatus) && s.approvalStatus !== 'pending'),
       );
+    const includeCustomConditions =
+      (formRes.form?.customConditions?.length ?? 0) > 0 ||
+      visibleSubmissions.some((s) => Boolean(s.customConditionId));
 
     const headers = [
       'Nama Pengguna',
       'Waktu Pengiriman',
       ...columns.map((c) => (c.isArchived ? `${c.title} (Versi Lama)` : c.title)),
       ...(includeApprovement ? ['Status Review & Approval', 'Catatan Review & Approval'] : []),
+      ...(includeCustomConditions ? ['Kondisi Kustom', 'Catatan Kondisi'] : []),
     ];
 
     const rows = visibleSubmissions.map((sub) => {
@@ -658,6 +749,9 @@ export async function exportBatchGroupToExcel(
               ),
               sub.approvalNote ?? '',
             ]
+          : []),
+        ...(includeCustomConditions
+          ? [sub.customConditionLabel ?? '', sub.customConditionNote ?? '']
           : []),
       ];
     });

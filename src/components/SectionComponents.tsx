@@ -393,7 +393,7 @@ export function SectionGroupDisplay({
         role={collapsible ? 'region' : undefined}
         aria-labelledby={collapsible ? headerId : undefined}
         hidden={collapsible && !isOpen}
-        className={collapsible && !isOpen ? 'hidden' : 'mt-4 space-y-4 min-w-0'}
+        className={collapsible && !isOpen ? 'hidden' : 'mt-4 space-y-4 w-full min-w-0'}
       >
         {itemCount > 0 ? (
           children

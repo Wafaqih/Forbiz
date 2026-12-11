@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, ClipboardCheck, ExternalLink, Lock, MessageCircle, X } from 'lucide-react';
+import { Check, ClipboardCheck, ExternalLink, Lock, MessageCircle, Tag, X } from 'lucide-react';
 import { SocialAccountConfirmModal } from '@/src/components/SocialAccountConfirmModal';
 import {
   isConsentAnswer,
@@ -25,6 +25,7 @@ import {
   formatApprovalActionLabel,
   normalizeApprovalStatus,
 } from '@/src/utils/approvement';
+import { getCustomConditionToneMeta } from '@/src/utils/customCondition';
 import { formatIndonesianDateTime } from '@/src/utils/date';
 import {
   buildWhatsAppUrl,
@@ -51,6 +52,7 @@ interface SubmissionInspectorModalProps {
     stageId: string,
     stageTitle: string,
   ) => void;
+  onEditCustomCondition?: (submission: SubmissionRecord) => void;
   onClose: () => void;
 }
 
@@ -62,6 +64,7 @@ export function SubmissionInspectorModal({
   onOpenSensitiveFile,
   canReviewStage,
   onReviewStage,
+  onEditCustomCondition,
   onClose,
 }: SubmissionInspectorModalProps) {
   const [confirmSocial, setConfirmSocial] = useState<{
@@ -413,6 +416,60 @@ export function SubmissionInspectorModal({
 
           {/* Body */}
           <div className="p-6 overflow-y-auto space-y-5">
+            {(submission.customConditionId || onEditCustomCondition) && (
+              <div className="pb-4 border-b border-slate-100 flex items-start justify-between gap-3">
+                <div className="space-y-1.5 min-w-0">
+                  <p className="text-xs font-medium text-slate-500">
+                    {onEditCustomCondition
+                      ? 'Kondisi Kustom (Internal Owner)'
+                      : 'Kondisi Kustom'}
+                  </p>
+                  {submission.customConditionId ? (
+                    (() => {
+                      const toneMeta = getCustomConditionToneMeta(
+                        submission.customConditionTone,
+                      );
+                      return (
+                        <div className="space-y-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium border rounded-md ${toneMeta.badgeClass}`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`w-1.5 h-1.5 rounded-full ${toneMeta.dotClass}`}
+                            />
+                            <span>
+                              {submission.customConditionLabel || 'Kondisi Kustom'}
+                            </span>
+                          </span>
+                          {submission.customConditionNote && (
+                            <p className="text-xs text-slate-600 whitespace-pre-line">
+                              Catatan: {submission.customConditionNote}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <p className="text-xs text-slate-400">Belum ditandai</p>
+                  )}
+                </div>
+
+                {onEditCustomCondition && (
+                  <button
+                    type="button"
+                    onClick={() => onEditCustomCondition(submission)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-xl transition-colors cursor-pointer shrink-0"
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    <span>
+                      {submission.customConditionId ? 'Ubah Kondisi' : 'Tandai'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {!stageSections &&
               (submission.approvementEnabled ||
                 (submission.approvalStatus &&

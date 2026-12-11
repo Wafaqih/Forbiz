@@ -12,11 +12,13 @@ import {
   FileDown,
   FileSpreadsheet,
   FileText,
+  List,
   Loader2,
   Pencil,
   Plus,
   Share2,
   Square,
+  Table2,
   Trash2,
   Users,
   Wallet,
@@ -38,6 +40,10 @@ import {
   type PdfWatermarkConfig,
 } from '@/src/config/plans';
 import { useAuth } from '@/src/features/auth/AuthContext';
+import {
+  RecapPivotView,
+  type PivotExportSnapshot,
+} from '@/src/features/recap/RecapPivotView';
 import { ShareRecapModal } from '@/src/features/recap/ShareRecapModal';
 import { subscribeUserForms } from '@/src/services/dashboardService';
 import {
@@ -58,17 +64,30 @@ import {
   updateRecapShareInFinance,
   updateRecapTitle,
 } from '@/src/services/recapService';
-import type { FormSummary } from '@/src/types/form';
+import type {
+  CustomConditionDefinition,
+  CustomConditionTone,
+  FormSummary,
+} from '@/src/types/form';
 import type {
   RecapApprovalFilter,
   RecapBasis,
+  RecapConditionFilterMode,
   RecapRecord,
   RecapShareRecord,
 } from '@/src/types/recap';
 import type { UserProfile } from '@/src/types/user';
+import {
+  CUSTOM_CONDITION_UNASSIGNED_KEY,
+  formatRecapConditionFilterSummary,
+  getCustomConditionToneMeta,
+} from '@/src/utils/customCondition';
 import { formatIndonesianDateTime } from '@/src/utils/date';
-import { exportRecapToPdf } from '@/src/utils/recapPdfExport';
-import { exportRecapToSpreadsheet } from '@/src/utils/recapSpreadsheetExport';
+import { exportPivotToPdf, exportRecapToPdf } from '@/src/utils/recapPdfExport';
+import {
+  exportPivotToSpreadsheet,
+  exportRecapToSpreadsheet,
+} from '@/src/utils/recapSpreadsheetExport';
 import { useModalFocusTrap } from '@/src/utils/useModalFocusTrap';
 
 const SUMMARY_GROUP_OPTIONS = [
@@ -85,6 +104,11 @@ const APPROVAL_GROUP_OPTION = {
 const STAGE_PROGRESS_GROUP_OPTION = {
   value: '__stageProgress__',
   label: 'Progres Halaman',
+} as const;
+
+const CUSTOM_CONDITION_GROUP_OPTION = {
+  value: '__customCondition__',
+  label: 'Kondisi Kustom',
 } as const;
 
 const RECAP_APPROVAL_FILTER_LABELS: Record<RecapApprovalFilter, string> = {
@@ -126,15 +150,34 @@ function RecapSummarySection({
   const hasStagedForms =
     Boolean(recap.summaryData.hasStagedForms) ||
     submissions.some((s) => Boolean(s.stageProgress && s.stageProgress.totalStages > 1));
+  const hasCustomConditions =
+    !isRecipient &&
+    (Boolean(recap.summaryData.hasCustomConditions) ||
+      submissions.some((s) => Boolean(s.customConditionId)));
   const options = useMemo(
     () => [
       ...SUMMARY_GROUP_OPTIONS,
       ...(hasApprovement ? [APPROVAL_GROUP_OPTION] : []),
       ...(hasStagedForms ? [STAGE_PROGRESS_GROUP_OPTION] : []),
+      ...(hasCustomConditions ? [CUSTOM_CONDITION_GROUP_OPTION] : []),
     ],
-    [hasApprovement, hasStagedForms],
+    [hasApprovement, hasCustomConditions, hasStagedForms],
   );
 
+  const conditionToneById = useMemo(() => {
+    const map = new Map<string, CustomConditionTone>();
+    if (!hasCustomConditions) return map;
+    for (const s of submissions) {
+      if (s.customConditionId && s.customConditionTone && !map.has(s.customConditionId)) {
+        map.set(s.customConditionId, s.customConditionTone);
+      }
+    }
+    return map;
+  }, [hasCustomConditions, submissions]);
+
+  const [viewMode, setViewMode] = useState<'summary' | 'pivot'>('summary');
+  const [pivotExportSnapshot, setPivotExportSnapshot] =
+    useState<PivotExportSnapshot | null>(null);
   const [groupBy, setGroupBy] = useState<string>(defaultGroupBy);
   const [filterState, setFilterState] = useState<RecapFilterState>(
     INITIAL_RECAP_FILTER_STATE,
@@ -151,6 +194,8 @@ function RecapSummarySection({
   useEffect(() => {
     if (lastContextKeyRef.current !== contextKey) {
       lastContextKeyRef.current = contextKey;
+      setViewMode('summary');
+      setPivotExportSnapshot(null);
       setGroupBy(defaultGroupBy);
       setFilterState(INITIAL_RECAP_FILTER_STATE);
       setSummaryError(null);
@@ -173,6 +218,7 @@ function RecapSummarySection({
     userOptions,
     formOptions,
     stageTierOptions,
+    conditionOptions,
     hasActiveFilter,
     filteredSubmissions,
     filterLabel: teamFilterLabel,
@@ -181,6 +227,7 @@ function RecapSummarySection({
     recap.summaryData.submissionsByForm,
     activeGroupBy,
     filterState,
+    { includeCustomConditions: hasCustomConditions },
   );
 
   const summary = useMemo(
@@ -231,12 +278,25 @@ function RecapSummarySection({
     setSummaryError(null);
     setExportingPdf(true);
     try {
-      await exportRecapToPdf({
-        ...buildPureExportInput(),
-        watermark: pdfWatermark,
-        allowCustomWatermark: allowCustomPdfWatermark,
-        customWatermark: customWatermarkConfig ?? null,
-      });
+      if (viewMode === 'pivot' && pivotExportSnapshot) {
+        await exportPivotToPdf({
+          title: recap.title,
+          createdAtText: formatIndonesianDateTime(recap.createdAt),
+          ownerName: isRecipient ? shareRecord?.ownerName : undefined,
+          slicerSummary: pivotExportSnapshot.slicerSummary,
+          matrix: pivotExportSnapshot.matrix,
+          watermark: pdfWatermark,
+          allowCustomWatermark: allowCustomPdfWatermark,
+          customWatermark: customWatermarkConfig ?? null,
+        });
+      } else {
+        await exportRecapToPdf({
+          ...buildPureExportInput(),
+          watermark: pdfWatermark,
+          allowCustomWatermark: allowCustomPdfWatermark,
+          customWatermark: customWatermarkConfig ?? null,
+        });
+      }
     } catch (error) {
       setSummaryError(
         error instanceof Error ? error.message : 'Gagal mengekspor PDF rekap.',
@@ -251,7 +311,21 @@ function RecapSummarySection({
     setSummaryError(null);
     setExportingXlsx(true);
     try {
-      exportRecapToSpreadsheet(buildPureExportInput(), 'xlsx');
+      if (viewMode === 'pivot' && pivotExportSnapshot) {
+        exportPivotToSpreadsheet(
+          {
+            title: recap.title,
+            createdAtText: formatIndonesianDateTime(recap.createdAt),
+            ownerName: isRecipient ? shareRecord?.ownerName : undefined,
+            slicerSummary: pivotExportSnapshot.slicerSummary,
+            aggregation: pivotExportSnapshot.aggregation,
+            matrix: pivotExportSnapshot.matrix,
+          },
+          'xlsx',
+        );
+      } else {
+        exportRecapToSpreadsheet(buildPureExportInput(), 'xlsx');
+      }
     } catch (error) {
       setSummaryError(
         error instanceof Error ? error.message : 'Gagal mengekspor Excel rekap.',
@@ -266,7 +340,21 @@ function RecapSummarySection({
     setSummaryError(null);
     setExportingCsv(true);
     try {
-      exportRecapToSpreadsheet(buildPureExportInput(), 'csv');
+      if (viewMode === 'pivot' && pivotExportSnapshot) {
+        exportPivotToSpreadsheet(
+          {
+            title: recap.title,
+            createdAtText: formatIndonesianDateTime(recap.createdAt),
+            ownerName: isRecipient ? shareRecord?.ownerName : undefined,
+            slicerSummary: pivotExportSnapshot.slicerSummary,
+            aggregation: pivotExportSnapshot.aggregation,
+            matrix: pivotExportSnapshot.matrix,
+          },
+          'csv',
+        );
+      } else {
+        exportRecapToSpreadsheet(buildPureExportInput(), 'csv');
+      }
     } catch (error) {
       setSummaryError(
         error instanceof Error ? error.message : 'Gagal mengekspor CSV rekap.',
@@ -283,14 +371,56 @@ function RecapSummarySection({
   const isAnyExporting = exportingPdf || exportingXlsx || exportingCsv;
 
   return (
-    <section className="fb-finance-surface border border-slate-200/80 rounded-3xl overflow-hidden">
+    <section className="fb-finance-surface border border-slate-200/80 rounded-3xl">
       <div className="p-5 sm:p-6 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3.5">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2.5">
             <span className="w-9 h-9 rounded-xl bg-brand-50 border border-brand-100 text-brand-600 flex items-center justify-center shrink-0">
-              <FileText className="w-4 h-4" />
+              {viewMode === 'pivot' ? (
+                <Table2 className="w-4 h-4" />
+              ) : (
+                <FileText className="w-4 h-4" />
+              )}
             </span>
-            <h2 className="text-base font-semibold text-slate-900">Ringkasan</h2>
+            <h2 className="text-base font-semibold text-slate-900">
+              {viewMode === 'pivot' ? 'Tabel Pivot' : 'Ringkasan'}
+            </h2>
+          </div>
+
+          {/* Mode Tampilan: Ringkasan vs Tabel Pivot */}
+          <div
+            role="tablist"
+            aria-label="Mode tampilan rekapitulasi"
+            className="inline-flex items-center p-1 bg-slate-100 border border-slate-200 rounded-xl"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'summary'}
+              onClick={() => setViewMode('summary')}
+              className={`inline-flex items-center gap-1.5 px-3 min-h-9 sm:min-h-8 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'summary'
+                  ? 'bg-white text-brand-700 shadow-xs font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <List className="w-3.5 h-3.5 shrink-0" />
+              <span>Ringkasan</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'pivot'}
+              onClick={() => setViewMode('pivot')}
+              className={`inline-flex items-center gap-1.5 px-3 min-h-9 sm:min-h-8 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                viewMode === 'pivot'
+                  ? 'bg-white text-brand-700 shadow-xs font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5 shrink-0" />
+              <span>Tabel Pivot</span>
+            </button>
           </div>
 
           <div className="relative">
@@ -373,21 +503,25 @@ function RecapSummarySection({
           </div>
         </div>
 
-        <RecapGroupFilterControls
-          activeGroupBy={activeGroupBy}
-          hasApprovement={hasApprovement}
-          hasStagedForms={hasStagedForms}
-          showTabLabels
-          onChangeGroupBy={(next) => setGroupBy(next)}
-          filterState={filterState}
-          onChangeFilterState={setFilterState}
-          teamOptions={teamOptions}
-          userOptions={userOptions}
-          formOptions={formOptions}
-          stageTierOptions={stageTierOptions}
-          hasActiveFilter={hasActiveFilter}
-          filterLabel={teamFilterLabel}
-        />
+        {viewMode === 'summary' && (
+          <RecapGroupFilterControls
+            activeGroupBy={activeGroupBy}
+            hasApprovement={hasApprovement}
+            hasStagedForms={hasStagedForms}
+            hasCustomConditions={hasCustomConditions}
+            showTabLabels
+            onChangeGroupBy={(next) => setGroupBy(next)}
+            filterState={filterState}
+            onChangeFilterState={setFilterState}
+            teamOptions={teamOptions}
+            userOptions={userOptions}
+            formOptions={formOptions}
+            stageTierOptions={stageTierOptions}
+            conditionOptions={conditionOptions}
+            hasActiveFilter={hasActiveFilter}
+            filterLabel={teamFilterLabel}
+          />
+        )}
       </div>
 
       {summaryError && (
@@ -400,99 +534,140 @@ function RecapSummarySection({
         </div>
       )}
 
-      <div className="md:max-h-[32rem] md:overflow-y-auto">
-        {summary.rows.length === 0 ? (
-          <p className="py-12 text-center text-sm text-slate-500">
-            Tidak ada data yang cocok dengan filter yang dipilih.
-          </p>
-        ) : (
-          <>
-            {/* Mobile Cards View (< md) */}
-            <div className="md:hidden">
-              <div className="divide-y divide-slate-100">
-                {summary.rows.map((row) => (
-                  <div
-                    key={row.key}
-                    className="p-4 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0 flex-1">
-                      <span
-                        className={`block text-sm font-medium truncate ${
-                          row.isEmpty ? 'text-slate-400' : 'text-slate-800'
-                        }`}
+      {viewMode === 'pivot' ? (
+        <RecapPivotView
+          submissions={submissions}
+          hasApprovement={hasApprovement}
+          hasStagedForms={hasStagedForms}
+          hasCustomConditions={hasCustomConditions}
+          isRecipient={isRecipient}
+          isQuotaMode={isQuotaMode}
+          contextKey={contextKey}
+          onExportSnapshotChange={setPivotExportSnapshot}
+        />
+      ) : (
+        <div className="md:max-h-[32rem] md:overflow-y-auto rounded-b-3xl overflow-x-hidden">
+          {summary.rows.length === 0 ? (
+            <p className="py-12 text-center text-sm text-slate-500">
+              Tidak ada data yang cocok dengan filter yang dipilih.
+            </p>
+          ) : (
+            <>
+              {/* Mobile Cards View (< md) */}
+              <div className="md:hidden">
+                <div className="divide-y divide-slate-100">
+                  {summary.rows.map((row) => {
+                    const condTone =
+                      activeGroupBy === '__customCondition__'
+                        ? conditionToneById.get(row.key)
+                        : undefined;
+                    return (
+                      <div
+                        key={row.key}
+                        className="p-4 flex items-center justify-between gap-3"
                       >
-                        {row.label}
-                      </span>
-                      {row.supportingText && (
-                        <span className="block text-xs text-slate-500 mt-0.5 truncate">
-                          {row.supportingText}
+                        <div className="min-w-0 flex-1">
+                          <span
+                            className={`inline-flex items-center gap-2 text-sm font-medium truncate max-w-full ${
+                              row.isEmpty ? 'text-slate-400' : 'text-slate-800'
+                            }`}
+                          >
+                            {condTone && (
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  getCustomConditionToneMeta(condTone).dotClass
+                                }`}
+                              />
+                            )}
+                            <span className="truncate">{row.label}</span>
+                          </span>
+                          {row.supportingText && (
+                            <span className="block text-xs text-slate-500 mt-0.5 truncate">
+                              {row.supportingText}
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono tabular-nums font-semibold text-sm text-slate-900 shrink-0">
+                          {row.count}
                         </span>
-                      )}
-                    </div>
-                    <span className="font-mono tabular-nums font-semibold text-sm text-slate-900 shrink-0">
-                      {row.count}
-                    </span>
-                  </div>
-                ))}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="p-4 bg-slate-50/80 border-t border-slate-200 flex items-center justify-between gap-3 text-xs">
+                  <span className="font-semibold text-slate-700 tabular-nums">
+                    Total ({summary.rows.length} kelompok)
+                  </span>
+                  <span className="font-mono tabular-nums font-bold text-sm text-slate-900">
+                    {summary.totalMatches}
+                  </span>
+                </div>
               </div>
-              <div className="p-4 bg-slate-50/80 border-t border-slate-200 flex items-center justify-between gap-3 text-xs">
-                <span className="font-semibold text-slate-700 tabular-nums">
-                  Total ({summary.rows.length} kelompok)
-                </span>
-                <span className="font-mono tabular-nums font-bold text-sm text-slate-900">
-                  {summary.totalMatches}
-                </span>
-              </div>
-            </div>
 
-            {/* Desktop Table View (>= md) */}
-            <table className="hidden md:table w-full text-left border-collapse">
-              <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
-                <tr className="text-xs font-medium text-slate-600">
-                  <th className="py-3 px-5">{activeLabel}</th>
-                  <th className="py-3 px-5 text-right whitespace-nowrap w-32">
-                    Total
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {summary.rows.map((row) => (
-                  <tr
-                    key={row.key}
-                    className="hover:bg-slate-50/70 transition-colors"
-                  >
-                    <td
-                      className={`py-3 px-5 ${
-                        row.isEmpty ? 'text-slate-400' : 'text-slate-800'
-                      }`}
-                    >
-                      <span className="block">{row.label}</span>
-                      {row.supportingText && (
-                        <span className="block text-xs text-slate-500 mt-0.5">
-                          {row.supportingText}
-                        </span>
-                      )}
+              {/* Desktop Table View (>= md) */}
+              <table className="hidden md:table w-full text-left border-collapse">
+                <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
+                  <tr className="text-xs font-medium text-slate-600">
+                    <th className="py-3 px-5">{activeLabel}</th>
+                    <th className="py-3 px-5 text-right whitespace-nowrap w-32">
+                      Total
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {summary.rows.map((row) => {
+                    const condTone =
+                      activeGroupBy === '__customCondition__'
+                        ? conditionToneById.get(row.key)
+                        : undefined;
+                    return (
+                      <tr
+                        key={row.key}
+                        className="hover:bg-slate-50/70 transition-colors"
+                      >
+                        <td
+                          className={`py-3 px-5 ${
+                            row.isEmpty ? 'text-slate-400' : 'text-slate-800'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            {condTone && (
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  getCustomConditionToneMeta(condTone).dotClass
+                                }`}
+                              />
+                            )}
+                            <span>{row.label}</span>
+                          </span>
+                          {row.supportingText && (
+                            <span className="block text-xs text-slate-500 mt-0.5">
+                              {row.supportingText}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-5 text-right font-mono tabular-nums font-medium text-slate-900">
+                          {row.count}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot className="bg-slate-50/80 border-t border-slate-200 text-sm">
+                  <tr>
+                    <td className="py-3 px-5 font-medium text-slate-700">
+                      Total ({summary.rows.length} kelompok)
                     </td>
-                    <td className="py-3 px-5 text-right font-mono tabular-nums font-medium text-slate-900">
-                      {row.count}
+                    <td className="py-3 px-5 text-right font-mono tabular-nums font-semibold text-slate-900">
+                      {summary.totalMatches}
                     </td>
                   </tr>
-                ))}
-              </tbody>
-              <tfoot className="bg-slate-50/80 border-t border-slate-200 text-sm">
-                <tr>
-                  <td className="py-3 px-5 font-medium text-slate-700">
-                    Total ({summary.rows.length} kelompok)
-                  </td>
-                  <td className="py-3 px-5 text-right font-mono tabular-nums font-semibold text-slate-900">
-                    {summary.totalMatches}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </>
-        )}
-      </div>
+                </tfoot>
+              </table>
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -557,6 +732,9 @@ export function RecapPage() {
   const [recapTitle, setRecapTitle] = useState('');
   const [recapBasis, setRecapBasis] = useState<RecapBasis>('responses');
   const [approvalFilter, setApprovalFilter] = useState<RecapApprovalFilter>('all');
+  const [conditionFilterMode, setConditionFilterMode] =
+    useState<RecapConditionFilterMode>('all');
+  const [selectedConditionIds, setSelectedConditionIds] = useState<string[]>([]);
   const [formQuotaInputs, setFormQuotaInputs] = useState<Record<string, string>>({});
   const [userForms, setUserForms] = useState<FormSummary[]>([]);
   const [createBatchFilter, setCreateBatchFilter] = useState<string>('__all__');
@@ -802,6 +980,25 @@ export function RecapPage() {
     [selectedFormIds, userForms],
   );
 
+  const availableCreateConditions = useMemo<CustomConditionDefinition[]>(() => {
+    const map = new Map<string, CustomConditionDefinition>();
+    for (const id of selectedFormIds) {
+      const form = userForms.find((f) => f.id === id);
+      for (const cond of form?.customConditions ?? []) {
+        if (!map.has(cond.id)) {
+          map.set(cond.id, cond);
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [selectedFormIds, userForms]);
+
+  const effectiveSelectedConditionIds = useMemo(() => {
+    const validSet = new Set(availableCreateConditions.map((c) => c.id));
+    validSet.add(CUSTOM_CONDITION_UNASSIGNED_KEY);
+    return selectedConditionIds.filter((id) => validSet.has(id));
+  }, [availableCreateConditions, selectedConditionIds]);
+
   const activeRecap = useMemo(() => {
     if (!activeSelection) return null;
     if (!activeSelection.shareId) {
@@ -925,6 +1122,8 @@ export function RecapPage() {
     setRecapTitle('Rekapitulasi ' + new Date().toLocaleDateString('id-ID'));
     setRecapBasis('responses');
     setApprovalFilter('all');
+    setConditionFilterMode('all');
+    setSelectedConditionIds([]);
     setFormQuotaInputs({});
     setCreateBatchFilter('__all__');
     setSelectedFormIds([]);
@@ -1078,6 +1277,17 @@ export function RecapPage() {
       }
     }
 
+    if (
+      availableCreateConditions.length > 0 &&
+      conditionFilterMode !== 'all' &&
+      effectiveSelectedConditionIds.length === 0
+    ) {
+      setErrorMsg(
+        'Pilih minimal satu kondisi kustom untuk menerapkan filter rekapitulasi.',
+      );
+      return;
+    }
+
     setCreating(true);
     setErrorMsg(null);
     try {
@@ -1089,6 +1299,16 @@ export function RecapPage() {
         recapBasis,
         formQuotas,
         ...(hasSelectedApprovementForm ? { approvalFilter } : {}),
+        ...(availableCreateConditions.length > 0 &&
+        conditionFilterMode !== 'all' &&
+        effectiveSelectedConditionIds.length > 0
+          ? {
+              conditionFilter: {
+                mode: conditionFilterMode,
+                conditionIds: effectiveSelectedConditionIds,
+              },
+            }
+          : {}),
       });
       setCreateModalOpen(false);
     } catch (err) {
@@ -1368,6 +1588,27 @@ export function RecapPage() {
                   activeRecap.summaryData.approvalFilter !== 'all'
                     ? ` · Filter: ${RECAP_APPROVAL_FILTER_LABELS[activeRecap.summaryData.approvalFilter]}`
                     : ''}
+                  {!isRecipient &&
+                  activeRecap.summaryData.conditionFilter &&
+                  (() => {
+                    const labelMap = new Map<string, string>();
+                    for (const fId of activeRecap.selectedFormIds) {
+                      const form = ownerForms.find((f) => f.id === fId);
+                      for (const cond of form?.customConditions ?? []) {
+                        labelMap.set(cond.id, cond.label);
+                      }
+                    }
+                    for (const s of activeRecap.summaryData.submissions ?? []) {
+                      if (s.customConditionId && s.customConditionLabel) {
+                        labelMap.set(s.customConditionId, s.customConditionLabel);
+                      }
+                    }
+                    const condSummary = formatRecapConditionFilterSummary(
+                      activeRecap.summaryData.conditionFilter,
+                      labelMap,
+                    );
+                    return condSummary ? ` · ${condSummary}` : '';
+                  })()}
                   {activeRecap.summaryData.hasStagedForms
                     ? ' · Multi-Halaman Submit'
                     : ''}
@@ -1906,6 +2147,16 @@ export function RecapPage() {
                             ? `${recap.summaryData?.totalQuota ?? 0} Kuota`
                             : `${recap.summaryData?.totalSubmissions ?? 0} Jawaban`}
                         </span>
+                        {recap.summaryData?.conditionFilter &&
+                          recap.summaryData.conditionFilter.mode !== 'all' &&
+                          recap.summaryData.conditionFilter.conditionIds.length > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-sans text-brand-700 font-medium truncate">
+                                Filter Kondisi
+                              </span>
+                            </>
+                          )}
                       </div>
                     </button>
 
@@ -2189,6 +2440,93 @@ export function RecapPage() {
                             </option>
                           ))}
                         </select>
+                      </div>
+                    )}
+
+                    {availableCreateConditions.length > 0 && (
+                      <div className="space-y-2">
+                        <label
+                          htmlFor="recap-condition-filter-mode"
+                          className="block text-xs font-semibold text-slate-700"
+                        >
+                          Filter Kondisi Kustom
+                        </label>
+                        <select
+                          id="recap-condition-filter-mode"
+                          value={conditionFilterMode}
+                          onChange={(e) => {
+                            setConditionFilterMode(
+                              e.target.value as RecapConditionFilterMode,
+                            );
+                            setErrorMsg(null);
+                          }}
+                          className="w-full min-h-10 px-3.5 py-2 text-sm text-slate-900 bg-slate-50 border border-slate-200 rounded-2xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-500 cursor-pointer"
+                        >
+                          <option value="all">Semua Kondisi</option>
+                          <option value="include">Hanya Kondisi Dipilih</option>
+                          <option value="exclude">Kecualikan Kondisi</option>
+                        </select>
+
+                        {conditionFilterMode !== 'all' && (
+                          <div className="rounded-2xl border border-slate-200/80 bg-slate-50/70 p-2.5 space-y-1 max-h-44 overflow-y-auto">
+                            {availableCreateConditions.map((cond) => {
+                              const checked = effectiveSelectedConditionIds.includes(
+                                cond.id,
+                              );
+                              const toneMeta = getCustomConditionToneMeta(cond.tone);
+                              return (
+                                <label
+                                  key={cond.id}
+                                  className="flex items-center gap-2.5 px-2 py-1.5 rounded-xl hover:bg-white cursor-pointer text-xs text-slate-800 select-none"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      setErrorMsg(null);
+                                      setSelectedConditionIds((prev) =>
+                                        prev.includes(cond.id)
+                                          ? prev.filter((id) => id !== cond.id)
+                                          : [...prev, cond.id],
+                                      );
+                                    }}
+                                    className="w-3.5 h-3.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500 shrink-0 cursor-pointer"
+                                  />
+                                  <span
+                                    className={`w-2 h-2 rounded-full shrink-0 ${toneMeta.dotClass}`}
+                                  />
+                                  <span className="truncate font-medium">
+                                    {cond.label}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                            <label className="flex items-center gap-2.5 px-2 py-1.5 rounded-xl hover:bg-white cursor-pointer text-xs text-slate-600 select-none border-t border-slate-200/60 mt-1 pt-2">
+                              <input
+                                type="checkbox"
+                                checked={effectiveSelectedConditionIds.includes(
+                                  CUSTOM_CONDITION_UNASSIGNED_KEY,
+                                )}
+                                onChange={() => {
+                                  setErrorMsg(null);
+                                  setSelectedConditionIds((prev) =>
+                                    prev.includes(CUSTOM_CONDITION_UNASSIGNED_KEY)
+                                      ? prev.filter(
+                                          (id) =>
+                                            id !== CUSTOM_CONDITION_UNASSIGNED_KEY,
+                                        )
+                                      : [...prev, CUSTOM_CONDITION_UNASSIGNED_KEY],
+                                  );
+                                }}
+                                className="w-3.5 h-3.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500 shrink-0 cursor-pointer"
+                              />
+                              <span className="w-2 h-2 rounded-full bg-slate-300 shrink-0" />
+                              <span className="truncate">
+                                Tanpa Kondisi (Belum Ditandai)
+                              </span>
+                            </label>
+                          </div>
+                        )}
                       </div>
                     )}
 

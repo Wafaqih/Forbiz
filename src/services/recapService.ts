@@ -4,6 +4,7 @@ import type {
   PartnerOption,
   RecapApprovalFilter,
   RecapBasis,
+  RecapConditionFilter,
   RecapFeeConfig,
   RecapPaymentStatus,
   RecapPaymentStatusEntry,
@@ -23,6 +24,7 @@ import {
   APPROVAL_STATUS_META,
   normalizeApprovalStatus,
 } from '@/src/utils/approvement';
+import { CUSTOM_CONDITION_UNASSIGNED_KEY } from '@/src/utils/customCondition';
 import {
   formatMetricsRowAsText,
   isConsentAnswer,
@@ -75,8 +77,17 @@ export async function createRecap(input: {
   recapBasis?: RecapBasis;
   formQuotas?: Record<string, number>;
   approvalFilter?: RecapApprovalFilter;
+  conditionFilter?: RecapConditionFilter;
 }): Promise<string> {
-  const { ownerId, ownerName, title, recapBasis, formQuotas, approvalFilter } = input;
+  const {
+    ownerId,
+    ownerName,
+    title,
+    recapBasis,
+    formQuotas,
+    approvalFilter,
+    conditionFilter,
+  } = input;
   const selectedFormIds = input.selectedFormIds.slice(0, 50);
 
   if (!title.trim()) {
@@ -96,6 +107,7 @@ export async function createRecap(input: {
         ? { recapBasis: 'quota', formQuotas: formQuotas ?? {} }
         : { recapBasis: 'responses' }),
       ...(approvalFilter ? { approvalFilter } : {}),
+      ...(conditionFilter ? { conditionFilter } : {}),
     },
   });
 
@@ -367,6 +379,23 @@ export function buildMultiFormSummary(
     if (groupBy === '__approvalStatus__') {
       const status = normalizeApprovalStatus(sub.approvalStatus);
       addEntry(APPROVAL_STATUS_META[status].label, false, status, sub.stageProgress);
+      totalMatches += 1;
+      continue;
+    }
+
+    if (groupBy === '__customCondition__') {
+      const condId = (sub.customConditionId ?? '').trim();
+      const condLabel = (sub.customConditionLabel ?? '').trim();
+      if (!condId || !condLabel) {
+        addEntry(
+          'Tanpa Kondisi',
+          true,
+          CUSTOM_CONDITION_UNASSIGNED_KEY,
+          sub.stageProgress,
+        );
+      } else {
+        addEntry(condLabel, false, condId, sub.stageProgress);
+      }
       totalMatches += 1;
       continue;
     }
@@ -697,12 +726,22 @@ function resolveSubmissionFeeFromGroups(
   const stageFee = findFeeInGroupMap(feesByGroup.__stageProgress__, stageKey);
   if (stageFee !== undefined) return stageFee;
 
+  const approvalKey = normalizeApprovalStatus(sub.approvalStatus);
+  const approvalFee = findFeeInGroupMap(feesByGroup.__approvalStatus__, approvalKey);
+  if (approvalFee !== undefined) return approvalFee;
+
+  const condKey = (sub.customConditionId ?? '').trim() || CUSTOM_CONDITION_UNASSIGNED_KEY;
+  const condFee = findFeeInGroupMap(feesByGroup.__customCondition__, condKey);
+  if (condFee !== undefined) return condFee;
+
   for (const [groupKey, groupFees] of Object.entries(feesByGroup)) {
     if (
       groupKey === '__userName__' ||
       groupKey === '__teamName__' ||
       groupKey === '__formTitle__' ||
-      groupKey === '__stageProgress__'
+      groupKey === '__stageProgress__' ||
+      groupKey === '__approvalStatus__' ||
+      groupKey === '__customCondition__'
     ) {
       continue;
     }

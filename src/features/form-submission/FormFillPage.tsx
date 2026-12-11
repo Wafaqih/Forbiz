@@ -1670,7 +1670,7 @@ export function FormFillPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen bg-slate-50 overflow-x-clip">
       <header className="bg-white border-b border-slate-200 px-4 sm:px-8 h-14 flex items-center justify-between">
         <Link
           to="/"
@@ -1702,7 +1702,7 @@ export function FormFillPage() {
         )}
       </header>
 
-      <main className="max-w-2xl mx-auto px-4 py-8 sm:py-10">
+      <main className="w-full min-w-0 max-w-2xl mx-auto px-4 py-6 sm:py-10">
         {loading ||
         (form?.submissionTargetEnabled && authStatus === 'loading') ||
         (Boolean(profileUid) &&
@@ -2105,20 +2105,20 @@ export function FormFillPage() {
           </div>
           );
         })() : (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="w-full min-w-0 space-y-4">
             {/* Header Card */}
-            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="w-full min-w-0 bg-white border border-slate-200 rounded-xl overflow-hidden">
               {form.bannerUrl && (
                 <div className="w-full h-40 sm:h-48 bg-slate-100 overflow-hidden border-b border-slate-200">
                   <img src={form.bannerUrl} alt="Form Banner" className="w-full h-full object-cover" />
                 </div>
               )}
-              <div className="p-6 sm:p-8">
-                <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+              <div className="p-5 sm:p-8">
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900 break-words [overflow-wrap:anywhere]">
                   {form.title}
                 </h1>
                 {form.description && (
-                  <p className="mt-2 text-sm text-slate-600 whitespace-pre-line">
+                  <p className="mt-2 text-sm text-slate-600 whitespace-pre-line break-words [overflow-wrap:anywhere]">
                     <LinkifiedText text={form.description} />
                   </p>
                 )}
@@ -3597,7 +3597,7 @@ export function FormFillPage() {
                   )}
                   <fieldset
                     disabled={isStageFieldsReadOnly}
-                    className={`min-w-0 w-full space-y-4 ${isStageFieldsReadOnly ? 'opacity-90' : ''}`}
+                    className={`min-w-0 [min-inline-size:0] w-full max-w-full space-y-4 ${isStageFieldsReadOnly ? 'opacity-90' : ''}`}
                   >
                     {leadingItems.map((q) => renderFillQuestionItem(q))}
                     {sections.map((group) => {
@@ -3671,7 +3671,7 @@ export function FormFillPage() {
             )}
 
             {!(isStagedForm && stageAccess?.isLocked) && (
-              <div className="pt-2 flex items-center justify-between gap-3">
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
                 {!isFirstFormPage ? (
                   <button
                     type="button"

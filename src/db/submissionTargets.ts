@@ -1529,6 +1529,23 @@ export async function listMySubmissionTargetsDb(userId: string) {
   }
 }
 
+export async function listSubmissionTargetUserIdsForFormsDb(
+  formIds: string[],
+): Promise<string[]> {
+  const safeIds = Array.from(new Set(formIds.filter((id) => isSafeId(id))));
+  if (safeIds.length === 0) return [];
+  try {
+    const rows = await db
+      .selectDistinct({ userId: submissionTargets.userId })
+      .from(submissionTargets)
+      .where(inArray(submissionTargets.formId, safeIds));
+    return rows.map((r) => r.userId).filter((uid) => isSafeId(uid));
+  } catch (error) {
+    logDbError('listSubmissionTargetUserIdsForFormsDb', error);
+    return [];
+  }
+}
+
 export async function listFormSubmissionTargetsDb(formId: string, ownerId: string) {
   if (!isSafeId(formId) || !isSafeId(ownerId)) {
     throw new AppHttpError(400, 'Parameter tidak valid.');

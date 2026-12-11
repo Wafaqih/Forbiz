@@ -105,12 +105,17 @@ import type {
   RecapShareRecord,
   RecapSubmissionItem,
 } from '@/src/types/recap';
+import type { CustomConditionTone } from '@/src/types/form';
 import type {
   PaymentInfo,
   PaymentMethod,
   TeamConnection,
   VisibilityScope,
 } from '@/src/types/user';
+import {
+  formatRecapConditionFilterSummary,
+  getCustomConditionToneMeta,
+} from '@/src/utils/customCondition';
 import { formatIndonesianDate, formatIndonesianDateTime } from '@/src/utils/date';
 import { exportRecapToPdf } from '@/src/utils/recapPdfExport';
 import { exportRecapToSpreadsheet } from '@/src/utils/recapSpreadsheetExport';
@@ -169,10 +174,16 @@ const STAGE_PROGRESS_GROUP_OPTION = {
   label: 'Progres Halaman',
 } as const;
 
+const CUSTOM_CONDITION_GROUP_OPTION = {
+  value: '__customCondition__',
+  label: 'Kondisi Kustom',
+} as const;
+
 const ALL_SUMMARY_GROUP_OPTIONS = [
   ...SUMMARY_GROUP_OPTIONS,
   APPROVAL_GROUP_OPTION,
   STAGE_PROGRESS_GROUP_OPTION,
+  CUSTOM_CONDITION_GROUP_OPTION,
 ] as const;
 
 const RECAP_APPROVAL_FILTER_LABELS: Record<RecapApprovalFilter, string> = {
@@ -276,14 +287,30 @@ function FinanceRecapPayoutPanel({
   const hasStagedForms =
     Boolean(recap.summaryData.hasStagedForms) ||
     submissions.some((s) => Boolean(s.stageProgress && s.stageProgress.totalStages > 1));
+  const hasCustomConditions =
+    !isRecipient &&
+    (Boolean(recap.summaryData.hasCustomConditions) ||
+      submissions.some((s) => Boolean(s.customConditionId)));
   const options = useMemo(
     () => [
       ...SUMMARY_GROUP_OPTIONS,
       ...(hasApprovement ? [APPROVAL_GROUP_OPTION] : []),
       ...(hasStagedForms ? [STAGE_PROGRESS_GROUP_OPTION] : []),
+      ...(hasCustomConditions ? [CUSTOM_CONDITION_GROUP_OPTION] : []),
     ],
-    [hasApprovement, hasStagedForms],
+    [hasApprovement, hasCustomConditions, hasStagedForms],
   );
+
+  const conditionToneById = useMemo(() => {
+    const map = new Map<string, CustomConditionTone>();
+    if (!hasCustomConditions) return map;
+    for (const s of submissions) {
+      if (s.customConditionId && s.customConditionTone && !map.has(s.customConditionId)) {
+        map.set(s.customConditionId, s.customConditionTone);
+      }
+    }
+    return map;
+  }, [hasCustomConditions, submissions]);
   const serverFeeConfig = isRecipient
     ? (shareRecord ? shareRecord.feeConfig : recap.feeConfig)
     : recap.feeConfig;
@@ -472,6 +499,7 @@ function FinanceRecapPayoutPanel({
     userOptions,
     formOptions,
     stageTierOptions,
+    conditionOptions,
     hasActiveFilter,
     filteredSubmissions,
     filterLabel: teamFilterLabel,
@@ -481,6 +509,7 @@ function FinanceRecapPayoutPanel({
     recap.summaryData.submissionsByForm,
     activeGroupBy,
     filterState,
+    { includeCustomConditions: hasCustomConditions },
   );
 
   const summary = useMemo(
@@ -609,6 +638,9 @@ function FinanceRecapPayoutPanel({
     }
     if (activeGroupBy === '__stageProgress__') {
       return 'Input Cepat (Semua Progres Halaman):';
+    }
+    if (activeGroupBy === '__customCondition__') {
+      return 'Input Cepat (Semua Kondisi Kustom):';
     }
     return `Input Cepat (${activeLabel}):`;
   }, [activeGroupBy, activeLabel, hasActiveFilter, teamFilterLabel]);
@@ -1240,6 +1272,7 @@ function FinanceRecapPayoutPanel({
           activeGroupBy={activeGroupBy}
           hasApprovement={hasApprovement}
           hasStagedForms={hasStagedForms}
+          hasCustomConditions={hasCustomConditions}
           showTabLabels
           onChangeGroupBy={(next) => {
             setGroupBy(next);
@@ -1252,6 +1285,7 @@ function FinanceRecapPayoutPanel({
           userOptions={userOptions}
           formOptions={formOptions}
           stageTierOptions={stageTierOptions}
+          conditionOptions={conditionOptions}
           hasActiveFilter={hasActiveFilter}
           filterLabel={teamFilterLabel}
         />
@@ -1371,23 +1405,57 @@ function FinanceRecapPayoutPanel({
         </div>
       </div>
 
-      <div className="md:max-h-[32rem] md:overflow-y-auto">
+      <div className="overflow-x-auto md:max-h-[32rem] md:overflow-y-auto">
         {summary.rows.length === 0 ? (
           <p className="py-12 text-center text-sm text-slate-500">
             Tidak ada data yang cocok dengan filter yang dipilih.
           </p>
         ) : (
-          <>
-            {/* Mobile Cards View (< md) */}
-            <div className="md:hidden">
-              <div className="p-4 bg-brand-50/40 border-b border-slate-200/80 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="finance-quick-fee-mobile"
-                    className="font-medium text-slate-700"
-                  >
+          <table className="w-full min-w-[560px] md:min-w-0 text-left border-collapse">
+            <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
+              <tr className="bg-brand-50/40 border-b border-slate-200 text-xs">
+                <th
+                  colSpan={2}
+                  className="py-2.5 px-3 sm:px-5 text-right font-medium text-slate-600"
+                >
+                  <label htmlFor="finance-quick-fee-input">
                     {quickFeeScopeLabel}
                   </label>
+                </th>
+                <th className="py-2.5 px-2.5 sm:px-4 text-right whitespace-nowrap w-28 sm:w-36">
+                  <input
+                    id="finance-quick-fee-input"
+                    ref={quickFeeInputRef}
+                    type="number"
+                    min={0}
+                    disabled={!hasEditableVisibleRows || maintenanceLocked}
+                    value={quickFeeStr}
+                    onChange={(e) => handleQuickFeeChange(e.target.value)}
+                    placeholder="0"
+                    aria-label={quickFeeScopeLabel}
+                    className={`w-24 sm:w-32 min-h-9 sm:min-h-0 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums border rounded-xl ${
+                      !hasEditableVisibleRows || maintenanceLocked
+                        ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
+                        : 'bg-white border-brand-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-600'
+                    }`}
+                  />
+                </th>
+                <th colSpan={2} className="py-2.5 px-2.5 sm:px-4" />
+              </tr>
+              <tr className="text-xs font-medium text-slate-600">
+                <th className="py-3 px-3 sm:px-5 min-w-[140px] sm:min-w-0">
+                  {activeLabel}
+                </th>
+                <th className="py-3 px-2.5 sm:px-4 text-right whitespace-nowrap w-16 sm:w-24">
+                  Total
+                </th>
+                <th className="py-3 px-2.5 sm:px-4 text-right whitespace-nowrap w-28 sm:w-36">
+                  Fee Satuan (Rp)
+                </th>
+                <th className="py-3 px-2.5 sm:px-4 text-right whitespace-nowrap w-28 sm:w-36">
+                  Subtotal
+                </th>
+                <th className="py-3 px-2.5 sm:px-4 text-center whitespace-nowrap w-20 sm:w-28">
                   <button
                     type="button"
                     disabled={maintenanceLocked}
@@ -1396,295 +1464,119 @@ function FinanceRecapPayoutPanel({
                       setBulkOnlyUnpaid(false);
                       setBulkPaymentModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1.5 min-h-9 px-3 py-1 rounded-full bg-white border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                    title="Atur status pembayaran sekaligus"
+                    aria-label="Atur status pembayaran sekaligus"
+                    className="inline-flex items-center justify-center gap-1 min-h-9 px-2.5 sm:px-3 py-1 rounded-full text-xs font-medium text-slate-700 hover:text-brand-700 hover:bg-brand-50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
+                    <span>Status</span>
                     <CheckCheck className="w-3.5 h-3.5 text-brand-600" />
-                    <span>Status Sekaligus</span>
                   </button>
-                </div>
-                <input
-                  id="finance-quick-fee-mobile"
-                  type="number"
-                  min={0}
-                  disabled={!hasEditableVisibleRows || maintenanceLocked}
-                  value={quickFeeStr}
-                  onChange={(e) => handleQuickFeeChange(e.target.value)}
-                  placeholder="Isi fee seragam (Rp)"
-                  className={`w-full min-h-11 px-3.5 py-2 text-xs font-mono tabular-nums border rounded-xl ${
-                    !hasEditableVisibleRows || maintenanceLocked
-                      ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
-                      : 'bg-white border-brand-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-600'
-                  }`}
-                />
-              </div>
-
-              <div className="divide-y divide-slate-100">
-                {summary.rows.map((row) => {
-                  const resolvedUserId = getUserIdForLabel(
-                    filteredSubmissions,
-                    activeGroupBy,
-                    row.label,
-                  );
-                  const currentFee = Math.max(0, Number(currentGroupFees[row.key]) || 0);
-                  const subtotal = row.count * currentFee;
-                  const isRowLocked =
-                    maintenanceLocked ||
-                    (!editingUnlocked && lockedSetForActiveGroup.has(row.key));
-                  const inputVal =
-                    draftFeeStrs[activeGroupBy]?.[row.key] !== undefined
-                      ? draftFeeStrs[activeGroupBy][row.key]
-                      : String(currentFee);
-                  const statusEntry = effectivePaymentStatuses[row.key];
-                  const statusMeta =
-                    PAYMENT_STATUS_META[statusEntry?.status ?? 'unpaid'];
-
-                  return (
-                    <div key={row.key} className="p-4 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className={`text-sm font-semibold truncate ${
-                              row.isEmpty ? 'text-slate-400' : 'text-slate-900'
-                            }`}
-                          >
-                            {row.label}
-                          </p>
-                          {row.supportingText && (
-                            <p className="text-xs text-slate-500 mt-0.5 truncate">
-                              {row.supportingText}
-                            </p>
-                          )}
-                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                            {row.count} item ·{' '}
-                            <span className={`font-semibold ${statusMeta.textClass}`}>
-                              {statusMeta.label}
-                            </span>
-                          </p>
-                          {statusEntry?.note && (
-                            <p className="text-xs text-slate-500 mt-0.5 truncate">
-                              {statusEntry.note}
-                            </p>
-                          )}
-                        </div>
-                        <PaymentActionCell
-                          userId={resolvedUserId}
-                          rowLabel={row.label}
-                          subtotal={subtotal}
-                          disabled={maintenanceLocked}
-                          statusEntry={statusEntry}
-                          onUpdateStatus={(status, note) =>
-                            handleUpdatePaymentStatus(row.key, status, note)
-                          }
-                        />
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex-1 max-w-[180px]">
-                          <label
-                            htmlFor={`mobile-row-fee-${row.key}`}
-                            className="sr-only"
-                          >
-                            Fee satuan untuk {row.label}
-                          </label>
-                          <input
-                            id={`mobile-row-fee-${row.key}`}
-                            type="number"
-                            min={0}
-                            disabled={isRowLocked}
-                            value={inputVal}
-                            onChange={(e) =>
-                              handleRowFeeChange(row.key, e.target.value)
-                            }
-                            onBlur={() => handleRowFeeBlur(row.key)}
-                            className={`w-full min-h-11 px-3 py-2 text-xs font-mono tabular-nums border rounded-xl ${
-                              isRowLocked
-                                ? 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
-                                : 'bg-slate-50 border-slate-200 text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600'
-                            }`}
-                          />
-                        </div>
-                        <div className="text-right shrink-0">
-                          <span className="block text-xs text-slate-500">Subtotal</span>
-                          <span className="font-mono tabular-nums font-bold text-sm text-emerald-700">
-                            {formatRupiah(subtotal)}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="p-4 bg-slate-50/80 border-t border-slate-200 flex items-center justify-between gap-3 text-xs">
-                <div>
-                  <p className="font-semibold text-slate-800 tabular-nums">
-                    {summary.rows.length} kelompok · {summary.totalMatches} total
-                  </p>
-                  <p className="text-slate-500 font-mono tabular-nums mt-0.5">
-                    {paidCount}/{summary.rows.length} sudah dibayar
-                  </p>
-                </div>
-                <div className="text-right">
-                  <p className="text-slate-500">Grand Total</p>
-                  <p className="font-mono tabular-nums font-bold text-base text-emerald-800">
-                    {formatRupiah(grandTotalPayment)}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Desktop Table View (>= md) */}
-            <table className="hidden md:table w-full text-left border-collapse">
-              <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 z-10">
-                <tr className="bg-brand-50/40 border-b border-slate-200 text-xs">
-                  <th
-                    colSpan={2}
-                    className="py-2.5 px-5 text-right font-medium text-slate-600"
-                  >
-                    <label htmlFor="finance-quick-fee-input">
-                      {quickFeeScopeLabel}
-                    </label>
-                  </th>
-                  <th className="py-2.5 px-4 text-right whitespace-nowrap w-36">
-                    <input
-                      id="finance-quick-fee-input"
-                      ref={quickFeeInputRef}
-                      type="number"
-                      min={0}
-                      disabled={!hasEditableVisibleRows || maintenanceLocked}
-                      value={quickFeeStr}
-                      onChange={(e) => handleQuickFeeChange(e.target.value)}
-                      placeholder="0"
-                      aria-label={quickFeeScopeLabel}
-                      className={`w-32 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums border rounded-xl ${
-                        !hasEditableVisibleRows || maintenanceLocked
-                          ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-not-allowed'
-                          : 'bg-white border-brand-300 text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-600'
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {summary.rows.map((row, rowIdx) => {
+                const resolvedUserId = getUserIdForLabel(
+                  filteredSubmissions,
+                  activeGroupBy,
+                  row.label,
+                );
+                const currentFee = Math.max(0, Number(currentGroupFees[row.key]) || 0);
+                const subtotal = row.count * currentFee;
+                const isRowLocked =
+                  maintenanceLocked ||
+                  (!editingUnlocked && lockedSetForActiveGroup.has(row.key));
+                const inputVal =
+                  draftFeeStrs[activeGroupBy]?.[row.key] !== undefined
+                    ? draftFeeStrs[activeGroupBy][row.key]
+                    : String(currentFee);
+                return (
+                  <tr key={row.key} className="hover:bg-slate-50/70 transition-colors">
+                    <td
+                      className={`py-2.5 sm:py-3 px-3 sm:px-5 ${
+                        row.isEmpty ? 'text-slate-400' : 'text-slate-800'
                       }`}
-                    />
-                  </th>
-                  <th colSpan={2} className="py-2.5 px-4" />
-                </tr>
-                <tr className="text-xs font-medium text-slate-600">
-                  <th className="py-3 px-5">{activeLabel}</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap w-24">Total</th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap w-36">
-                    Fee Satuan (Rp)
-                  </th>
-                  <th className="py-3 px-4 text-right whitespace-nowrap w-36">
-                    Subtotal
-                  </th>
-                  <th className="py-3 px-4 text-center whitespace-nowrap w-28">
-                    <button
-                      type="button"
-                      disabled={maintenanceLocked}
-                      onClick={() => {
-                        setBulkNoteInput('');
-                        setBulkOnlyUnpaid(false);
-                        setBulkPaymentModalOpen(true);
-                      }}
-                      title="Atur status pembayaran sekaligus"
-                      aria-label="Atur status pembayaran sekaligus"
-                      className="inline-flex items-center justify-center gap-1 min-h-9 px-3 py-1 rounded-full text-xs font-medium text-slate-700 hover:text-brand-700 hover:bg-brand-50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      <span>Status</span>
-                      <CheckCheck className="w-3.5 h-3.5 text-brand-600" />
-                    </button>
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {summary.rows.map((row, rowIdx) => {
-                  const resolvedUserId = getUserIdForLabel(
-                    filteredSubmissions,
-                    activeGroupBy,
-                    row.label,
-                  );
-                  const currentFee = Math.max(0, Number(currentGroupFees[row.key]) || 0);
-                  const subtotal = row.count * currentFee;
-                  const isRowLocked =
-                    maintenanceLocked ||
-                    (!editingUnlocked && lockedSetForActiveGroup.has(row.key));
-                  const inputVal =
-                    draftFeeStrs[activeGroupBy]?.[row.key] !== undefined
-                      ? draftFeeStrs[activeGroupBy][row.key]
-                      : String(currentFee);
-                  return (
-                    <tr key={row.key} className="hover:bg-slate-50/70 transition-colors">
-                      <td
-                        className={`py-3 px-5 ${
-                          row.isEmpty ? 'text-slate-400' : 'text-slate-800'
+                      <span className="inline-flex items-center gap-2">
+                        {activeGroupBy === '__customCondition__' &&
+                          conditionToneById.get(row.key) && (
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                getCustomConditionToneMeta(
+                                  conditionToneById.get(row.key),
+                                ).dotClass
+                              }`}
+                            />
+                          )}
+                        <span>{row.label}</span>
+                      </span>
+                      {row.supportingText && (
+                        <span className="block text-xs text-slate-500 mt-0.5">
+                          {row.supportingText}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 sm:py-3 px-2.5 sm:px-4 text-right font-mono tabular-nums font-medium text-slate-900 whitespace-nowrap">
+                      {row.count}
+                    </td>
+                    <td className="py-2 sm:py-2.5 px-2.5 sm:px-4 text-right whitespace-nowrap">
+                      <input
+                        ref={rowIdx === 0 ? firstRowFeeInputRef : undefined}
+                        type="number"
+                        min={0}
+                        disabled={isRowLocked}
+                        aria-label={`Fee satuan untuk ${row.label}`}
+                        value={inputVal}
+                        onChange={(e) =>
+                          handleRowFeeChange(row.key, e.target.value)
+                        }
+                        onBlur={() => handleRowFeeBlur(row.key)}
+                        className={`w-24 sm:w-32 min-h-9 sm:min-h-0 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums border rounded-xl ${
+                          isRowLocked
+                            ? 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
+                            : 'bg-slate-50 border-slate-200 text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600'
                         }`}
-                      >
-                        <span className="block">{row.label}</span>
-                        {row.supportingText && (
-                          <span className="block text-xs text-slate-500 mt-0.5">
-                            {row.supportingText}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900">
-                        {row.count}
-                      </td>
-                      <td className="py-2.5 px-4 text-right">
-                        <input
-                          ref={rowIdx === 0 ? firstRowFeeInputRef : undefined}
-                          type="number"
-                          min={0}
-                          disabled={isRowLocked}
-                          aria-label={`Fee satuan untuk ${row.label}`}
-                          value={inputVal}
-                          onChange={(e) =>
-                            handleRowFeeChange(row.key, e.target.value)
-                          }
-                          onBlur={() => handleRowFeeBlur(row.key)}
-                          className={`w-32 px-2.5 py-1.5 text-right text-xs font-mono tabular-nums border rounded-xl ${
-                            isRowLocked
-                              ? 'bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed'
-                              : 'bg-slate-50 border-slate-200 text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand-600'
-                          }`}
-                        />
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
-                        {formatRupiah(subtotal)}
-                      </td>
-                      <td className="py-2.5 px-4 text-center">
-                        <PaymentActionCell
-                          userId={resolvedUserId}
-                          rowLabel={row.label}
-                          subtotal={subtotal}
-                          disabled={maintenanceLocked}
-                          statusEntry={effectivePaymentStatuses[row.key]}
-                          onUpdateStatus={(status, note) =>
-                            handleUpdatePaymentStatus(row.key, status, note)
-                          }
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot className="bg-slate-50/80 border-t border-slate-200 text-sm">
-                <tr>
-                  <td className="py-3 px-5 font-medium text-slate-700">
-                    Total ({summary.rows.length} kelompok)
-                  </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums font-semibold text-slate-900">
-                    {summary.totalMatches}
-                  </td>
-                  <td className="py-3 px-4 text-right text-xs text-slate-500 font-medium">
-                    Grand Total:
-                  </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-emerald-800 text-base">
-                    {formatRupiah(grandTotalPayment)}
-                  </td>
-                  <td className="py-3 px-4 text-center text-xs font-medium text-slate-600 whitespace-nowrap font-mono tabular-nums">
-                    {paidCount}/{summary.rows.length}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </>
+                      />
+                    </td>
+                    <td className="py-2.5 sm:py-3 px-2.5 sm:px-4 text-right font-mono tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
+                      {formatRupiah(subtotal)}
+                    </td>
+                    <td className="py-2 sm:py-2.5 px-2.5 sm:px-4 text-center whitespace-nowrap">
+                      <PaymentActionCell
+                        userId={resolvedUserId}
+                        rowLabel={row.label}
+                        subtotal={subtotal}
+                        disabled={maintenanceLocked}
+                        statusEntry={effectivePaymentStatuses[row.key]}
+                        onUpdateStatus={(status, note) =>
+                          handleUpdatePaymentStatus(row.key, status, note)
+                        }
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <tfoot className="bg-slate-50/80 border-t border-slate-200 text-sm">
+              <tr>
+                <td className="py-3 px-3 sm:px-5 font-medium text-slate-700">
+                  Total ({summary.rows.length} kelompok)
+                </td>
+                <td className="py-3 px-2.5 sm:px-4 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                  {summary.totalMatches}
+                </td>
+                <td className="py-3 px-2.5 sm:px-4 text-right text-xs text-slate-500 font-medium whitespace-nowrap">
+                  Grand Total:
+                </td>
+                <td className="py-3 px-2.5 sm:px-4 text-right font-mono tabular-nums font-bold text-emerald-800 text-sm sm:text-base whitespace-nowrap">
+                  {formatRupiah(grandTotalPayment)}
+                </td>
+                <td className="py-3 px-2.5 sm:px-4 text-center text-xs font-medium text-slate-600 whitespace-nowrap font-mono tabular-nums">
+                  {paidCount}/{summary.rows.length}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
         )}
       </div>
     </section>
@@ -2984,6 +2876,21 @@ export function FinancePage() {
                   activeRecap.summaryData.approvalFilter !== 'all'
                     ? ` · Filter: ${RECAP_APPROVAL_FILTER_LABELS[activeRecap.summaryData.approvalFilter]}`
                     : ''}
+                  {!isRecipient &&
+                  activeRecap.summaryData.conditionFilter &&
+                  (() => {
+                    const labelMap = new Map<string, string>();
+                    for (const s of activeRecap.summaryData.submissions ?? []) {
+                      if (s.customConditionId && s.customConditionLabel) {
+                        labelMap.set(s.customConditionId, s.customConditionLabel);
+                      }
+                    }
+                    const condSummary = formatRecapConditionFilterSummary(
+                      activeRecap.summaryData.conditionFilter,
+                      labelMap,
+                    );
+                    return condSummary ? ` · ${condSummary}` : '';
+                  })()}
                   {activeRecap.summaryData.hasStagedForms
                     ? ' · Multi-Halaman Submit'
                     : ''}

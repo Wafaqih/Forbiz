@@ -11,6 +11,7 @@ import {
 } from './errors.ts';
 import {
   enrichBatchGroupWithStatuses,
+  ensureFormQuotaColumnsDb,
   getSensitiveQuestionIdsForFormDb,
   maskSensitiveAnswersMap,
   serializeFormQuestion,
@@ -61,6 +62,7 @@ import {
   takeItemLists,
   takeItems,
   teamConnections,
+  users,
 } from './schema.ts';
 import {
   buildRecapStageProgress,
@@ -68,10 +70,18 @@ import {
   hydrateStageStatesWithFallback,
   type FormStageDefinition,
 } from '../utils/stageWorkflow.ts';
+import {
+  CUSTOM_CONDITION_NOTE_MAX,
+  CUSTOM_CONDITION_UNASSIGNED_KEY,
+  normalizeCustomConditionTone,
+  normalizeRecapConditionFilter,
+  sanitizeCustomConditionDefinitions,
+} from '../utils/customCondition.ts';
 import type { ApprovalStatus, ApprovementRole } from '../types/form.ts';
 import type {
   RecapApprovalFilter,
   RecapBasis,
+  RecapConditionFilter,
   RecapFeeConfig,
   RecapPaymentStatus,
   RecapPaymentStatusEntry,
@@ -1575,7 +1585,9 @@ export async function getSharedFormDb(
       throw new AppHttpError(403, 'Formulir tidak termasuk dalam tautan ini.', 'PERMISSION_DENIED');
     }
     const rows = await db.select().from(forms).where(eq(forms.id, formId)).limit(1);
-    return rows[0] ? serializeFormSummary(rows[0]) : null;
+    return rows[0]
+      ? serializeFormSummary(rows[0], { includeCustomConditions: true })
+      : null;
   } catch (error) {
     if (isAppHttpError(error)) throw error;
     logDbError('getSharedFormDb', error);
@@ -1663,7 +1675,9 @@ export async function getSharedFormSubmissionsDb(
 
     if (accessMode !== 'client') {
       return rows.map((r) => {
-        const serialized = serializeSubmission(r, approvementEnabled);
+        const serialized = serializeSubmission(r, approvementEnabled, {
+          includeCustomCondition: true,
+        });
         const rawSnapshots = Array.isArray(serialized.questionSnapshots)
           ? (serialized.questionSnapshots as Array<{ id?: string; type?: string }>)
           : [];
@@ -1692,7 +1706,9 @@ export async function getSharedFormSubmissionsDb(
     const hiddenQuestionIds = new Set(teamOrReadOnlyQuestions.map((q) => q.id));
 
     return rows.map((row) => {
-      const serialized = serializeSubmission(row, approvementEnabled);
+      const serialized = serializeSubmission(row, approvementEnabled, {
+        includeCustomCondition: true,
+      });
       const hiddenIds = new Set(hiddenQuestionIds);
       const rawSnapshots = Array.isArray(serialized.questionSnapshots)
         ? (serialized.questionSnapshots as Array<{ id?: string; type?: string }>)
@@ -1798,6 +1814,240 @@ export async function bulkUpdateSharedSubmissionApprovalDb(input: {
     actorName: accessMode === 'partner' ? input.actorName : 'Klien',
     allowedFormIds,
   });
+}
+
+export async function applySharedSubmissionCustomConditionDb(input: {
+  shareToken: string;
+  submissionIds: unknown;
+  conditionId?: unknown;
+  note?: unknown;
+  actorUid?: string;
+  actorName?: string;
+}) {
+  const { accessMode, allowedFormIds } = await resolveAuthorizedSharedSheet(
+    input.shareToken,
+    input.actorUid,
+  );
+  if (accessMode === 'public') {
+    throw new AppHttpError(
+      403,
+      'Tautan publik hanya bersifat hanya-baca.',
+      'PERMISSION_DENIED',
+    );
+  }
+  if (!Array.isArray(input.submissionIds)) {
+    throw new AppHttpError(400, 'Daftar respons tidak valid.');
+  }
+
+  const uniqueIds: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of input.submissionIds) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    uniqueIds.push(trimmed);
+  }
+
+  if (uniqueIds.length === 0) {
+    throw new AppHttpError(400, 'Pilih minimal satu respons untuk ditandai.');
+  }
+  if (uniqueIds.length > 500) {
+    throw new AppHttpError(
+      400,
+      'Maksimal 500 respons dapat ditandai sekaligus.',
+    );
+  }
+  if (!uniqueIds.every((id) => isSafeId(id))) {
+    throw new AppHttpError(400, 'Terdapat ID respons yang tidak valid.');
+  }
+
+  const rawConditionId =
+    typeof input.conditionId === 'string' ? input.conditionId.trim() : '';
+  const isClearing = !rawConditionId;
+  const cleanNote = isClearing
+    ? ''
+    : typeof input.note === 'string'
+      ? input.note.trim().slice(0, CUSTOM_CONDITION_NOTE_MAX)
+      : '';
+
+  try {
+    await ensureFormQuotaColumnsDb();
+
+    let resolvedActorName =
+      accessMode === 'partner'
+        ? (input.actorName ?? '').trim().slice(0, 80)
+        : 'Klien';
+    if (accessMode === 'partner' && !resolvedActorName && input.actorUid && isSafeId(input.actorUid)) {
+      const userRows = await db
+        .select({ name: users.name })
+        .from(users)
+        .where(eq(users.uid, input.actorUid))
+        .limit(1);
+      resolvedActorName = (userRows[0]?.name ?? '').trim().slice(0, 80) || 'Partner';
+    }
+
+    const subRows = await db
+      .select()
+      .from(submissions)
+      .where(inArray(submissions.id, uniqueIds));
+
+    if (subRows.length === 0) {
+      throw new AppHttpError(404, 'Respons yang dipilih tidak ditemukan.');
+    }
+    if (subRows.some((s) => !allowedFormIds.has(s.formId))) {
+      throw new AppHttpError(
+        403,
+        'Formulir tidak termasuk dalam tautan ini.',
+        'PERMISSION_DENIED',
+      );
+    }
+
+    const involvedFormIds = Array.from(new Set(subRows.map((s) => s.formId)));
+    const formRows = await db
+      .select({
+        id: forms.id,
+        approvementEnabled: forms.approvementEnabled,
+        customConditions: forms.customConditions,
+      })
+      .from(forms)
+      .where(inArray(forms.id, involvedFormIds));
+
+    const formMap = new Map(formRows.map((f) => [f.id, f]));
+    let targetCondition: { id: string; label: string; tone: string } | null = null;
+
+    if (!isClearing) {
+      for (const fId of involvedFormIds) {
+        const f = formMap.get(fId);
+        if (!f) {
+          throw new AppHttpError(404, 'Formulir terkait tidak ditemukan.');
+        }
+        const defs = sanitizeCustomConditionDefinitions(f.customConditions);
+        const match = defs.find((d) => d.id === rawConditionId);
+        if (!match) {
+          throw new AppHttpError(
+            400,
+            'Kondisi kustom yang dipilih tidak tersedia pada formulir ini.',
+          );
+        }
+        targetCondition = match;
+      }
+    }
+
+    const now = new Date();
+    await db
+      .update(submissions)
+      .set({
+        customConditionId: targetCondition ? targetCondition.id : null,
+        customConditionLabel: targetCondition ? targetCondition.label : null,
+        customConditionTone: targetCondition ? targetCondition.tone : null,
+        customConditionNote: cleanNote,
+        customConditionUpdatedAt: now,
+        customConditionUpdatedByUid:
+          accessMode === 'partner' && input.actorUid && isSafeId(input.actorUid)
+            ? input.actorUid
+            : null,
+        customConditionUpdatedByName: resolvedActorName || null,
+      })
+      .where(inArray(submissions.id, uniqueIds));
+
+    const [updatedRows, sensitiveByForm, hiddenQuestionsByForm] = await Promise.all([
+      db
+        .select()
+        .from(submissions)
+        .where(inArray(submissions.id, uniqueIds)),
+      Promise.all(
+        involvedFormIds.map(async (fId) => [
+          fId,
+          await getSensitiveQuestionIdsForFormDb(fId),
+        ] as const),
+      ),
+      accessMode === 'client'
+        ? Promise.all(
+            involvedFormIds.map(async (fId) => {
+              const qRows = await db
+                .select({ id: formQuestions.id })
+                .from(formQuestions)
+                .where(
+                  and(
+                    eq(formQuestions.formId, fId),
+                    or(
+                      eq(formQuestions.type, 'choice_team'),
+                      inArray(formQuestions.type, Array.from(NON_INPUT_QUESTION_TYPES)),
+                    ),
+                  ),
+                );
+              return [fId, new Set(qRows.map((q) => q.id))] as const;
+            }),
+          )
+        : Promise.resolve([] as Array<readonly [string, Set<string>]>),
+    ]);
+
+    const sensitiveMap = new Map(sensitiveByForm);
+    const hiddenByFormMap = new Map(hiddenQuestionsByForm);
+
+    const serialized = updatedRows.map((row) => {
+      const base = serializeSubmission(
+        row,
+        Boolean(formMap.get(row.formId)?.approvementEnabled),
+        { includeCustomCondition: true },
+      );
+      const sensitiveIds = sensitiveMap.get(row.formId) ?? new Set<string>();
+      const rawSnapshots = Array.isArray(base.questionSnapshots)
+        ? (base.questionSnapshots as Array<{ id?: string; type?: string }>)
+        : [];
+
+      if (accessMode !== 'client') {
+        return {
+          ...base,
+          answers: maskSensitiveAnswersMap(base.answers, sensitiveIds),
+          questionSnapshots: rawSnapshots.filter(
+            (snap) => !snap?.type || !isNonInputQuestionType(snap.type),
+          ),
+        };
+      }
+
+      const hiddenIds = new Set(hiddenByFormMap.get(row.formId) ?? []);
+      for (const snap of rawSnapshots) {
+        if (
+          (snap?.type === 'choice_team' ||
+            (typeof snap?.type === 'string' && isNonInputQuestionType(snap.type))) &&
+          typeof snap.id === 'string'
+        ) {
+          hiddenIds.add(snap.id);
+        }
+      }
+      const nextAnswers: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(base.answers ?? {})) {
+        const isTeamObj =
+          typeof val === 'object' &&
+          val !== null &&
+          !Array.isArray(val) &&
+          'teamName' in val &&
+          'connectionId' in val;
+        if (hiddenIds.has(key) || isTeamObj) continue;
+        nextAnswers[key] = val;
+      }
+      return {
+        ...base,
+        answers: maskSensitiveAnswersMap(nextAnswers, sensitiveIds),
+        questionSnapshots: rawSnapshots.filter(
+          (snap) =>
+            snap?.type !== 'choice_team' &&
+            (!snap?.type || !isNonInputQuestionType(snap.type)),
+        ),
+      };
+    });
+
+    return {
+      submissions: serialized,
+      affectedFormIds: involvedFormIds,
+    };
+  } catch (error) {
+    if (isAppHttpError(error)) throw error;
+    logDbError('applySharedSubmissionCustomConditionDb', error);
+    throw new Error('Gagal menerapkan kondisi kustom pada respons.', { cause: error });
+  }
 }
 
 async function assertSharedTakeItemListAccess(
@@ -3071,6 +3321,7 @@ export async function createRecapDb(input: {
   recapBasis?: unknown;
   formQuotas?: unknown;
   approvalFilter?: unknown;
+  conditionFilter?: unknown;
 }) {
   const cleanTitle = input.title.trim().slice(0, 150);
   if (!cleanTitle) {
@@ -3096,6 +3347,8 @@ export async function createRecapDb(input: {
     VALID_RECAP_APPROVAL_FILTERS.has(input.approvalFilter as RecapApprovalFilter)
       ? (input.approvalFilter as RecapApprovalFilter)
       : 'all';
+  const parsedConditionFilter: RecapConditionFilter | undefined =
+    normalizeRecapConditionFilter(input.conditionFilter);
 
   try {
     const entitlement = await getEffectiveEntitlementForUser(
@@ -3138,7 +3391,10 @@ export async function createRecapDb(input: {
 
     const selectedFormIds = rawUniqueFormIds.slice(0, maxFormsPerRecap);
 
-    await ensureRecapCompletionColumnsDb();
+    await Promise.all([
+      ensureFormQuotaColumnsDb(),
+      ensureRecapCompletionColumnsDb(),
+    ]);
     const ownedForms = await db
       .select()
       .from(forms)
@@ -3185,6 +3441,7 @@ export async function createRecapDb(input: {
     const formStagesMap: Record<string, FormStageDefinition[]> = {};
     let hasApprovement = false;
     let hasStagedForms = false;
+    let hasCustomConditionsOnForms = false;
     let totalQuota = 0;
 
     for (const f of ownedForms) {
@@ -3197,6 +3454,9 @@ export async function createRecapDb(input: {
       if (f.approvementEnabled || stages.some((s) => s.approvementEnabled)) {
         formApprovementMap[f.id] = true;
         hasApprovement = true;
+      }
+      if (sanitizeCustomConditionDefinitions(f.customConditions).length > 0) {
+        hasCustomConditionsOnForms = true;
       }
       const feeVal = Math.min(
         1_000_000_000,
@@ -3253,7 +3513,7 @@ export async function createRecapDb(input: {
       .orderBy(desc(submissions.submittedAt));
 
     const effectiveFilter: RecapApprovalFilter = hasApprovement ? approvalFilter : 'all';
-    const filteredSubRows =
+    const approvalFilteredSubRows =
       effectiveFilter === 'all'
         ? subRows
         : subRows.filter((row) => {
@@ -3275,6 +3535,22 @@ export async function createRecapDb(input: {
             }
           });
 
+    const effectiveConditionFilter: RecapConditionFilter | undefined =
+      parsedConditionFilter &&
+      parsedConditionFilter.mode !== 'all' &&
+      parsedConditionFilter.conditionIds.length > 0
+        ? parsedConditionFilter
+        : undefined;
+
+    const filteredSubRows = effectiveConditionFilter
+      ? approvalFilteredSubRows.filter((row) => {
+          const condKey = row.customConditionId || CUSTOM_CONDITION_UNASSIGNED_KEY;
+          const matches = effectiveConditionFilter.conditionIds.includes(condKey);
+          return effectiveConditionFilter.mode === 'include' ? matches : !matches;
+        })
+      : approvalFilteredSubRows;
+
+    let hasConditionOnSubmissions = false;
     const allSubmissions: RecapSubmissionItem[] = filteredSubRows.map((row) => {
       if (submissionsByForm[row.formId]) {
         submissionsByForm[row.formId].count += 1;
@@ -3285,6 +3561,9 @@ export async function createRecapDb(input: {
         stages.length > 1
           ? buildRecapStageProgress(stages, hydrateStageStatesWithFallback(row, stages))
           : undefined;
+      if (row.customConditionId) {
+        hasConditionOnSubmissions = true;
+      }
       return {
         submissionId: row.id,
         formId: row.formId,
@@ -3301,12 +3580,29 @@ export async function createRecapDb(input: {
               approvalByName: row.approvalByName ?? null,
             }
           : {}),
+        ...(row.customConditionId
+          ? {
+              customConditionId: row.customConditionId,
+              customConditionLabel: row.customConditionLabel ?? null,
+              customConditionTone: row.customConditionTone
+                ? normalizeCustomConditionTone(row.customConditionTone)
+                : null,
+              ...(row.customConditionNote
+                ? { customConditionNote: row.customConditionNote }
+                : {}),
+            }
+          : {}),
         ...(stageProgress ? { stageProgress } : {}),
         questionSnapshots:
           (row.questionSnapshots as RecapSubmissionItem['questionSnapshots']) ?? [],
         takeItems: (row.takeItems as RecapSubmissionItem['takeItems']) ?? [],
       };
     });
+
+    const hasCustomConditions =
+      hasCustomConditionsOnForms ||
+      hasConditionOnSubmissions ||
+      Boolean(effectiveConditionFilter);
 
     const configuredFees = Object.entries(formFeeMap);
     let initialFeeConfig: RecapFeeConfig | undefined;
@@ -3345,6 +3641,10 @@ export async function createRecapDb(input: {
           ? { hasApprovement: true, approvalFilter: effectiveFilter }
           : {}),
         ...(hasStagedForms ? { hasStagedForms: true } : {}),
+        ...(hasCustomConditions ? { hasCustomConditions: true } : {}),
+        ...(effectiveConditionFilter
+          ? { conditionFilter: effectiveConditionFilter }
+          : {}),
         totalForms: selectedFormIds.length,
         totalSubmissions: allSubmissions.length,
         submissionsByForm,
@@ -3429,8 +3729,19 @@ export async function getRecapByIdDb(recapId: string, viewerUid: string) {
       },
     );
 
+    const sanitizedPartnerSubs: RecapSubmissionItem[] = filteredSubs.map((sub) => {
+      const {
+        customConditionId: _cid,
+        customConditionLabel: _clabel,
+        customConditionTone: _ctone,
+        customConditionNote: _cnote,
+        ...safeSub
+      } = sub;
+      return safeSub;
+    });
+
     const partnerSubmissionsByForm: Record<string, { formTitle: string; count: number }> = {};
-    for (const sub of filteredSubs) {
+    for (const sub of sanitizedPartnerSubs) {
       const formTitle =
         serialized.summaryData?.submissionsByForm?.[sub.formId]?.formTitle ||
         sub.formTitle ||
@@ -3457,13 +3768,15 @@ export async function getRecapByIdDb(recapId: string, viewerUid: string) {
           ? { approvalFilter: serialized.summaryData.approvalFilter }
           : {}),
         ...(serialized.summaryData?.hasStagedForms &&
-        filteredSubs.some((s) => Boolean(s.stageProgress && s.stageProgress.totalStages > 1))
+        sanitizedPartnerSubs.some((s) =>
+          Boolean(s.stageProgress && s.stageProgress.totalStages > 1),
+        )
           ? { hasStagedForms: true }
           : {}),
         totalForms: Object.keys(partnerSubmissionsByForm).length,
-        totalSubmissions: filteredSubs.length,
+        totalSubmissions: sanitizedPartnerSubs.length,
         submissionsByForm: partnerSubmissionsByForm,
-        submissions: filteredSubs,
+        submissions: sanitizedPartnerSubs,
       },
     };
   } catch (error) {

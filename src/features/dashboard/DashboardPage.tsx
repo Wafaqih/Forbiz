@@ -664,11 +664,17 @@ export function DashboardPage() {
   const showSetupBanners = isNotifPromptNeeded || isUpgradeNeeded;
 
   const visibleSubmissionTargets = useMemo(() => {
-    const nonCancelled = mySubmissionTargets.filter((t) => t.status !== 'cancelled');
-    const active = nonCancelled
+    const openTargets = mySubmissionTargets.filter(
+      (t) =>
+        t.status !== 'cancelled' &&
+        !t.formIsArchived &&
+        t.formStatus !== 'Closed' &&
+        t.formStatus !== 'Draft',
+    );
+    const active = openTargets
       .filter((t) => t.status === 'overdue' || t.status === 'in_progress')
       .sort((a, b) => (a.status === 'overdue' ? -1 : b.status === 'overdue' ? 1 : 0));
-    const finished = nonCancelled
+    const finished = openTargets
       .filter((t) => t.status === 'completed' || t.status === 'completed_late')
       .slice(0, 3);
     return [...active, ...finished];

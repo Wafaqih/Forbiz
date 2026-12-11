@@ -14,11 +14,13 @@ import {
   MessageCircle,
   Search,
   Table2,
+  Tag,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/src/features/auth/AuthContext';
 import { AuthFormCard } from '@/src/features/auth/AuthPage';
 import { ApprovementReviewModal } from '@/src/features/live-sheet/ApprovementReviewModal';
+import { CustomConditionModal } from '@/src/features/live-sheet/CustomConditionModal';
 import {
   LiveSheetSummaryCard,
   type SummaryCrossFilter,
@@ -48,6 +50,7 @@ import {
 } from '@/src/services/liveSheetService';
 import { SocialAccountConfirmModal } from '@/src/components/SocialAccountConfirmModal';
 import {
+  applySharedSubmissionsCustomCondition,
   bulkUpdateSharedSubmissionApproval,
   getSharedLiveSheetInfo,
   registerSharedLiveSheetViewer,
@@ -70,6 +73,10 @@ import {
   formatApprovalActionLabel,
   normalizeApprovalStatus,
 } from '@/src/utils/approvement';
+import {
+  CUSTOM_CONDITION_UNASSIGNED_KEY,
+  getCustomConditionToneMeta,
+} from '@/src/utils/customCondition';
 import { formatIndonesianDateTime } from '@/src/utils/date';
 import {
   buildWhatsAppUrl,
@@ -88,6 +95,7 @@ type SortDirection = 'asc' | 'desc';
 
 const ROWS_PER_PAGE = 100;
 const MAX_BULK_APPROVAL_BATCH = 500;
+const EMPTY_SUBMISSIONS: SubmissionRecord[] = [];
 
 export function SharedLiveSheetPage() {
   const { shareToken } = useParams<{ shareToken: string }>();
@@ -113,6 +121,7 @@ export function SharedLiveSheetPage() {
   const [activeStageKey, setActiveStageKey] = useState<'overview' | string>('overview');
   const [searchQuery, setSearchQuery] = useState('');
   const [approvalFilter, setApprovalFilter] = useState<'all' | ApprovalStatus>('all');
+  const [conditionFilter, setConditionFilter] = useState<'all' | string>('all');
   const [sortField, setSortField] = useState<SortField>('submittedAt');
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
   const [showSummaryPanel, setShowSummaryPanel] = useState(() =>
@@ -136,6 +145,13 @@ export function SharedLiveSheetPage() {
   } | null>(null);
   const [reviewSaving, setReviewSaving] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
+  const [conditionModalOpen, setConditionModalOpen] = useState(false);
+  const [conditionBulkOpen, setConditionBulkOpen] = useState(false);
+  const [conditionTarget, setConditionTarget] = useState<SubmissionRecord | null>(
+    null,
+  );
+  const [conditionSaving, setConditionSaving] = useState(false);
+  const [conditionError, setConditionError] = useState<string | null>(null);
   const [confirmSocial, setConfirmSocial] = useState<{
     platform: string;
     username: string;
@@ -288,8 +304,13 @@ export function SharedLiveSheetPage() {
     setDataReady(false);
     setSelectedSubmission(null);
     setReviewTarget(null);
+    setConditionModalOpen(false);
+    setConditionBulkOpen(false);
+    setConditionTarget(null);
+    setConditionError(null);
     setActiveStageKey('overview');
     setApprovalFilter('all');
+    setConditionFilter('all');
     let questionsReady = false;
     let submissionsReady = false;
     const checkReady = () => {
@@ -503,6 +524,34 @@ export function SharedLiveSheetPage() {
     [activeStage],
   );
 
+  const customConditions = useMemo(
+    () => form?.customConditions ?? [],
+    [form?.customConditions],
+  );
+
+  const customConditionMap = useMemo(
+    () => new Map(customConditions.map((cond) => [cond.id, cond])),
+    [customConditions],
+  );
+
+  const hasCustomConditions = useMemo(
+    () =>
+      customConditions.length > 0 ||
+      visibleSubmissions.some((sub) => Boolean(sub.customConditionId)),
+    [customConditions.length, visibleSubmissions],
+  );
+
+  useEffect(() => {
+    if (
+      conditionFilter !== 'all' &&
+      conditionFilter !== CUSTOM_CONDITION_UNASSIGNED_KEY &&
+      !customConditions.some((c) => c.id === conditionFilter) &&
+      !visibleSubmissions.some((s) => s.customConditionId === conditionFilter)
+    ) {
+      setConditionFilter('all');
+    }
+  }, [conditionFilter, customConditions, visibleSubmissions]);
+
   const baseFilteredAndSorted = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
 
@@ -518,16 +567,29 @@ export function SharedLiveSheetPage() {
           })
         : visibleSubmissions;
 
+    const byCondition =
+      conditionFilter === 'all'
+        ? byStatus
+        : conditionFilter === CUSTOM_CONDITION_UNASSIGNED_KEY
+          ? byStatus.filter((sub) => !sub.customConditionId)
+          : byStatus.filter((sub) => sub.customConditionId === conditionFilter);
+
     const filtered = q
-      ? byStatus.filter((sub) => {
+      ? byCondition.filter((sub) => {
           if (sub.userName.toLowerCase().includes(q)) return true;
+          if (
+            sub.customConditionLabel?.toLowerCase().includes(q) ||
+            sub.customConditionNote?.toLowerCase().includes(q)
+          ) {
+            return true;
+          }
           return columns.some((col) =>
             formatAnswerAsText(sub.answers?.[col.id], col.question)
               .toLowerCase()
               .includes(q),
           );
         })
-      : [...byStatus];
+      : [...byCondition];
 
     filtered.sort((a, b) => {
       if (sortField === 'userName') {
@@ -554,6 +616,7 @@ export function SharedLiveSheetPage() {
     activeStage,
     approvalFilter,
     columns,
+    conditionFilter,
     hasApprovementColumn,
     searchQuery,
     sortDirection,
@@ -592,6 +655,7 @@ export function SharedLiveSheetPage() {
     activeFormId,
     activeStageKey,
     approvalFilter,
+    conditionFilter,
     searchQuery,
     sortDirection,
     sortField,
@@ -612,6 +676,11 @@ export function SharedLiveSheetPage() {
         : filteredAndSorted,
     [filteredAndSorted, isPaginated, pageStartIndex],
   );
+
+  const canApplyCustomCondition = Boolean(
+    (isClientMode || isPartnerMode) && hasCustomConditions,
+  );
+  const canSelectRows = canReview || canApplyCustomCondition;
 
   const isRowReviewable = useCallback(
     (sub: SubmissionRecord) => {
@@ -634,46 +703,73 @@ export function SharedLiveSheetPage() {
     [isRowReviewable, paginatedRows],
   );
 
+  const selectableFilteredIds = useMemo(
+    () =>
+      canApplyCustomCondition
+        ? filteredAndSorted.map((sub) => sub.id)
+        : reviewableFilteredIds,
+    [canApplyCustomCondition, filteredAndSorted, reviewableFilteredIds],
+  );
+
+  const selectablePageIds = useMemo(
+    () =>
+      canApplyCustomCondition
+        ? paginatedRows.map((sub) => sub.id)
+        : reviewablePageIds,
+    [canApplyCustomCondition, paginatedRows, reviewablePageIds],
+  );
+
   const selectedReviewSet = useMemo(
     () => new Set(selectedReviewIds),
     [selectedReviewIds],
   );
 
-  const selectedBulkSubmissions = useMemo(
+  const selectedRowSubmissions = useMemo(
     () =>
       visibleSubmissions.filter(
-        (sub) => selectedReviewSet.has(sub.id) && isRowReviewable(sub),
+        (sub) =>
+          selectedReviewSet.has(sub.id) &&
+          (canApplyCustomCondition || isRowReviewable(sub)),
       ),
-    [isRowReviewable, selectedReviewSet, visibleSubmissions],
+    [canApplyCustomCondition, isRowReviewable, selectedReviewSet, visibleSubmissions],
   );
 
-  const allPageReviewableSelected =
-    reviewablePageIds.length > 0 &&
-    reviewablePageIds.every((id) => selectedReviewSet.has(id));
-  const somePageReviewableSelected =
-    !allPageReviewableSelected &&
-    reviewablePageIds.some((id) => selectedReviewSet.has(id));
+  const selectedBulkSubmissions = useMemo(
+    () => selectedRowSubmissions.filter(isRowReviewable),
+    [isRowReviewable, selectedRowSubmissions],
+  );
+
+  const allPageRowsSelected =
+    selectablePageIds.length > 0 &&
+    selectablePageIds.every((id) => selectedReviewSet.has(id));
+  const somePageRowsSelected =
+    !allPageRowsSelected &&
+    selectablePageIds.some((id) => selectedReviewSet.has(id));
 
   useEffect(() => {
     if (headerReviewCheckboxRef.current) {
-      headerReviewCheckboxRef.current.indeterminate = somePageReviewableSelected;
+      headerReviewCheckboxRef.current.indeterminate = somePageRowsSelected;
     }
-  }, [somePageReviewableSelected]);
+  }, [somePageRowsSelected]);
 
   useEffect(() => {
     setSelectedReviewIds([]);
     setBulkReviewOpen(false);
     setBulkReviewFeedback(null);
+    setConditionModalOpen(false);
+    setConditionBulkOpen(false);
+    setConditionTarget(null);
+    setConditionError(null);
     setShowAllRows(false);
   }, [activeFormId, activeStageKey]);
 
   useEffect(() => {
-    const allowed = new Set(reviewableFilteredIds);
+    const allowed = new Set(selectableFilteredIds);
     setSelectedReviewIds((prev) => {
       const next = prev.filter((id) => allowed.has(id));
       return next.length === prev.length ? prev : next;
     });
-  }, [reviewableFilteredIds]);
+  }, [selectableFilteredIds]);
 
   const handleToggleReviewSelection = (submissionId: string) => {
     setBulkReviewFeedback(null);
@@ -684,7 +780,7 @@ export function SharedLiveSheetPage() {
       if (prev.length >= MAX_BULK_APPROVAL_BATCH) {
         setBulkReviewFeedback({
           type: 'error',
-          message: `Maksimal ${MAX_BULK_APPROVAL_BATCH} respons dapat dipilih per batch review.`,
+          message: `Maksimal ${MAX_BULK_APPROVAL_BATCH} respons dapat dipilih sekaligus.`,
         });
         return prev;
       }
@@ -693,20 +789,20 @@ export function SharedLiveSheetPage() {
   };
 
   const handleTogglePageReviewSelection = () => {
-    if (reviewablePageIds.length === 0) return;
+    if (selectablePageIds.length === 0) return;
     setBulkReviewFeedback(null);
     setSelectedReviewIds((prev) => {
       const prevSet = new Set(prev);
-      const selectedOnPage = reviewablePageIds.filter((id) => prevSet.has(id));
+      const selectedOnPage = selectablePageIds.filter((id) => prevSet.has(id));
       const reachedBatchCap =
-        reviewablePageIds.length > MAX_BULK_APPROVAL_BATCH &&
+        selectablePageIds.length > MAX_BULK_APPROVAL_BATCH &&
         selectedOnPage.length >= MAX_BULK_APPROVAL_BATCH;
-      if (selectedOnPage.length === reviewablePageIds.length || reachedBatchCap) {
-        const pageSet = new Set(reviewablePageIds);
+      if (selectedOnPage.length === selectablePageIds.length || reachedBatchCap) {
+        const pageSet = new Set(selectablePageIds);
         return prev.filter((id) => !pageSet.has(id));
       }
       const next = [...prev];
-      for (const id of reviewablePageIds) {
+      for (const id of selectablePageIds) {
         if (next.length >= MAX_BULK_APPROVAL_BATCH) break;
         if (!prevSet.has(id)) {
           next.push(id);
@@ -719,7 +815,7 @@ export function SharedLiveSheetPage() {
 
   const handleSelectAllFilteredForReview = () => {
     setBulkReviewFeedback(null);
-    setSelectedReviewIds(reviewableFilteredIds.slice(0, MAX_BULK_APPROVAL_BATCH));
+    setSelectedReviewIds(selectableFilteredIds.slice(0, MAX_BULK_APPROVAL_BATCH));
   };
 
   const handleToggleSort = (field: SortField) => {
@@ -828,6 +924,61 @@ export function SharedLiveSheetPage() {
       );
     } finally {
       setReviewSaving(false);
+    }
+  };
+
+  const handleApplyCustomCondition = async (input: {
+    conditionId: string | null;
+    note: string;
+  }) => {
+    if (!shareToken || !canApplyCustomCondition || conditionSaving) return;
+    const targetIds = conditionBulkOpen
+      ? selectedRowSubmissions.map((item) => item.id)
+      : conditionTarget
+        ? [conditionTarget.id]
+        : [];
+    if (targetIds.length === 0) {
+      setConditionModalOpen(false);
+      return;
+    }
+
+    setConditionSaving(true);
+    setConditionError(null);
+    try {
+      const updated = await applySharedSubmissionsCustomCondition(shareToken, {
+        submissionIds: targetIds,
+        conditionId: input.conditionId,
+        note: input.note,
+      });
+      const updatedMap = new Map(updated.map((item) => [item.id, item]));
+      setSubmissions((prev) =>
+        prev.map((item) => updatedMap.get(item.id) ?? item),
+      );
+      setSelectedSubmission((prev) =>
+        prev ? (updatedMap.get(prev.id) ?? prev) : null,
+      );
+
+      if (conditionBulkOpen) {
+        setSelectedReviewIds([]);
+        setBulkReviewFeedback({
+          type: 'success',
+          message: input.conditionId
+            ? `${updated.length} respons berhasil ditandai kondisinya.`
+            : `Penanda kondisi pada ${updated.length} respons berhasil dihapus.`,
+        });
+      }
+      setConditionModalOpen(false);
+      setConditionBulkOpen(false);
+      setConditionTarget(null);
+    } catch (error) {
+      setConditionError(
+        error instanceof Error
+          ? error.message
+          : 'Gagal menerapkan kondisi kustom.',
+      );
+      throw error;
+    } finally {
+      setConditionSaving(false);
     }
   };
 
@@ -962,11 +1113,15 @@ export function SharedLiveSheetPage() {
                           `${baseTitle}-${activeStage.title}`,
                           columns,
                           exportRows,
-                          { includeApprovement: hasApprovementColumn },
+                          {
+                            includeApprovement: hasApprovementColumn,
+                            includeCustomConditions: hasCustomConditions,
+                          },
                         );
                       } else {
                         exportSubmissionsToCsv(baseTitle, columns, filteredAndSorted, {
                           includeApprovement: hasApprovementColumn,
+                          includeCustomConditions: hasCustomConditions,
                         });
                       }
                     }
@@ -1176,6 +1331,25 @@ export function SharedLiveSheetPage() {
                               <option value="rejected">Ditolak</option>
                             </select>
                           )}
+
+                          {hasCustomConditions && (
+                            <select
+                              value={conditionFilter}
+                              onChange={(e) => setConditionFilter(e.target.value)}
+                              aria-label="Filter kondisi kustom"
+                              className="px-3.5 py-2 text-sm text-slate-900 bg-slate-50/90 border border-slate-200/90 rounded-xl focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 transition-all cursor-pointer"
+                            >
+                              <option value="all">Semua Kondisi</option>
+                              <option value={CUSTOM_CONDITION_UNASSIGNED_KEY}>
+                                Belum Ditandai
+                              </option>
+                              {customConditions.map((cond) => (
+                                <option key={cond.id} value={cond.id}>
+                                  {cond.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 shrink-0">
@@ -1279,21 +1453,21 @@ export function SharedLiveSheetPage() {
                       )}
                     </div>
 
-                    {canReview && selectedBulkSubmissions.length > 0 && (
+                    {canSelectRows && selectedRowSubmissions.length > 0 && (
                       <div className="px-4 sm:px-5 py-3 bg-brand-50/85 border-b border-brand-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                           <span className="font-semibold text-brand-900">
-                            {selectedBulkSubmissions.length} respons dipilih
+                            {selectedRowSubmissions.length} respons dipilih
                           </span>
-                          {reviewableFilteredIds.length > selectedBulkSubmissions.length &&
-                            selectedBulkSubmissions.length < MAX_BULK_APPROVAL_BATCH && (
+                          {selectableFilteredIds.length > selectedRowSubmissions.length &&
+                            selectedRowSubmissions.length < MAX_BULK_APPROVAL_BATCH && (
                             <button
                               type="button"
                               onClick={handleSelectAllFilteredForReview}
                               className="font-semibold text-brand-700 hover:text-brand-900 underline underline-offset-2 cursor-pointer"
                             >
                               Pilih semua terfilter (
-                              {Math.min(reviewableFilteredIds.length, MAX_BULK_APPROVAL_BATCH)})
+                              {Math.min(selectableFilteredIds.length, MAX_BULK_APPROVAL_BATCH)})
                             </button>
                           )}
                           <button
@@ -1304,18 +1478,42 @@ export function SharedLiveSheetPage() {
                             Batal pilih
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setReviewTarget(null);
-                            setReviewError(null);
-                            setBulkReviewOpen(true);
-                          }}
-                          className="inline-flex items-center justify-center gap-1.5 min-h-9 px-4 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap self-start sm:self-auto"
-                        >
-                          <ClipboardCheck className="w-3.5 h-3.5" />
-                          <span>Review Massal ({selectedBulkSubmissions.length})</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                          {canApplyCustomCondition && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConditionError(null);
+                                setConditionTarget(null);
+                                setConditionBulkOpen(true);
+                                setConditionModalOpen(true);
+                              }}
+                              className={`inline-flex items-center justify-center gap-1.5 min-h-9 px-3.5 py-1.5 text-xs font-semibold rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap ${
+                                canReview && selectedBulkSubmissions.length > 0
+                                  ? 'text-brand-700 bg-white border border-brand-200 hover:bg-brand-50'
+                                  : 'text-white bg-brand-600 hover:bg-brand-700'
+                              }`}
+                            >
+                              <Tag className="w-3.5 h-3.5" />
+                              <span>Tandai Kondisi ({selectedRowSubmissions.length})</span>
+                            </button>
+                          )}
+
+                          {canReview && selectedBulkSubmissions.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReviewTarget(null);
+                                setReviewError(null);
+                                setBulkReviewOpen(true);
+                              }}
+                              className="inline-flex items-center justify-center gap-1.5 min-h-9 px-4 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <ClipboardCheck className="w-3.5 h-3.5" />
+                              <span>Review Massal ({selectedBulkSubmissions.length})</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
 
@@ -1352,15 +1550,15 @@ export function SharedLiveSheetPage() {
                         <table className="w-full text-left border-collapse">
                           <thead>
                             <tr className="border-b border-slate-200/80 bg-slate-50/90 text-xs font-semibold text-slate-600">
-                              {canReview && (
+                              {canSelectRows && (
                                 <th className="py-3 pl-4 pr-2 w-10 text-center whitespace-nowrap">
                                   <input
                                     ref={headerReviewCheckboxRef}
                                     type="checkbox"
-                                    checked={allPageReviewableSelected}
-                                    disabled={reviewablePageIds.length === 0}
+                                    checked={allPageRowsSelected}
+                                    disabled={selectablePageIds.length === 0}
                                     onChange={handleTogglePageReviewSelection}
-                                    aria-label="Pilih semua respons di halaman ini untuk review massal"
+                                    aria-label="Pilih semua respons di halaman ini"
                                     className="w-4 h-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed align-middle"
                                   />
                                 </th>
@@ -1437,6 +1635,11 @@ export function SharedLiveSheetPage() {
                                   Status Review &amp; Approval
                                 </th>
                               )}
+                              {hasCustomConditions && (
+                                <th className="py-3 px-4 whitespace-nowrap">
+                                  Kondisi
+                                </th>
+                              )}
                               <th className="py-3 px-4 text-right whitespace-nowrap">
                                 {canReview ? 'Aksi' : 'Detail'}
                               </th>
@@ -1454,7 +1657,17 @@ export function SharedLiveSheetPage() {
                               const canReviewRow = activeStage
                                 ? canReview && stageState?.status === 'submitted'
                                 : canReview;
-                              const isRowSelected = canReviewRow && selectedReviewSet.has(sub.id);
+                              const canSelectRow = canApplyCustomCondition || canReviewRow;
+                              const isRowSelected =
+                                canSelectRow && selectedReviewSet.has(sub.id);
+                              const activeConditionDef = sub.customConditionId
+                                ? customConditionMap.get(sub.customConditionId)
+                                : undefined;
+                              const rowConditionMeta = sub.customConditionId
+                                ? getCustomConditionToneMeta(
+                                    activeConditionDef?.tone ?? sub.customConditionTone,
+                                  )
+                                : null;
 
                               return (
                                 <tr
@@ -1462,18 +1675,26 @@ export function SharedLiveSheetPage() {
                                   className={`transition-colors align-top ${
                                     isRowSelected
                                       ? 'bg-brand-50/50 hover:bg-brand-50/75'
-                                      : 'hover:bg-slate-50/80'
+                                      : rowConditionMeta
+                                        ? rowConditionMeta.rowTintClass
+                                        : 'hover:bg-slate-50/80'
                                   }`}
                                 >
-                                  {canReview && (
-                                    <td className="py-3 pl-4 pr-2 text-center whitespace-nowrap">
+                                  {canSelectRows && (
+                                    <td
+                                      className={`py-3 pl-3.5 pr-2 text-center whitespace-nowrap border-l-4 ${
+                                        rowConditionMeta
+                                          ? rowConditionMeta.rowAccentBorderClass
+                                          : 'border-l-transparent'
+                                      }`}
+                                    >
                                       <input
                                         type="checkbox"
                                         checked={isRowSelected}
-                                        disabled={!canReviewRow}
+                                        disabled={!canSelectRow}
                                         onChange={() => handleToggleReviewSelection(sub.id)}
                                         title={
-                                          canReviewRow
+                                          canSelectRow
                                             ? `Pilih ${sub.userName}`
                                             : 'Peserta belum mengirim halaman ini'
                                         }
@@ -1482,7 +1703,17 @@ export function SharedLiveSheetPage() {
                                       />
                                     </td>
                                   )}
-                                  <td className="py-3 px-4 font-medium text-slate-900 whitespace-nowrap">
+                                  <td
+                                    className={`py-3 px-4 font-medium text-slate-900 whitespace-nowrap ${
+                                      !canSelectRows
+                                        ? `border-l-4 ${
+                                            rowConditionMeta
+                                              ? rowConditionMeta.rowAccentBorderClass
+                                              : 'border-l-transparent'
+                                          }`
+                                        : ''
+                                    }`}
+                                  >
                                     {sub.userName}
                                   </td>
                                   <td className="py-3 px-4 text-xs text-slate-500 whitespace-nowrap font-mono tabular-nums">
@@ -1726,6 +1957,79 @@ export function SharedLiveSheetPage() {
                                       </td>
                                     );
                                   })()}
+                                  {hasCustomConditions && (
+                                    <td className="py-3 px-4 max-w-[220px]">
+                                      {canApplyCustomCondition ? (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setConditionError(null);
+                                              setConditionBulkOpen(false);
+                                              setConditionTarget(sub);
+                                              setConditionModalOpen(true);
+                                            }}
+                                            className="text-left group cursor-pointer focus:outline-none"
+                                          >
+                                            {sub.customConditionId && rowConditionMeta ? (
+                                              <span
+                                                className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium border rounded-md whitespace-nowrap ${rowConditionMeta.badgeClass}`}
+                                              >
+                                                <span
+                                                  aria-hidden="true"
+                                                  className={`w-1.5 h-1.5 rounded-full ${rowConditionMeta.dotClass}`}
+                                                />
+                                                <span>
+                                                  {activeConditionDef?.label ||
+                                                    sub.customConditionLabel ||
+                                                    'Kondisi Kustom'}
+                                                </span>
+                                              </span>
+                                            ) : (
+                                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium text-slate-400 hover:text-brand-600 hover:bg-brand-50/70 rounded-md transition-colors whitespace-nowrap">
+                                                <Tag className="w-3 h-3" />
+                                                <span>Tandai</span>
+                                              </span>
+                                            )}
+                                          </button>
+                                          {sub.customConditionNote && (
+                                            <p
+                                              className="mt-1 text-xs text-slate-500 line-clamp-1"
+                                              title={sub.customConditionNote}
+                                            >
+                                              {sub.customConditionNote}
+                                            </p>
+                                          )}
+                                        </>
+                                      ) : sub.customConditionId && rowConditionMeta ? (
+                                        <div>
+                                          <span
+                                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-xs font-medium border rounded-md whitespace-nowrap ${rowConditionMeta.badgeClass}`}
+                                          >
+                                            <span
+                                              aria-hidden="true"
+                                              className={`w-1.5 h-1.5 rounded-full ${rowConditionMeta.dotClass}`}
+                                            />
+                                            <span>
+                                              {activeConditionDef?.label ||
+                                                sub.customConditionLabel ||
+                                                'Kondisi Kustom'}
+                                            </span>
+                                          </span>
+                                          {sub.customConditionNote && (
+                                            <p
+                                              className="mt-1 text-xs text-slate-500 line-clamp-1"
+                                              title={sub.customConditionNote}
+                                            >
+                                              {sub.customConditionNote}
+                                            </p>
+                                          )}
+                                        </div>
+                                      ) : (
+                                        <span className="text-xs text-slate-400">-</span>
+                                      )}
+                                    </td>
+                                  )}
                                   <td className="py-3 px-4 text-right whitespace-nowrap">
                                     <div className="inline-flex items-center gap-1.5">
                                       {canReviewRow && (
@@ -1823,6 +2127,8 @@ export function SharedLiveSheetPage() {
                         columns={columns}
                         questions={activeStage ? activeStage.inputQuestions : visibleQuestions}
                         hasApprovement={hasApprovementColumn}
+                        hasCustomConditions={hasCustomConditions}
+                        customConditions={customConditions}
                         getApprovalStatus={getSummaryApprovalStatus}
                         activeFilter={summaryFilter}
                         onSelectFilter={setSummaryFilter}
@@ -1852,8 +2158,42 @@ export function SharedLiveSheetPage() {
           setReviewError(null);
           setReviewTarget({ submission: sub, stageId, stageTitle });
         }}
+        onEditCustomCondition={
+          canApplyCustomCondition
+            ? (sub) => {
+                setConditionError(null);
+                setConditionBulkOpen(false);
+                setConditionTarget(sub);
+                setConditionModalOpen(true);
+              }
+            : undefined
+        }
         onClose={() => setSelectedSubmission(null)}
       />
+
+      {canApplyCustomCondition && (
+        <CustomConditionModal
+          open={conditionModalOpen}
+          mode="apply"
+          onChangeMode={() => {}}
+          allowManage={false}
+          conditions={customConditions}
+          isBatchGroup={hasMultipleBatches}
+          targetSubmission={conditionBulkOpen ? null : conditionTarget}
+          bulkSubmissions={
+            conditionBulkOpen ? selectedRowSubmissions : EMPTY_SUBMISSIONS
+          }
+          saving={conditionSaving}
+          error={conditionError}
+          onApplyCondition={handleApplyCustomCondition}
+          onClose={() => {
+            setConditionModalOpen(false);
+            setConditionBulkOpen(false);
+            setConditionTarget(null);
+            setConditionError(null);
+          }}
+        />
+      )}
 
       <ApprovementReviewModal
         submission={bulkReviewOpen ? null : (reviewTarget?.submission ?? null)}

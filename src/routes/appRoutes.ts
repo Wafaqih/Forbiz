@@ -108,6 +108,8 @@ import {
   updateFormTemplateDb,
   bulkUpdateSubmissionApprovalDb,
   updateSubmissionApprovalDb,
+  updateFormCustomConditionsDb,
+  applySubmissionCustomConditionDb,
   verifyFormSensitiveVaultPasswordDb,
   distributeFormDb,
   listSharedFormsForUserDb,
@@ -169,6 +171,7 @@ import {
   updateRecapTitleDb,
   bulkUpdateSharedSubmissionApprovalDb,
   updateSharedSubmissionApprovalDb,
+  applySharedSubmissionCustomConditionDb,
   updateTakeItemLabelDb,
   updateTakeItemListDb,
   updateTakeItemConfigDb,
@@ -202,6 +205,7 @@ import {
   getSharedFormSubmissionTargetsDb,
   listFormSubmissionTargetsDb,
   listMySubmissionTargetsDb,
+  listSubmissionTargetUserIdsForFormsDb,
   updateFormSubmissionTargetConfigDb,
   updateSubmissionTargetDb,
 } from '../db/submissionTargets.ts';
@@ -1203,7 +1207,10 @@ export function createAppRoutes(): Router {
   router.get('/forms/:formId', async (req: AuthRequest, res: Response) => {
     try {
       const viewer = await resolveOptionalAuthUser(req);
-      const form = await getFormByIdDb(String(req.params.formId || ''));
+      const form = await getFormByIdDb(
+        String(req.params.formId || ''),
+        viewer?.uid,
+      );
       if (!viewer && form && form.status === 'Draft') {
         res.json({ form: null });
         return;
@@ -1213,6 +1220,34 @@ export function createAppRoutes(): Router {
       handleRouteError(res, error, 'Gagal memuat detail formulir.');
     }
   });
+
+  router.put(
+    '/forms/:formId/custom-conditions',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const formId = String(req.params.formId || '');
+        const result = await updateFormCustomConditionsDb({
+          formId,
+          ownerId: req.user!.uid,
+          conditions: req.body?.conditions,
+        });
+        const topicSet = new Set<string>([`forms:mine:${result.ownerId}`]);
+        for (const fId of result.affectedFormIds) {
+          topicSet.add(`form:${fId}`);
+          topicSet.add(`submissions:form:${fId}`);
+          topicSet.add(`shared-form-submissions:${fId}`);
+        }
+        broadcastTopics(...topicSet);
+        res.json({
+          conditions: result.conditions,
+          affectedFormIds: result.affectedFormIds,
+        });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menyimpan daftar kondisi kustom.');
+      }
+    },
+  );
 
   router.patch(
     '/forms/:formId/metadata',
@@ -1428,11 +1463,17 @@ export function createAppRoutes(): Router {
           req.user!.uid,
           req.user!.email ?? '',
         );
+        const targetUserIds = await listSubmissionTargetUserIdsForFormsDb([formId]);
         const topics = [
           `form:${formId}`,
           `forms:mine:${req.user!.uid}`,
           `submission-targets:form:${formId}`,
           `shared-submission-targets:${formId}`,
+          ...targetUserIds.flatMap((uid) => [
+            `submission-targets:mine:${uid}`,
+            `my-submission-target:${formId}:${uid}`,
+            `dashboard:performance:${uid}`,
+          ]),
         ];
         if (batchGroupId) {
           topics.push(`batch-group:${batchGroupId}`);
@@ -1452,10 +1493,18 @@ export function createAppRoutes(): Router {
       try {
         const formId = String(req.params.formId || '');
         const batchGroupId = await closeFormDb(formId, req.user!.uid);
+        const targetUserIds = await listSubmissionTargetUserIdsForFormsDb([formId]);
         const topics = [
           `form:${formId}`,
           `forms:mine:${req.user!.uid}`,
           `dashboard:performance:${req.user!.uid}`,
+          `submission-targets:form:${formId}`,
+          `shared-submission-targets:${formId}`,
+          ...targetUserIds.flatMap((uid) => [
+            `submission-targets:mine:${uid}`,
+            `my-submission-target:${formId}:${uid}`,
+            `dashboard:performance:${uid}`,
+          ]),
         ];
         if (batchGroupId) {
           topics.push(`batch-group:${batchGroupId}`);
@@ -1476,10 +1525,18 @@ export function createAppRoutes(): Router {
         const formId = String(req.params.formId || '');
         const archived = req.body?.archived !== false;
         const batchGroupId = await setFormArchivedDb(formId, req.user!.uid, archived);
+        const targetUserIds = await listSubmissionTargetUserIdsForFormsDb([formId]);
         const topics = [
           `form:${formId}`,
           `forms:mine:${req.user!.uid}`,
           `dashboard:performance:${req.user!.uid}`,
+          `submission-targets:form:${formId}`,
+          `shared-submission-targets:${formId}`,
+          ...targetUserIds.flatMap((uid) => [
+            `submission-targets:mine:${uid}`,
+            `my-submission-target:${formId}:${uid}`,
+            `dashboard:performance:${uid}`,
+          ]),
         ];
         if (batchGroupId) {
           topics.push(`batch-group:${batchGroupId}`);
@@ -1498,12 +1555,20 @@ export function createAppRoutes(): Router {
     async (req: AuthRequest, res: Response) => {
       try {
         const formId = String(req.params.formId || '');
+        const targetUserIds = await listSubmissionTargetUserIdsForFormsDb([formId]);
         await deleteFormWithQuestionsDb(formId, req.user!.uid);
         broadcastTopics(
           `form:${formId}`,
           `batch-group:${formId}`,
           `forms:mine:${req.user!.uid}`,
           `dashboard:performance:${req.user!.uid}`,
+          `submission-targets:form:${formId}`,
+          `shared-submission-targets:${formId}`,
+          ...targetUserIds.flatMap((uid) => [
+            `submission-targets:mine:${uid}`,
+            `my-submission-target:${formId}:${uid}`,
+            `dashboard:performance:${uid}`,
+          ]),
         );
         void deleteCloudinaryAssetsForForm(formId);
         void deleteSensitiveFilesForForm(formId);
@@ -1998,11 +2063,20 @@ export function createAppRoutes(): Router {
         const groupId = String(req.params.groupId || '');
         const archived = req.body?.archived !== false;
         const formIds = await setBatchGroupArchivedDb(groupId, req.user!.uid, archived);
+        const targetUserIds = await listSubmissionTargetUserIdsForFormsDb(formIds);
         broadcastTopics(
           `batch-group:${groupId}`,
           `forms:mine:${req.user!.uid}`,
           `dashboard:performance:${req.user!.uid}`,
           ...formIds.map((id) => `form:${id}`),
+          ...formIds.flatMap((id) => [
+            `submission-targets:form:${id}`,
+            `shared-submission-targets:${id}`,
+          ]),
+          ...targetUserIds.flatMap((uid) => [
+            `submission-targets:mine:${uid}`,
+            `dashboard:performance:${uid}`,
+          ]),
         );
         res.json({ ok: true });
       } catch (error) {
@@ -2404,6 +2478,33 @@ export function createAppRoutes(): Router {
         res.json({ submission: result.submission });
       } catch (error) {
         handleRouteError(res, error, 'Gagal memperbarui status Approvement.');
+      }
+    },
+  );
+
+  router.patch(
+    '/submissions/custom-condition',
+    requireAuth,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const result = await applySubmissionCustomConditionDb({
+          submissionIds: req.body?.submissionIds,
+          ownerId: req.user!.uid,
+          actorName: req.user!.name,
+          conditionId: req.body?.conditionId,
+          note: req.body?.note,
+        });
+        const topicSet = new Set<string>();
+        for (const fId of result.affectedFormIds) {
+          topicSet.add(`submissions:form:${fId}`);
+          topicSet.add(`shared-form-submissions:${fId}`);
+        }
+        if (topicSet.size > 0) {
+          broadcastTopics(...topicSet);
+        }
+        res.json({ submissions: result.submissions });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menerapkan kondisi kustom pada respons.');
       }
     },
   );
@@ -3211,6 +3312,34 @@ export function createAppRoutes(): Router {
     },
   );
 
+  router.patch(
+    '/shared-sheets/:shareToken/submissions/custom-condition',
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const viewer = await resolveOptionalAuthUser(req);
+        const result = await applySharedSubmissionCustomConditionDb({
+          shareToken: String(req.params.shareToken || ''),
+          submissionIds: req.body?.submissionIds,
+          conditionId: req.body?.conditionId,
+          note: req.body?.note,
+          actorUid: viewer?.uid,
+          actorName: viewer?.name,
+        });
+        const topicSet = new Set<string>();
+        for (const fId of result.affectedFormIds) {
+          topicSet.add(`submissions:form:${fId}`);
+          topicSet.add(`shared-form-submissions:${fId}`);
+        }
+        if (topicSet.size > 0) {
+          broadcastTopics(...topicSet);
+        }
+        res.json({ submissions: result.submissions });
+      } catch (error) {
+        handleRouteError(res, error, 'Gagal menerapkan kondisi kustom pada respons.');
+      }
+    },
+  );
+
   router.get(
     '/shared-sheets/:shareToken/forms/:formId/submission-targets',
     async (req: AuthRequest, res: Response) => {
@@ -3300,6 +3429,7 @@ export function createAppRoutes(): Router {
         recapBasis: req.body?.recapBasis,
         formQuotas: req.body?.formQuotas,
         approvalFilter: req.body?.approvalFilter,
+        conditionFilter: req.body?.conditionFilter,
       });
       res.json({ id });
     } catch (error) {

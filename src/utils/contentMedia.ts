@@ -1,5 +1,11 @@
+import type {
+  FileAttachmentItem,
+  FileAttachmentSettings,
+} from '../types/form.ts';
+
 export const CONTENT_ATTACHMENT_MAX_DATA_URL_LENGTH = 700_000;
 export const CONTENT_ATTACHMENT_MAX_RAW_BYTES = 500 * 1024;
+export const CONTENT_ATTACHMENT_MAX_FILES = 20;
 
 export function isSafeHttpUrl(raw: unknown, maxLength = 2000): boolean {
   if (typeof raw !== 'string') return false;
@@ -58,6 +64,65 @@ export function formatFileSizeLabel(bytes?: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round((bytes / 1024) * 10) / 10} KB`;
   return `${Math.round((bytes / (1024 * 1024)) * 100) / 100} MB`;
+}
+
+export function normalizeFileAttachmentItems(
+  settings?: Partial<FileAttachmentSettings> | null,
+): FileAttachmentItem[] {
+  if (!settings) return [];
+
+  if (Array.isArray(settings.files)) {
+    return settings.files
+      .filter(
+        (item): item is FileAttachmentItem =>
+          Boolean(
+            item &&
+              typeof item.fileUrl === 'string' &&
+              item.fileUrl.trim().length > 0,
+          ),
+      )
+      .slice(0, CONTENT_ATTACHMENT_MAX_FILES)
+      .map((item, idx) => ({
+        id:
+          typeof item.id === 'string' && item.id.trim()
+            ? item.id.trim()
+            : `file_${idx}`,
+        fileName: typeof item.fileName === 'string' ? item.fileName : '',
+        fileUrl: item.fileUrl.trim(),
+        ...(typeof item.fileSize === 'number' &&
+        Number.isFinite(item.fileSize) &&
+        item.fileSize > 0
+          ? { fileSize: item.fileSize }
+          : {}),
+        ...(typeof item.contentType === 'string' && item.contentType.trim()
+          ? { contentType: item.contentType.trim() }
+          : {}),
+      }));
+  }
+
+  const legacyUrl =
+    typeof settings.fileUrl === 'string' ? settings.fileUrl.trim() : '';
+  if (!legacyUrl) return [];
+
+  return [
+    {
+      id: 'legacy_0',
+      fileName:
+        typeof settings.fileName === 'string' && settings.fileName.trim()
+          ? settings.fileName.trim()
+          : extractFileNameFromUrl(legacyUrl) || 'Lampiran File',
+      fileUrl: legacyUrl,
+      ...(typeof settings.fileSize === 'number' &&
+      Number.isFinite(settings.fileSize) &&
+      settings.fileSize > 0
+        ? { fileSize: settings.fileSize }
+        : {}),
+      ...(typeof settings.contentType === 'string' &&
+      settings.contentType.trim()
+        ? { contentType: settings.contentType.trim() }
+        : {}),
+    },
+  ];
 }
 
 export type ParsedVideoSource =
